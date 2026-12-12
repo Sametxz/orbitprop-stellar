@@ -1,0 +1,28 @@
+# Rust / Soroban
+/target
+**/target
+Cargo.lock
+*.wasm.bak
+.stellar/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+.vercel/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit secrets!)
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
