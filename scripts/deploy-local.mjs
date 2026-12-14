@@ -77,9 +77,22 @@ function sha256File(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
+async function latestLedger() {
+  const res = await fetch(network.rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" }),
+  });
+  if (!res.ok) throw new Error(`RPC ${network.rpcUrl}: ${res.status}; is the local network running?`);
+  return (await res.json()).result.sequence;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
+  // Event readers (SDK, keeper) start scanning here.
+  const startLedger = await latestLedger();
+
   console.log("1/7 build contracts");
   stellar(["contract", "build"], { quiet: true });
 
@@ -171,6 +184,7 @@ async function main() {
 
   const deployment = {
     network: "local",
+    startLedger,
     networkPassphrase: network.networkPassphrase,
     deployedAt: new Date().toISOString(),
     contracts: {
@@ -192,8 +206,10 @@ async function main() {
   console.log(`   account ${account}, order ${order} active from ${activeFrom}`);
 
   console.log("7/7 wait for the next tick, advance, view");
-  // Polling: a single failed call (e.g. a busy local RPC) is retried; the
-  // last error is reported if no call succeeds.
+  // Polling. A call simulated just before the tick becomes final can land
+  // just after it and fail (its footprint lacks the oracle prices it now
+  // reads); that call is simply retried. The SDK avoids this by pinning
+  // `until` to an already final tick.
   let report;
   let lastError;
   for (let i = 0; i < 30; i++) {

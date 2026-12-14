@@ -1,0 +1,95 @@
+import { rpc, xdr } from "@stellar/stellar-sdk";
+import * as programGen from "@orbitprop/contracts/prop-challenge";
+import * as venueGen from "@orbitprop/contracts/venue";
+import { clientOptions, rpcServer, type Deployment, type Network } from "./net.js";
+
+export type OrbitEvent =
+  | { source: "venue"; event: venueGen.ContractEvent; meta: EventMeta }
+  | { source: "prop_challenge"; event: programGen.ContractEvent; meta: EventMeta };
+
+export interface EventMeta {
+  id: string;
+  ledger: number;
+  /** Unix seconds. */
+  closedAt: number;
+  txHash: string;
+}
+
+export interface EventPage {
+  events: OrbitEvent[];
+  /** Pass back as `cursor` to continue after this page. */
+  cursor: string;
+  latestLedger: number;
+  /** Chain time: close time of the latest ledger, unix seconds. */
+  latestTime: number;
+  oldestLedger: number;
+}
+
+
+/** Reads and decodes venue and program events with the generated specs. */
+export class EventReader {
+  readonly server: rpc.Server;
+  private readonly venue: venueGen.Client;
+  private readonly program: programGen.Client;
+
+  constructor(
+    network: Network,
+    readonly deployment: Deployment,
+  ) {
+    this.server = rpcServer(network);
+    const opts = clientOptions(network);
+    this.venue = new venueGen.Client({ ...opts, contractId: deployment.contracts.venue.id });
+    this.program = new programGen.Client({ ...opts, contractId: deployment.contracts.prop_challenge.id });
+  }
+
+  /** One page, from `startLedger` or after `cursor`. */
+  async read(from: { startLedger: number } | { cursor: string }, limit = 200): Promise<EventPage> {
+    const filters: rpc.Api.EventFilter[] = [
+      {
+        type: "contract",
+        contractIds: [this.deployment.contracts.venue.id, this.deployment.contracts.prop_challenge.id],
+      },
+    ];
+    const res = await this.server.getEvents(
+      "cursor" in from ? { filters, cursor: from.cursor, limit } : { filters, startLedger: from.startLedger, limit },
+    );
+    const events: OrbitEvent[] = [];
+    for (const e of res.events) {
+      if (e.inSuccessfulContractCall === false) continue;
+      const decoded = this.decode(e.contractId?.contractId() ?? "", e.topic, e.value);
+      if (!decoded) continue;
+      const meta: EventMeta = {
+        id: e.id,
+        ledger: e.ledger,
+        closedAt: Math.floor(Date.parse(e.ledgerClosedAt) / 1000),
+        txHash: e.txHash,
+      };
+      events.push({ ...decoded, meta } as OrbitEvent);
+    }
+    return {
+      events,
+      cursor: res.cursor,
+      latestLedger: res.latestLedger,
+      latestTime: Number(res.latestLedgerCloseTime),
+      oldestLedger: res.oldestLedger,
+    };
+  }
+
+  /** Decode one raw event of a known contract; `undefined` if unknown. */
+  decode(
+    contractId: string,
+    topics: xdr.ScVal[],
+    value: xdr.ScVal,
+  ): Omit<OrbitEvent, "meta"> | undefined {
+    if (contractId === this.deployment.contracts.venue.id) {
+      const event = this.venue.parseEvent(topics, value);
+      return event && { source: "venue", event };
+    }
+    if (contractId === this.deployment.contracts.prop_challenge.id) {
+      const event = this.program.parseEvent(topics, value);
+      return event && { source: "prop_challenge", event };
+    }
+    return undefined;
+  }
+}
+

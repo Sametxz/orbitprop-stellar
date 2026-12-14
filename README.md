@@ -15,7 +15,9 @@ source are on-chain and verifiable.
 | `contracts/venue` | Trading core contract, no admin and no upgrade: `open_account`, `place`, `cancel`, permissionless `advance` (bounded per call), `view`. Ticks are processed only once final (`tick + finality_lag <= now`, lag set per account at opening), so an early call can never skip a not-yet-published price. Market orders only for now. Integration tests run against the real demo oracle. |
 | `contracts/demo-oracle` | Sealed SEP-40 replay oracle: `base`, `assets`, `decimals`, `resolution`, `price`, `prices`, `lastprice`, `last_timestamp`, plus `prices_range`. The admin loads the series in chunks into a running hash chain; `seal()` removes the admin for good. |
 | `contracts/prop-challenge` | First program, v0: challenge products stored as data (markets, risk limits, fee; frozen once sold) and `join`, which takes the fee into the vault and opens a venue account for the trader. Fee token: the native XLM SAC. |
-| CI | GitHub Actions: Rust fmt, clippy (`-D warnings`), tests, wasm builds with a 128 KiB size gate; TypeScript lint and test once packages exist. |
+| `packages/contracts` | Typed TypeScript clients generated from the contract WASM (`pnpm gen:clients`); CI fails if they are out of date. Only the SDK imports them. |
+| `packages/sdk` | `@orbitprop/sdk`: networks and deployments, keypair signers, `Venue` (reads, market orders, cancel, `advance` pinned to an already final tick), `PropChallenge` (products, `join`), a typed event reader, exact token units. Unit tests offline; an end-to-end run on the local network joins, trades and reads the events back. |
+| CI | GitHub Actions: Rust fmt, clippy (`-D warnings`), tests, wasm builds with a 128 KiB size gate; TypeScript typecheck and tests; generated clients checked against the WASM. |
 
 ## NOT BUILT
 
@@ -24,7 +26,7 @@ source are on-chain and verifiable.
 | `venue` order types | Limit, stop, SL/TP brackets; `set_delegate`; `preview_*`; `advance_many`; recent-fills ring. |
 | `prop-challenge` v1 | Phases, evaluation metrics, payout reserve and claim. |
 | `mock-program` contract | Test-only second program. |
-| SDK, keeper, web, MCP server, CLI | `packages/*`, `apps/*`. |
+| Keeper, web, MCP server, CLI | `apps/*`. Browser wallet signer in the SDK. |
 | Deployments | Testnet deployment, `pnpm demo`, real replay series (`data/replay-series.json`). Local deploys use a synthetic series. |
 
 ## Develop
@@ -41,6 +43,12 @@ stellar contract build
 # Local network (Docker) and a deploy with a smoke trade
 stellar container start local
 pnpm deploy:local   # deploys all contracts, adds config/products.toml, joins and trades; writes deployments/local.json
+
+# TypeScript
+pnpm i
+pnpm gen:clients    # regenerate packages/contracts from the WASM
+pnpm lint && pnpm test
+pnpm e2e            # needs the local network and pnpm deploy:local
 ```
 
 The v1 design is kept for history in `legacy/`.

@@ -31,4 +31,6 @@ soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/
 - `cargo test --workspace`, `cargo clippy --workspace -- -D warnings`
 - `stellar contract build`
 - `stellar container start local`, `pnpm deploy:local` (deploys demo-oracle, venue and prop-challenge locally, adds `config/products.toml`, joins and trades, writes `deployments/local.json`)
-- `pnpm i`, `pnpm test`, `pnpm demo`, `pnpm keeper`, `pnpm local`, `pnpm e2e`
+- `pnpm gen:clients` (regenerates `packages/contracts/src` from the release WASM; commit the result, CI checks it)
+- `pnpm e2e` (SDK end-to-end on the local network; needs `pnpm deploy:local`)
+- `pnpm i`, `pnpm lint`, `pnpm test`, `pnpm demo`, `pnpm keeper`, `pnpm local`
