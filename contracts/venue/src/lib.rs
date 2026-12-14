@@ -15,6 +15,7 @@
 //! - `advance`: anyone may move an account's cursor forward. Callers choose
 //!   only when work happens, never its outcome.
 //! - `view`: the account as of now, computed in memory without writing.
+//!   `summary` is the same, reduced to the numbers a manager decides on.
 //!
 //! **Finality.** A tick `t` is processed only once `t + finality_lag <= now`,
 //! where `finality_lag` is how long the account's oracle takes to publish a
@@ -255,6 +256,28 @@ pub struct AccountView {
     pub as_of: u64,
     /// Ticks up to this time are final (`as_of - finality_lag`).
     pub final_until: u64,
+}
+
+/// An account as of now in a few numbers: what a manager needs to decide on
+/// it without copying the whole state. Computed in memory, like `view`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountSummary {
+    pub status: Status,
+    pub balance: i128,
+    /// Equity at the cursor tick; `None` if a needed price is missing.
+    pub equity: Option<i128>,
+    pub hwm: i128,
+    pub floor: i128,
+    /// Balance at the start of the current risk day.
+    pub sod: i128,
+    pub positions: u32,
+    pub orders: u32,
+    /// Intents waiting for the cursor.
+    pub intents: u32,
+    pub cursor: u64,
+    /// False if the cursor could not reach the last final tick in one call.
+    pub settled: bool,
 }
 
 #[contracterror]
@@ -522,20 +545,35 @@ impl Venue {
 
     /// The account as of now, advanced in memory. Writes nothing.
     pub fn view(env: Env, account: u64) -> Result<AccountView, Error> {
-        let info = load_info(&env, account)?;
-        let config = config_of(&info)?;
-        let mut acc = load_state(&env, account)?;
-        let now = env.ledger().timestamp();
-        let report = run(&env, account, &info, &config, &mut acc, now, false)?;
-        let mut prices = Prices::new(&env, &info, acc.cursor);
-        let equity = acc.equity_at(acc.cursor, &mut |m, t| prices.get(m, t))?;
+        let (info, config, acc, equity, settled) = current(&env, account)?;
         Ok(AccountView {
             state: state_of(&env, &acc),
             equity,
             used_margin: acc.used_margin(&config)?,
-            settled: !report.more,
-            as_of: now,
+            settled,
+            as_of: env.ledger().timestamp(),
             final_until: final_until(&env, &info),
+        })
+    }
+
+    /// `view` reduced to a few numbers. Writes nothing.
+    pub fn summary(env: Env, account: u64) -> Result<AccountSummary, Error> {
+        let (_, _, acc, equity, settled) = current(&env, account)?;
+        Ok(AccountSummary {
+            status: match acc.status {
+                CoreStatus::Active => Status::Active,
+                CoreStatus::Halted => Status::Halted,
+            },
+            balance: acc.balance,
+            equity,
+            hwm: acc.risk.hwm,
+            floor: acc.risk.floor,
+            sod: acc.risk.sod,
+            positions: acc.open_positions() as u32,
+            orders: acc.orders.iter().flatten().count() as u32,
+            intents: acc.intents.iter().flatten().count() as u32,
+            cursor: acc.cursor,
+            settled,
         })
     }
 
@@ -558,6 +596,23 @@ fn authorize(info: &AccountInfo, caller: &Address) -> Result<(), Error> {
     }
     caller.require_auth();
     Ok(())
+}
+
+/// The account advanced in memory as far as one call allows, with its equity
+/// at the cursor and whether it reached the last final tick.
+#[allow(clippy::type_complexity)]
+fn current(
+    env: &Env,
+    account: u64,
+) -> Result<(AccountInfo, Config, Account, Option<i128>, bool), Error> {
+    let info = load_info(env, account)?;
+    let config = config_of(&info)?;
+    let mut acc = load_state(env, account)?;
+    let now = env.ledger().timestamp();
+    let report = run(env, account, &info, &config, &mut acc, now, false)?;
+    let mut prices = Prices::new(env, &info, acc.cursor);
+    let equity = acc.equity_at(acc.cursor, &mut |m, t| prices.get(m, t))?;
+    Ok((info, config, acc, equity, !report.more))
 }
 
 /// Latest time whose ticks are final: `now - finality_lag`.

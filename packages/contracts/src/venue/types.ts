@@ -374,6 +374,36 @@ export interface AccountOpenedEvent {
 }
 
 /**
+ * An account as of now in a few numbers: what a manager needs to decide on
+ * it without copying the whole state. Computed in memory, like `view`.
+ */
+export interface AccountSummary {
+  balance: bigint;
+  cursor: bigint;
+  /**
+   * Equity at the cursor tick; `None` if a needed price is missing.
+   */
+  equity: bigint | null;
+  floor: bigint;
+  hwm: bigint;
+  /**
+   * Intents waiting for the cursor.
+   */
+  intents: number;
+  orders: number;
+  positions: number;
+  /**
+   * False if the cursor could not reach the last final tick in one call.
+   */
+  settled: boolean;
+  /**
+   * Balance at the start of the current risk day.
+   */
+  sod: bigint;
+  status: Status;
+}
+
+/**
  * A queued intent failed its checks when applied; nothing changed.
  */
 export interface IntentRejectedEvent {

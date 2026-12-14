@@ -237,7 +237,25 @@ fn market_order_fills_at_the_next_tick_price() {
     assert_eq!(v.state.cursor, START_TIME + 2 * RES);
     assert_eq!(v.equity, Some(1_000 * TOKEN - 9_000_000 + 20 * TOKEN));
     assert_eq!(v.used_margin, 400 * TOKEN);
-    // view wrote nothing.
+    // summary is the same view in a few numbers.
+    let sm = c.summary(&id);
+    assert_eq!(
+        sm,
+        AccountSummary {
+            status: Status::Active,
+            balance: v.state.balance,
+            equity: v.equity,
+            hwm: v.state.hwm,
+            floor: v.state.floor,
+            sod: v.state.sod,
+            positions: 1,
+            orders: 0,
+            intents: 0,
+            cursor: START_TIME + 2 * RES,
+            settled: true,
+        }
+    );
+    // view and summary wrote nothing.
     assert_eq!(c.state(&id).cursor, START_TIME + RES);
 }
 
