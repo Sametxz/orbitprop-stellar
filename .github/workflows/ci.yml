@@ -63,7 +63,7 @@ jobs:
           done
 
   ts:
-    name: TypeScript (typecheck, test)
+    name: TypeScript (typecheck, test, build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -78,3 +78,5 @@ jobs:
         run: pnpm lint
       - name: test
         run: pnpm test
+      - name: build (incl. web)
+        run: pnpm build

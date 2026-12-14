@@ -1,0 +1,84 @@
+:root {
+  --bg: #0d1117;
+  --panel: #151b23;
+  --line: #262f3b;
+  --text: #e6edf3;
+  --muted: #8b97a6;
+  --accent: #6aa8ff;
+  --good: #3fb950;
+  --bad: #f2555a;
+  --warn: #d6a43a;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+.shell { max-width: 1080px; margin: 0 auto; padding: 28px 20px 64px; }
+h1 { margin: 0; font-size: 26px; letter-spacing: -0.01em; }
+h2 { font-size: 18px; margin: 32px 0 12px; }
+h3 { font-size: 16px; margin: 0; display: flex; gap: 8px; align-items: center; }
+h4 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 24px 0 8px; }
+
+.muted { color: var(--muted); margin: 4px 0 0; }
+.small { font-size: 12.5px; }
+.top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.net { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+.pill { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; color: var(--muted); }
+.pill.strong { color: var(--text); font-family: ui-monospace, Consolas, monospace; }
+.pill.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+.pill.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+
+button {
+  font: inherit; color: var(--text); background: #1f6feb; border: 0; border-radius: 6px;
+  padding: 8px 14px; cursor: pointer;
+}
+button:hover:not(:disabled) { background: #388bfd; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.small { padding: 4px 10px; font-size: 13px; background: #2d333b; }
+button.small:hover:not(:disabled) { background: #3d444d; }
+
+.notice, .error { border-radius: 6px; padding: 10px 12px; margin: 12px 0; }
+.notice { background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.error { background: color-mix(in srgb, var(--bad) 12%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.card, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.card h3 { text-transform: capitalize; margin-bottom: 8px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 14px; font-size: 14px; }
+dt { color: var(--muted); }
+dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.card button { width: 100%; }
+
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tab { background: #2d333b; padding: 4px 12px; font-size: 13px; }
+.tab.on { background: #1f6feb; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin: 16px 0; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.stat .label { color: var(--muted); font-size: 12.5px; }
+.stat .value { font-size: 19px; font-variant-numeric: tabular-nums; }
+.good { color: var(--good); }
+.bad { color: var(--bad); }
+.long { color: var(--good); }
+.short { color: var(--bad); }
+
+.order { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.order label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+select, input {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 7px 10px; min-width: 140px;
+}
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { background: transparent; border-radius: 0; padding: 7px 16px; }
+.seg button.on.long { background: color-mix(in srgb, var(--good) 25%, transparent); color: var(--good); }
+.seg button.on.short { background: color-mix(in srgb, var(--bad) 25%, transparent); color: var(--bad); }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }

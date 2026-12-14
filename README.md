@@ -16,8 +16,9 @@ source are on-chain and verifiable.
 | `contracts/demo-oracle` | Sealed SEP-40 replay oracle: `base`, `assets`, `decimals`, `resolution`, `price`, `prices`, `lastprice`, `last_timestamp`, plus `prices_range`. The admin loads the series in chunks into a running hash chain; `seal()` removes the admin for good. |
 | `contracts/prop-challenge` | First program, v0: challenge products stored as data (markets, risk limits, fee; frozen once sold) and `join`, which takes the fee into the vault and opens a venue account for the trader. Fee token: the native XLM SAC. |
 | `packages/contracts` | Typed TypeScript clients generated from the contract WASM (`pnpm gen:clients`); CI fails if they are out of date. Only the SDK imports them. |
-| `packages/sdk` | `@orbitprop/sdk`: networks and deployments, keypair signers, `Venue` (reads, market orders, cancel, `advance` pinned to an already final tick), `PropChallenge` (products, `join`), a typed event reader, exact token units. Unit tests offline; an end-to-end run on the local network joins, trades and reads the events back. |
-| `apps/keeper` | Keeper v0: follows venue events, advances an account when an order's first tick is final and sweeps accounts with open positions periodically. It only chooses timing; outcomes do not depend on it. `pnpm keeper` (or `--once`). An end-to-end run shows the keeper filling an order the trader never advanced. |
+| `packages/sdk` | `@orbitprop/sdk`: networks and deployments, keypair signers, `Venue` (reads, market orders, cancel, `advance` pinned to an already final tick), `PropChallenge` (products, `join`), a SEP-40 `Oracle` reader, PnL and floor helpers with the core's rounding, wallets (Freighter, local dev wallet), a typed event reader, exact token units. Unit tests offline; an end-to-end run on the local network joins, trades and reads the events back. |
+| `apps/keeper` | Keeper v0: follows venue events, advances an account when an order's first tick is final (always first) and sweeps accounts with open positions periodically, a capped number per pass. It only chooses timing; outcomes do not depend on it. `pnpm keeper` (or `--once`). An end-to-end run shows the keeper filling an order the trader never advanced. |
+| `apps/web` | Next.js app, vertical slice on the local network: connect a wallet (Freighter, or a local-only dev wallet), list products from the chain, join, place market orders, see positions with live mark-to-market PnL, risk floors and room to the floor, close and cancel. Shows the on-chain cursor next to the in-memory view, so keeper lag is visible. Network and contract ids are read on the server from `config/` and `deployments/`. Freighter is wired but not yet tested in a browser. |
 | CI | GitHub Actions: Rust fmt, clippy (`-D warnings`), tests, wasm builds with a 128 KiB size gate; TypeScript typecheck and tests; generated clients checked against the WASM. |
 
 ## NOT BUILT
@@ -27,7 +28,8 @@ source are on-chain and verifiable.
 | `venue` order types | Limit, stop, SL/TP brackets; `set_delegate`; `preview_*`; `advance_many`; recent-fills ring. |
 | `prop-challenge` v1 | Phases, evaluation metrics, payout reserve and claim. |
 | `mock-program` contract | Test-only second program. |
-| Web, MCP server, CLI | `apps/web`, `apps/mcp`, `apps/cli`; browser wallet signer in the SDK. |
+| MCP server, CLI | `apps/mcp`, `apps/cli`. |
+| Web beyond the slice | Challenge phases and results, history and charts, testnet deployment, tested Freighter flow. |
 | Keeper v1 | Persisted event cursor, batching, fee budget, metrics. |
 | Deployments | Testnet deployment, `pnpm demo`, real replay series (`data/replay-series.json`). Local deploys use a synthetic series. |
 
@@ -52,6 +54,7 @@ pnpm gen:clients    # regenerate packages/contracts from the WASM
 pnpm lint && pnpm test
 pnpm e2e            # SDK and keeper end-to-end; needs the local network and pnpm deploy:local
 pnpm keeper         # run the keeper against deployments/local.json
+pnpm --filter @orbitprop/web dev   # web app on http://localhost:3100
 ```
 
 The v1 design is kept for history in `legacy/`.
