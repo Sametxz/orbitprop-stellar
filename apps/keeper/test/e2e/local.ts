@@ -44,6 +44,7 @@ async function main() {
   await keeper.catchUp();
   const t = keeper.tracks.get(account)!;
   assert.equal(t.pending.size, 0);
+  assert.equal(t.positions.size, 1);
   console.log(`keeper filled order ${order}: entry ${view.state.positions[0]!.entry}`);
   console.log("keeper e2e ok");
 }

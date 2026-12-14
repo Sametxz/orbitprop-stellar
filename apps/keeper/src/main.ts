@@ -12,6 +12,15 @@ import { Keeper } from "./keeper.js";
 
 const env = (k: string, d: string) => process.env[k] ?? d;
 
+/** A whole number from the environment, at least `min`. */
+function intEnv(k: string, d: number, min: number): number {
+  const raw = process.env[k];
+  if (raw === undefined || raw === "") return d;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min) throw new Error(`${k} must be a whole number >= ${min}, got "${raw}"`);
+  return n;
+}
+
 async function main() {
   const network = loadNetwork(env("ORBIT_NETWORK", "local"));
   const deployment = loadDeployment(network);
@@ -24,10 +33,10 @@ async function main() {
   if (!keypair) throw new Error(`set ORBIT_KEEPER_SECRET for ${network.name}`);
 
   const keeper = new Keeper(network, deployment, keypairSigner(keypair, network.networkPassphrase), {
-    sweepSecs: Number(env("ORBIT_SWEEP_SECS", "60")),
-    maxSweeps: Number(env("ORBIT_MAX_SWEEPS", "5")),
+    sweepSecs: intEnv("ORBIT_SWEEP_SECS", 60, 0),
+    maxSweeps: intEnv("ORBIT_MAX_SWEEPS", 5, 0),
   });
-  const pollMs = Number(env("ORBIT_POLL_MS", "2000"));
+  const pollMs = intEnv("ORBIT_POLL_MS", 2000, 100);
   console.log(JSON.stringify({ keeper: keypair.publicKey(), network: network.name, venue: deployment.contracts.venue.id }));
 
   if (process.argv.includes("--once")) {

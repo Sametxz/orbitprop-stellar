@@ -1,25 +1,42 @@
-// Pure keeper bookkeeping: venue events in, accounts to advance out.
-// No IO here, so it is unit-tested offline.
+// Pure keeper bookkeeping: venue events and account states in, accounts to
+// advance out. No IO here, so it is unit-tested offline.
+//
+// Every update is idempotent (sets, not counters), so seeding from contract
+// state and then replaying events that the state already reflects is safe.
 
-import type { OrbitEvent } from "@orbitprop/sdk";
+import { Status, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
 
 export interface Track {
   /** order id -> active_from (unix seconds). */
   pending: Map<number, bigint>;
-  openPositions: number;
+  /** Ids of open positions. */
+  positions: Set<number>;
   halted: boolean;
+  /** Intents are queued or the last advance did not catch up: advance now. */
+  behind: boolean;
   /** Seconds after a tick before it is final; unknown until read from `info`. */
   finalityLag?: bigint;
   /** Chain time of the last advance we sent (unix seconds). */
   lastAdvance: number;
+  /** Consecutive failed calls for this account, and when to try again. */
+  failures: number;
+  retryAt: number;
 }
 
 export type Tracks = Map<bigint, Track>;
 
-function track(tracks: Tracks, account: bigint): Track {
+export function track(tracks: Tracks, account: bigint): Track {
   let t = tracks.get(account);
   if (!t) {
-    t = { pending: new Map(), openPositions: 0, halted: false, lastAdvance: 0 };
+    t = {
+      pending: new Map(),
+      positions: new Set(),
+      halted: false,
+      behind: false,
+      lastAdvance: 0,
+      failures: 0,
+      retryAt: 0,
+    };
     tracks.set(account, t);
   }
   return t;
@@ -31,28 +48,59 @@ export function apply(tracks: Tracks, e: OrbitEvent): void {
   const ev = e.event;
   const t = track(tracks, ev.data.account);
   switch (ev.name) {
-    case "AccountOpened":
-      break;
     case "OrderPlaced":
       if (ev.data.order !== undefined && ev.data.active_from !== undefined) {
         t.pending.set(ev.data.order, ev.data.active_from);
       }
       break;
+    case "IntentQueued":
+      t.behind = true;
+      break;
     case "OrderFilled":
       if (ev.data.order) t.pending.delete(ev.data.order);
-      t.openPositions = Math.max(0, t.openPositions + (ev.data.closing ? -1 : 1));
+      if (ev.data.position === undefined) break;
+      if (ev.data.closing) t.positions.delete(ev.data.position);
+      else t.positions.add(ev.data.position);
       break;
     case "OrderCancelled":
       if (ev.data.order !== undefined) t.pending.delete(ev.data.order);
       break;
     case "AccountHalted":
       t.halted = true;
+      t.behind = false;
       t.pending.clear();
-      t.openPositions = 0;
+      t.positions.clear();
       break;
-    case "TickGap":
+    default:
       break;
   }
+}
+
+/** Replace what is known about an account with its stored state. */
+export function seed(tracks: Tracks, account: bigint, s: AccountState): void {
+  const t = track(tracks, account);
+  t.pending = new Map(s.orders.map((o) => [o.id, o.active_from]));
+  t.positions = new Set(s.positions.map((p) => p.id));
+  t.halted = s.status === Status.Halted;
+  t.behind = !t.halted && s.intents.length > 0;
+}
+
+/** Record the outcome of an advance call (`undefined`: nothing to do). */
+export function advanced(t: Track, now: number, report?: { more: boolean; halted: boolean }): void {
+  t.lastAdvance = now;
+  t.failures = 0;
+  t.retryAt = 0;
+  t.behind = report?.more ?? false;
+  if (report?.halted) t.halted = true;
+}
+
+/** Most seconds between retries of a failing account. */
+export const MAX_BACKOFF_SECS = 300;
+
+/** Record a failed call: back off exponentially from `baseSecs`. */
+export function failed(t: Track, now: number, baseSecs: number): void {
+  t.failures++;
+  t.retryAt = now + Math.min(MAX_BACKOFF_SECS, baseSecs * 2 ** (t.failures - 1));
 }
 
 export interface DueOptions {
@@ -64,35 +112,38 @@ export interface DueOptions {
   maxSweeps?: number;
 }
 
-export type Reason = "order" | "sweep";
+export type Reason = "order" | "behind" | "sweep";
 
 /**
  * Accounts worth an `advance` now: first every account with an order whose
- * first tick is final (by account id), then at most `maxSweeps` accounts with
- * open positions not advanced for `sweepSecs` (least recently advanced first).
- * Accounts with an unknown finality lag are not returned; read their `info`
+ * first tick is final or with queued intents (by account id), then at most
+ * `maxSweeps` accounts with open positions not advanced for `sweepSecs`
+ * (least recently advanced first). Accounts backing off after errors, and
+ * accounts with an unknown finality lag, are not returned; read their `info`
  * first (see {@link needsInfo}).
  */
 export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; reason: Reason }> {
-  const orders: Array<{ account: bigint; reason: Reason }> = [];
+  const urgent: Array<{ account: bigint; reason: Reason }> = [];
   const sweeps: Array<{ account: bigint; reason: Reason; last: number }> = [];
   const now = BigInt(o.now);
   for (const [account, t] of tracks) {
-    if (t.halted || t.finalityLag === undefined) continue;
+    if (t.halted || t.finalityLag === undefined || t.retryAt > o.now) continue;
     const lag = t.finalityLag;
-    const orderDue = [...t.pending.values()].some((from) => from + lag <= now);
-    if (orderDue) orders.push({ account, reason: "order" });
-    else if (o.sweepSecs > 0 && t.openPositions > 0 && o.now - t.lastAdvance >= o.sweepSecs) {
+    if ([...t.pending.values()].some((from) => from + lag <= now)) urgent.push({ account, reason: "order" });
+    else if (t.behind) urgent.push({ account, reason: "behind" });
+    else if (o.sweepSecs > 0 && t.positions.size > 0 && o.now - t.lastAdvance >= o.sweepSecs) {
       sweeps.push({ account, reason: "sweep", last: t.lastAdvance });
     }
   }
-  orders.sort((a, b) => (a.account < b.account ? -1 : 1));
+  urgent.sort((a, b) => (a.account < b.account ? -1 : 1));
   sweeps.sort((a, b) => a.last - b.last || (a.account < b.account ? -1 : 1));
   const picked = sweeps.slice(0, o.maxSweeps ?? Infinity).map(({ account, reason }) => ({ account, reason }));
-  return [...orders, ...picked];
+  return [...urgent, ...picked];
 }
 
-/** Live accounts whose finality lag has not been read yet. */
-export function needsInfo(tracks: Tracks): bigint[] {
-  return [...tracks].filter(([, t]) => !t.halted && t.finalityLag === undefined).map(([a]) => a);
+/** Live accounts whose finality lag has not been read yet (and are not backing off). */
+export function needsInfo(tracks: Tracks, now: number): bigint[] {
+  return [...tracks]
+    .filter(([, t]) => !t.halted && t.finalityLag === undefined && t.retryAt <= now)
+    .map(([a]) => a);
 }
