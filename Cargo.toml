@@ -14,6 +14,7 @@ soroban-sdk = "=30.0.0"
 proptest = "1.12.0"
 orbit-core = { path = "crates/orbit-core" }
 demo-oracle = { path = "contracts/demo-oracle" }
+venue = { path = "contracts/venue" }
 
 [profile.release]
 opt-level = "z"

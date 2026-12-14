@@ -1,0 +1,20 @@
+[package]
+name = "prop-challenge"
+description = "OrbitProp's first program: challenge products that open venue accounts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+demo-oracle = { workspace = true }
+venue = { workspace = true }
