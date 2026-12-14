@@ -11,6 +11,21 @@ export class OrbitError extends Error {
   }
 }
 
+/**
+ * A transaction was signed and handed to the network, but its outcome is not
+ * known (the RPC timed out or the connection dropped). It may still land:
+ * look it up by `hash` or re-read the state before trying again.
+ */
+export class TxPendingError extends OrbitError {
+  constructor(
+    contract: string,
+    readonly hash: string,
+  ) {
+    super(contract, "TxPending");
+    this.name = "TxPendingError";
+  }
+}
+
 /** Unwrap a contract `Result`, turning an `Err` into an {@link OrbitError}. */
 export function unwrap<T>(contractName: string, result: contract.Result<T>): T {
   if (result.isErr()) throw new OrbitError(contractName, result.unwrapErr().message);

@@ -84,7 +84,35 @@ async function latestLedger() {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" }),
   });
   if (!res.ok) throw new Error(`RPC ${network.rpcUrl}: ${res.status}; is the local network running?`);
-  return (await res.json()).result.sequence;
+  const body = await res.json();
+  const seq = body?.result?.sequence;
+  if (!Number.isInteger(seq)) throw new Error(`RPC getLatestLedger: unexpected reply ${JSON.stringify(body).slice(0, 200)}`);
+  return seq;
+}
+
+/** Check one [section] of config/products.toml before sending it anywhere. */
+function checkProduct(key, p) {
+  const fail = (msg) => {
+    throw new Error(`config/products.toml [${key}]: ${msg}`);
+  };
+  const int = (name, min, max) => {
+    const v = p[name];
+    if (!Number.isInteger(v) || v < min || v > max) fail(`${name} must be a whole number in ${min}..${max}`);
+  };
+  if (typeof p.name !== "string" || !p.name) fail("name must be a non-empty string");
+  if (typeof p.oracle !== "string") fail("oracle must name a deployed oracle");
+  if (!Array.isArray(p.markets) || p.markets.length < 1 || p.markets.length > 4) fail("markets must list 1 to 4 symbols");
+  if (!p.markets.every((m) => typeof m === "string" && /^[A-Z0-9]{1,12}$/.test(m))) fail("markets must be symbols like BTC");
+  if (!Array.isArray(p.leverage) || p.leverage.length !== p.markets.length) fail("leverage needs one entry per market");
+  if (!p.leverage.every((l) => Number.isInteger(l) && l >= 1 && l <= 100)) fail("leverage entries must be 1..100");
+  if (typeof p.fee !== "number" || !(p.fee > 0)) fail("fee must be a positive number of tokens");
+  int("start", 1, 100_000_000);
+  int("daily_bps", 1, 10_000);
+  int("trail_bps", 1, 9_999);
+  int("fee_ppm", 0, 999_999);
+  int("max_positions", 1, 5);
+  int("max_fill_delay_ticks", 0, 100);
+  if (p.finality_lag !== undefined) int("finality_lag", 0, 86_400);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -143,8 +171,9 @@ async function main() {
   const xlm = stellar(["contract", "id", "asset", "--asset", "native"], { quiet: true });
   try {
     stellar(["contract", "asset", "deploy", "--asset", "native", "--source", DEPLOYER], { quiet: true });
-  } catch {
-    // Already deployed on this network.
+  } catch (e) {
+    // Already deployed on this network is fine; anything else is not.
+    if (!/exist/i.test(String(e?.message ?? e))) throw e;
   }
   const programWasm = join(wasmDir, "prop_challenge.wasm");
   const program = stellar(
@@ -157,6 +186,7 @@ async function main() {
   const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
   const oracles = { demo_oracle: oracle };
   const productIds = {};
+  for (const [key, p] of Object.entries(products)) checkProduct(key, p);
   for (const [key, p] of Object.entries(products)) {
     if (!oracles[p.oracle]) {
       console.log(`   skip product ${key}: oracle ${p.oracle} is not deployed locally`);
@@ -198,12 +228,13 @@ async function main() {
 
   console.log("6/7 smoke: join demo_sprint (fee in XLM) and place a market order");
   const account = invoke(program, "join", { trader: deployer, product: productIds.demo_sprint });
-  const [order, activeFrom] = invoke(venue, "place", {
+  const placed = invoke(venue, "place", {
     owner: deployer,
     account,
     req: { Open: { market: 0, side: 0, notional: (100n * TOKEN).toString() } },
   });
-  console.log(`   account ${account}, order ${order} active from ${activeFrom}`);
+  const activeFrom = placed.active_from;
+  console.log(`   account ${account}, order ${placed.order} active from ${activeFrom}`);
 
   console.log("7/7 wait for the next tick, advance, view");
   // Polling. A call simulated just before the tick becomes final can land

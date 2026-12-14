@@ -144,7 +144,7 @@ export interface ProductUpdatedEvent {
 export interface VaultWithdrawnEvent {
   name: "VaultWithdrawn";
   data: {
-    to?: string;
+    to: string;
     amount?: bigint;
   };
 }

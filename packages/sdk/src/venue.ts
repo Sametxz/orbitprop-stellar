@@ -1,7 +1,7 @@
 import * as gen from "@orbitprop/contracts/venue";
 import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
-import { read, requireSigner, write } from "./tx.js";
+import { read, requireSigner, write, type ContractRef } from "./tx.js";
 
 export { Side, Status, CancelReason, Breach } from "@orbitprop/contracts/venue";
 export type {
@@ -12,69 +12,90 @@ export type {
   OrderData,
   PositionData,
   OrderReq,
+  IntentReq,
+  IntentData,
+  Placement,
   ContractEvent as VenueEvent,
 } from "@orbitprop/contracts/venue";
 
 /** `until` that means "as far as is final now". */
 export const U64_MAX = 18_446_744_073_709_551_615n;
 
-const NAME = "venue";
+const C: ContractRef = { name: "venue", errors: gen.Error };
 
-/** The trading core. Reads need no signer; writes sign as `signer`. */
+/** Result of placing an order. */
+export interface Placed {
+  /** The order id; 0 while the order is queued (see `order_placed`). */
+  order: number;
+  /** First tick at which the order can fill. */
+  activeFrom: bigint;
+  /** The account was behind; a later advance applies the order. */
+  queued: boolean;
+}
+
+/**
+ * The trading core. Reads simulate without a source account, so they work
+ * for any signer (funded or not) and without one; writes sign as `signer`.
+ */
 export class Venue {
   readonly client: gen.Client;
+  private readonly reader: gen.Client;
 
   constructor(
     network: Network,
     readonly contractId: string,
     readonly signer?: Signer,
   ) {
-    this.client = new gen.Client({
-      ...clientOptions(network),
-      contractId,
-      publicKey: signer?.address,
-      signTransaction: signer?.signTransaction,
-      signAuthEntry: signer?.signAuthEntry,
-      errorTypes: gen.Error,
-    });
+    const base = { ...clientOptions(network), contractId, errorTypes: gen.Error };
+    this.reader = new gen.Client(base);
+    this.client = signer
+      ? new gen.Client({
+          ...base,
+          publicKey: signer.address,
+          signTransaction: signer.signTransaction,
+          signAuthEntry: signer.signAuthEntry,
+        })
+      : this.reader;
   }
 
   info(account: bigint): Promise<gen.AccountInfo> {
-    return read(NAME, this.client.info({ account }));
+    return read(C, this.reader.info({ account }));
   }
 
   /** The account advanced in memory to the last final tick. Writes nothing. */
   view(account: bigint): Promise<gen.AccountView> {
-    return read(NAME, this.client.view({ account }));
+    return read(C, this.reader.view({ account }));
   }
 
   /** Stored state, not advanced. */
   state(account: bigint): Promise<gen.AccountState> {
-    return read(NAME, this.client.state({ account }));
+    return read(C, this.reader.state({ account }));
   }
 
-  /** Open a position at market. Fills at the first final tick after now. */
-  async openMarket(
-    account: bigint,
-    o: { market: number; side: gen.Side; notional: bigint },
-  ): Promise<{ order: number; activeFrom: bigint }> {
-    const owner = requireSigner(NAME, this.signer).address;
-    const req: gen.OrderReq = { tag: "Open", values: [o] };
-    const [order, activeFrom] = await write(NAME, () => this.client.place({ owner, account, req }));
-    return { order, activeFrom };
+  /**
+   * Open a position at market. Fills at the first final tick after now. If
+   * the account is far behind, the order is queued and applied, with the same
+   * result, by a later advance.
+   */
+  openMarket(account: bigint, o: { market: number; side: gen.Side; notional: bigint }): Promise<Placed> {
+    return this.place(account, { tag: "Open", values: [o] });
   }
 
   /** Close a position at market. */
-  async closeMarket(account: bigint, position: number): Promise<{ order: number; activeFrom: bigint }> {
-    const owner = requireSigner(NAME, this.signer).address;
-    const req: gen.OrderReq = { tag: "Close", values: [position] };
-    const [order, activeFrom] = await write(NAME, () => this.client.place({ owner, account, req }));
-    return { order, activeFrom };
+  closeMarket(account: bigint, position: number): Promise<Placed> {
+    return this.place(account, { tag: "Close", values: [position] });
   }
 
-  cancel(account: bigint, order: number): Promise<null> {
-    const owner = requireSigner(NAME, this.signer).address;
-    return write(NAME, () => this.client.cancel({ owner, account, order }));
+  /** Cancel an order from the next tick on. Returns true if the cancel was queued. */
+  cancel(account: bigint, order: number): Promise<boolean> {
+    const owner = requireSigner(C.name, this.signer).address;
+    return write(C, () => this.client.cancel({ owner, account, order }));
+  }
+
+  private async place(account: bigint, req: gen.OrderReq): Promise<Placed> {
+    const owner = requireSigner(C.name, this.signer).address;
+    const p = await write(C, () => this.client.place({ owner, account, req }));
+    return { order: p.order, activeFrom: p.active_from, queued: p.queued };
   }
 
   /**
@@ -87,12 +108,14 @@ export class Venue {
    * final, so the outcome is the same whenever the transaction lands.
    */
   async advance(account: bigint, until: bigint = U64_MAX): Promise<gen.AdvanceReport | undefined> {
-    requireSigner(NAME, this.signer);
+    requireSigner(C.name, this.signer);
     const [probe, stored] = await Promise.all([
-      read(NAME, this.client.advance({ account, until })),
+      read(C, this.reader.advance({ account, until })),
       this.state(account),
     ]);
-    if (probe.cursor <= stored.cursor && probe.fills === 0 && !probe.halted) return undefined;
-    return write(NAME, () => this.client.advance({ account, until: probe.cursor }));
+    const progress =
+      probe.cursor > stored.cursor || probe.fills > 0 || (probe.halted && stored.status !== gen.Status.Halted);
+    if (!progress) return undefined;
+    return write(C, () => this.client.advance({ account, until: probe.cursor }));
   }
 }

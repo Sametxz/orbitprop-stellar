@@ -40,10 +40,14 @@ export const Error = {
   11 : { message: "OrderNotFound" },
   12 : { message: "CancelPending" },
   /**
-   * The account has more ticks to process than one call allows; call `advance` first.
+   * No longer returned: intents made while the account is behind are queued.
    */
   13 : { message: "NotSettled" },
-  14 : { message: "Math" }
+  14 : { message: "Math" },
+  /**
+   * Too many intents are waiting; call `advance` first.
+   */
+  15 : { message: "QueueFull" }
 }
 
 /**
@@ -124,6 +128,13 @@ export interface TickGapEvent {
   { tag: "Close"; values: readonly [number] };
 
 /**
+ * A trader intent: an order or the cancel of one.
+ */
+ export type IntentReq =
+  { tag: "Place"; values: readonly [OrderReq] } |
+  { tag: "Cancel"; values: readonly [number] };
+
+/**
  * Struct: OrderData
  */
 export interface OrderData {
@@ -134,6 +145,36 @@ export interface OrderData {
   cancel_from: bigint;
   id: number;
   req: OrderReq;
+}
+
+/**
+ * What `place` did.
+ */
+export interface Placement {
+  /**
+   * First tick at which the order can fill.
+   */
+  active_from: bigint;
+  /**
+   * The order id; 0 while queued (see `order_placed` for the id).
+   */
+  order: number;
+  queued: boolean;
+}
+
+/**
+ * An intent waiting for the account to reach `valid_at`.
+ */
+export interface IntentData {
+  /**
+   * Ledger time the intent was made.
+   */
+  at: bigint;
+  req: IntentReq;
+  /**
+   * Ticks up to this time were final when it was made.
+   */
+  valid_at: bigint;
 }
 
 /**
@@ -233,6 +274,10 @@ export interface AccountState {
   day_index: bigint;
   floor: bigint;
   hwm: bigint;
+  /**
+   * Intents waiting for the cursor, oldest first.
+   */
+  intents: Array<IntentData>;
   next_id: number;
   orders: Array<OrderData>;
   positions: Array<PositionData>;
@@ -271,6 +316,22 @@ export interface PositionData {
   market: number;
   notional: bigint;
   side: Side;
+}
+
+/**
+ * An intent was made while the account was behind; a later advance applies it.
+ */
+export interface IntentQueuedEvent {
+  name: "IntentQueued";
+  data: {
+    account: bigint;
+    req?: IntentReq;
+    at?: bigint;
+    /**
+     * For an order: the first tick at which it can fill.
+     */
+    active_from?: bigint;
+  };
 }
 
 /**
@@ -313,6 +374,21 @@ export interface AccountOpenedEvent {
 }
 
 /**
+ * A queued intent failed its checks when applied; nothing changed.
+ */
+export interface IntentRejectedEvent {
+  name: "IntentRejected";
+  data: {
+    account: bigint;
+    at?: bigint;
+    /**
+     * A venue `Error` code.
+     */
+    error?: number;
+  };
+}
+
+/**
  * Event: OrderCancelled
  */
 export interface OrderCancelledEvent {
@@ -324,4 +400,4 @@ export interface OrderCancelledEvent {
     tick?: bigint;
   };
 }
-    export type ContractEvent = TickGapEvent | OrderFilledEvent | OrderPlacedEvent | AccountHaltedEvent | AccountOpenedEvent | OrderCancelledEvent;
+    export type ContractEvent = TickGapEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | IntentRejectedEvent | OrderCancelledEvent;

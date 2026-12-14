@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
-import { fund, parseDeployment, type Deployment, type Network } from "./net.js";
+import { ensureFunded, fund, parseDeployment, type Deployment, type Network } from "./net.js";
 
 /** Walk up from `start` to the folder that holds config/networks.json. */
 export function findRoot(start: string = process.cwd()): string {
@@ -29,13 +29,18 @@ export function loadDeployment(network: Network, root: string = findRoot()): Dep
 }
 
 /**
- * A key kept in .orbit/<name>-<network>.json (gitignored). Created and funded
- * by the friendbot on first use.
+ * A key kept in .orbit/<name>-<network>.json (gitignored). Created on first
+ * use; funded by the friendbot whenever its account does not exist (first
+ * use, or after a network reset).
  */
 export async function localKey(name: string, network: Network, root: string = findRoot()): Promise<Keypair> {
   const dir = join(root, ".orbit");
   const file = join(dir, `${name}-${network.name}.json`);
-  if (existsSync(file)) return Keypair.fromSecret(JSON.parse(readFileSync(file, "utf8")).secret);
+  if (existsSync(file)) {
+    const kp = Keypair.fromSecret(JSON.parse(readFileSync(file, "utf8")).secret);
+    if (network.friendbotUrl) await ensureFunded(network, kp.publicKey());
+    return kp;
+  }
   const kp = Keypair.random();
   await fund(network, kp.publicKey());
   mkdirSync(dir, { recursive: true });

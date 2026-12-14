@@ -48,6 +48,56 @@ export function clientOptions(network: Network) {
   };
 }
 
+/** Outcome of a sent transaction: `NOT_FOUND` while it has not landed (or expired). */
+export async function txStatus(network: Network, hash: string): Promise<"SUCCESS" | "FAILED" | "NOT_FOUND"> {
+  const { status } = await rpcServer(network).getTransaction(hash);
+  if (status === rpc.Api.GetTransactionStatus.SUCCESS) return "SUCCESS";
+  if (status === rpc.Api.GetTransactionStatus.FAILED) return "FAILED";
+  return "NOT_FOUND";
+}
+
+/** Passphrase of a local standalone network. */
+export const STANDALONE_PASSPHRASE = "Standalone Network ; February 2017";
+
+/** A standalone network served from this machine. */
+export function isLocalNetwork(network: Network): boolean {
+  let host: string;
+  try {
+    host = new URL(network.rpcUrl).hostname;
+  } catch {
+    return false;
+  }
+  return (
+    network.name === "local" &&
+    network.networkPassphrase === STANDALONE_PASSPHRASE &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(host)
+  );
+}
+
+/** Whether an account exists on the network. */
+export async function accountExists(network: Network, address: string): Promise<boolean> {
+  try {
+    await rpcServer(network).getAccount(address);
+    return true;
+  } catch (e) {
+    if (/not found/i.test(String((e as Error)?.message ?? e))) return false;
+    throw e;
+  }
+}
+
+/**
+ * Fund `address` with the friendbot unless it exists. Keys are kept across
+ * runs, but a network reset (testnet, a restarted local container) removes
+ * their accounts, so existence is checked every time a key is loaded.
+ */
+export async function ensureFunded(
+  network: Network,
+  address: string,
+  exists: (address: string) => Promise<boolean> = (a) => accountExists(network, a),
+): Promise<void> {
+  if (!(await exists(address))) await fund(network, address);
+}
+
 /** Fund an account on a network with a friendbot (local, testnet). Retries server errors. */
 export async function fund(network: Network, address: string, attempts = 4): Promise<void> {
   if (!network.friendbotUrl) throw new Error(`${network.name} has no friendbot`);
