@@ -13,3 +13,6 @@ export interface Signer {
 export function keypairSigner(keypair: Keypair, networkPassphrase: string): Signer {
   return { address: keypair.publicKey(), ...contract.basicNodeSigner(keypair, networkPassphrase) };
 }
+
+/** Re-exported so apps need no direct stellar-sdk dependency. */
+export { Keypair };

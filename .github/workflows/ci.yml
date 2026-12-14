@@ -63,32 +63,18 @@ jobs:
           done
 
   ts:
-    name: TypeScript (lint, test)
+    name: TypeScript (typecheck, test)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Detect workspace packages
-        id: detect
-        run: |
-          if ls apps/*/package.json packages/*/package.json >/dev/null 2>&1; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "No TypeScript packages yet; skipping lint and test."
-          fi
       - uses: pnpm/action-setup@v6
-        if: steps.detect.outputs.present == 'true'
       - uses: actions/setup-node@v7
-        if: steps.detect.outputs.present == 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - name: install
-        if: steps.detect.outputs.present == 'true'
         run: pnpm install --frozen-lockfile
-      - name: lint
-        if: steps.detect.outputs.present == 'true'
+      - name: typecheck
         run: pnpm lint
       - name: test
-        if: steps.detect.outputs.present == 'true'
         run: pnpm test

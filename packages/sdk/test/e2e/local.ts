@@ -42,7 +42,8 @@ async function main() {
   const account = await program.join(productId!);
   const challenge = await program.challenge(account);
   assert.equal(challenge.trader, trader.publicKey());
-  assert.equal((await program.product(productId!)).sold, soldBefore + 1);
+  // Others may join concurrently; at least ours was counted.
+  assert.ok((await program.product(productId!)).sold >= soldBefore + 1);
   console.log(`joined: account ${account}`);
 
   const info = await venue.info(account);

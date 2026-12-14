@@ -1,0 +1,54 @@
+// End-to-end: the keeper fills a trader's order. The trader only joins and
+// places; it never calls advance. Needs the local network and
+// `pnpm deploy:local`.
+
+import assert from "node:assert/strict";
+import { Keypair, PropChallenge, Side, Venue, fund, keypairSigner, toUnits } from "@orbitprop/sdk";
+import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { Keeper } from "../../src/keeper.js";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function main() {
+  const network = loadNetwork("local");
+  const deployment = loadDeployment(network);
+
+  const trader = Keypair.random();
+  const keeperKey = Keypair.random();
+  await Promise.all([fund(network, trader.publicKey()), fund(network, keeperKey.publicKey())]);
+  const traderSigner = keypairSigner(trader, network.networkPassphrase);
+  const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, traderSigner);
+  const venue = new Venue(network, deployment.contracts.venue.id, traderSigner);
+
+  const account = await program.join(deployment.contracts.prop_challenge.products.demo_sprint!);
+  const { order } = await venue.openMarket(account, { market: 1, side: Side.Short, notional: toUnits("250") });
+  console.log(`trader account ${account} placed order ${order}`);
+
+  const log: Record<string, unknown>[] = [];
+  const keeper = new Keeper(network, deployment, keypairSigner(keeperKey, network.networkPassphrase), {
+    sweepSecs: 0,
+    log: (e) => log.push(e),
+  });
+  for (let i = 0; i < 30 && !log.some((e) => e.account === account && Number(e.fills) > 0); i++) {
+    await keeper.tick();
+    await sleep(2_000);
+  }
+  const mine = log.filter((e) => e.account === account);
+  assert.ok(mine.some((e) => Number(e.fills) > 0), `keeper did not fill: ${JSON.stringify(log, (_, v) => (typeof v === "bigint" ? `${v}` : v))}`);
+  assert.ok(!mine.some((e) => e.error), "keeper logged an error");
+
+  const view = await venue.view(account);
+  assert.equal(view.state.positions.length, 1);
+  assert.equal(view.state.positions[0]!.side, Side.Short);
+  // The keeper learns about its own fill from the next batch of events.
+  await keeper.catchUp();
+  const t = keeper.tracks.get(account)!;
+  assert.equal(t.pending.size, 0);
+  console.log(`keeper filled order ${order}: entry ${view.state.positions[0]!.entry}`);
+  console.log("keeper e2e ok");
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

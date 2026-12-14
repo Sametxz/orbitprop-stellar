@@ -12,6 +12,19 @@ importers:
         specifier: 2.11.14
         version: 2.11.14
 
+  apps/keeper:
+    dependencies:
+      '@orbitprop/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.8
+        version: 22.20.8
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   packages/contracts:
     dependencies:
       '@stellar/stellar-sdk':

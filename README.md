@@ -17,6 +17,7 @@ source are on-chain and verifiable.
 | `contracts/prop-challenge` | First program, v0: challenge products stored as data (markets, risk limits, fee; frozen once sold) and `join`, which takes the fee into the vault and opens a venue account for the trader. Fee token: the native XLM SAC. |
 | `packages/contracts` | Typed TypeScript clients generated from the contract WASM (`pnpm gen:clients`); CI fails if they are out of date. Only the SDK imports them. |
 | `packages/sdk` | `@orbitprop/sdk`: networks and deployments, keypair signers, `Venue` (reads, market orders, cancel, `advance` pinned to an already final tick), `PropChallenge` (products, `join`), a typed event reader, exact token units. Unit tests offline; an end-to-end run on the local network joins, trades and reads the events back. |
+| `apps/keeper` | Keeper v0: follows venue events, advances an account when an order's first tick is final and sweeps accounts with open positions periodically. It only chooses timing; outcomes do not depend on it. `pnpm keeper` (or `--once`). An end-to-end run shows the keeper filling an order the trader never advanced. |
 | CI | GitHub Actions: Rust fmt, clippy (`-D warnings`), tests, wasm builds with a 128 KiB size gate; TypeScript typecheck and tests; generated clients checked against the WASM. |
 
 ## NOT BUILT
@@ -26,7 +27,8 @@ source are on-chain and verifiable.
 | `venue` order types | Limit, stop, SL/TP brackets; `set_delegate`; `preview_*`; `advance_many`; recent-fills ring. |
 | `prop-challenge` v1 | Phases, evaluation metrics, payout reserve and claim. |
 | `mock-program` contract | Test-only second program. |
-| Keeper, web, MCP server, CLI | `apps/*`. Browser wallet signer in the SDK. |
+| Web, MCP server, CLI | `apps/web`, `apps/mcp`, `apps/cli`; browser wallet signer in the SDK. |
+| Keeper v1 | Persisted event cursor, batching, fee budget, metrics. |
 | Deployments | Testnet deployment, `pnpm demo`, real replay series (`data/replay-series.json`). Local deploys use a synthetic series. |
 
 ## Develop
@@ -48,7 +50,8 @@ pnpm deploy:local   # deploys all contracts, adds config/products.toml, joins an
 pnpm i
 pnpm gen:clients    # regenerate packages/contracts from the WASM
 pnpm lint && pnpm test
-pnpm e2e            # needs the local network and pnpm deploy:local
+pnpm e2e            # SDK and keeper end-to-end; needs the local network and pnpm deploy:local
+pnpm keeper         # run the keeper against deployments/local.json
 ```
 
 The v1 design is kept for history in `legacy/`.

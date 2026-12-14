@@ -12,7 +12,8 @@
     "test": "turbo run test",
     "deploy:local": "node scripts/deploy-local.mjs",
     "gen:clients": "node scripts/gen-clients.mjs",
-    "e2e": "turbo run e2e"
+    "e2e": "turbo run e2e --concurrency=1",
+    "keeper": "pnpm --filter @orbitprop/keeper start"
   },
   "devDependencies": {
     "turbo": "2.11.14"

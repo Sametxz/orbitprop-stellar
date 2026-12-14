@@ -32,5 +32,6 @@ soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/
 - `stellar contract build`
 - `stellar container start local`, `pnpm deploy:local` (deploys demo-oracle, venue and prop-challenge locally, adds `config/products.toml`, joins and trades, writes `deployments/local.json`)
 - `pnpm gen:clients` (regenerates `packages/contracts/src` from the release WASM; commit the result, CI checks it)
-- `pnpm e2e` (SDK end-to-end on the local network; needs `pnpm deploy:local`)
+- `pnpm e2e` (SDK and keeper end-to-end on the local network, one at a time; needs `pnpm deploy:local`)
+- `pnpm keeper` (keeper loop; env `ORBIT_NETWORK`, `ORBIT_KEEPER_SECRET`, `ORBIT_POLL_MS`, `ORBIT_SWEEP_SECS`; `--once` for one pass)
 - `pnpm i`, `pnpm lint`, `pnpm test`, `pnpm demo`, `pnpm keeper`, `pnpm local`
