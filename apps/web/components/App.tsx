@@ -12,7 +12,7 @@ import {
   type Signer,
   type Wallet,
 } from "@orbitprop/sdk";
-import { AccountPanel } from "./AccountPanel";
+import { ChallengePanel } from "./ChallengePanel";
 import { errorText, short, tokens } from "@/lib/format";
 
 export function App({ network, deployment }: { network: Network; deployment: Deployment }) {
@@ -20,7 +20,8 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<string>();
   const [products, setProducts] = useState<ProductEntry[]>();
-  const [accounts, setAccounts] = useState<bigint[]>([]);
+  /** The connected trader's challenges, oldest first. */
+  const [challenges, setChallenges] = useState<bigint[]>([]);
   const [selected, setSelected] = useState<bigint>();
 
   const pcId = deployment.contracts.prop_challenge.id;
@@ -45,7 +46,7 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
       // The program indexes challenges by trader; no event history needed.
       const found = await program.challengesOf(s.address);
       setSigner(s);
-      setAccounts(found);
+      setChallenges(found);
       setSelected(found.at(-1));
     } catch (e) {
       setError(errorText(e));
@@ -58,9 +59,9 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
     setError(undefined);
     setBusy("Joining: paying the fee and opening a venue account…");
     try {
-      const account = await program.join(id);
-      setAccounts((a) => [...a, account]);
-      setSelected(account);
+      const challenge = await program.join(id);
+      setChallenges((c) => [...c, challenge]);
+      setSelected(challenge);
       setProducts(await program.products());
     } catch (e) {
       setError(errorText(e));
@@ -101,12 +102,15 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
           <div className="cards">
             {products.map((p, id) => {
               const l = p.product.limits;
+              const r = p.product.rules;
               return (
                 <article key={id} className="card">
                   <h3>{p.product.name}</h3>
                   <dl>
                     <dt>Account</dt><dd>{tokens(l.start)}</dd>
                     <dt>Fee</dt><dd>{tokens(p.product.fee)} XLM</dd>
+                    <dt>Targets</dt><dd>+{r.p1_bps / 100}% then +{r.p2_bps / 100}%</dd>
+                    <dt>Profit split</dt><dd>{r.split_bps / 100}%</dd>
                     <dt>Trailing drawdown</dt><dd>{l.trail_bps / 100}%</dd>
                     <dt>Daily loss</dt><dd>{l.daily_bps / 100}%</dd>
                     <dt>Markets</dt><dd>{p.product.markets.length}</dd>
@@ -122,12 +126,12 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
         )}
       </section>
 
-      {signer && accounts.length > 0 && (
+      {signer && challenges.length > 0 && (
         <section>
           <div className="row">
-            <h2>Your accounts</h2>
+            <h2>Your challenges</h2>
             <div className="tabs">
-              {accounts.map((a) => (
+              {challenges.map((a) => (
                 <button key={a.toString()} className={a === selected ? "tab on" : "tab"} onClick={() => setSelected(a)}>
                   #{a.toString()}
                 </button>
@@ -135,7 +139,7 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
             </div>
           </div>
           {selected !== undefined && (
-            <AccountPanel key={selected.toString()} network={network} deployment={deployment} account={selected} signer={signer} />
+            <ChallengePanel key={selected.toString()} network={network} deployment={deployment} id={selected} signer={signer} />
           )}
         </section>
       )}
