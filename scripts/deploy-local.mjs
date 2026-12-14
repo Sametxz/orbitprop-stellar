@@ -39,10 +39,11 @@ function stellar(args, { quiet = false } = {}) {
     return execFileSync("stellar", ["--config-dir", configDir, ...full], {
       cwd: root,
       encoding: "utf8",
-      stdio: ["ignore", "pipe", quiet ? "ignore" : "inherit"],
+      stdio: ["ignore", "pipe", quiet ? "pipe" : "inherit"],
     }).trim();
   } catch (e) {
-    throw new Error(`stellar ${args.slice(0, 3).join(" ")} failed: ${e.message}`);
+    const detail = String(e.stderr ?? "").trim().split("\n").slice(-6).join("\n");
+    throw new Error(`stellar ${args.slice(0, 3).join(" ")} failed: ${e.message}${detail ? "\n" + detail : ""}`);
   }
 }
 
@@ -152,6 +153,7 @@ async function main() {
       product: {
         name: p.name,
         oracle: oracles[p.oracle],
+        finality_lag: p.finality_lag ?? 0,
         markets: p.markets.map((sym, i) => ({ asset: { Other: sym }, leverage: p.leverage[i] })),
         limits: {
           start: (BigInt(p.start) * TOKEN).toString(),
@@ -190,12 +192,21 @@ async function main() {
   console.log(`   account ${account}, order ${order} active from ${activeFrom}`);
 
   console.log("7/7 wait for the next tick, advance, view");
+  // Polling: a single failed call (e.g. a busy local RPC) is retried; the
+  // last error is reported if no call succeeds.
   let report;
+  let lastError;
   for (let i = 0; i < 30; i++) {
     await sleep(2_000);
-    report = invoke(venue, "advance", { account, until: "18446744073709551615" });
+    try {
+      report = invoke(venue, "advance", { account, until: "18446744073709551615" });
+    } catch (e) {
+      lastError = e;
+      continue;
+    }
     if (report.fills > 0 || report.cursor >= activeFrom) break;
   }
+  if (!report && lastError) throw lastError;
   const view = invoke(venue, "view", { account }, { send: "no" });
   const pos = view.state.positions[0];
   if (!pos) throw new Error(`smoke failed: no position (report ${JSON.stringify(report)})`);

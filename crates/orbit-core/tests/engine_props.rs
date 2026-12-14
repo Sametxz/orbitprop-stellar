@@ -54,6 +54,8 @@ struct Scenario {
     series: Vec<Vec<Option<i128>>>,
     /// `(time, intent)`, sorted by time.
     intents: Vec<(u64, Intent)>,
+    /// Seconds after a tick before the oracle publishes its price.
+    lag: u64,
 }
 
 impl Scenario {
@@ -63,6 +65,20 @@ impl Scenario {
         }
         let k = ((t - T0) / RES) as usize;
         self.series.get(m as usize)?.get(k).copied().flatten()
+    }
+
+    /// The price as an oracle shows it at time `now`: not yet published
+    /// until `t + lag`.
+    fn price_at(&self, m: u32, t: u64, now: u64) -> Option<i128> {
+        if t + self.lag > now {
+            return None;
+        }
+        self.price(m, t)
+    }
+
+    /// Last time whose ticks are final at `now` (what the venue advances to).
+    fn final_until(&self, now: u64) -> u64 {
+        now.saturating_sub(self.lag)
     }
 }
 
@@ -95,16 +111,26 @@ fn settle(
     acc: &mut Account,
     cfg: &Config,
     sc: &Scenario,
-    until: u64,
+    now: u64,
     mode: Mode,
     max_ticks: u32,
     log: &mut Vec<Log>,
 ) {
+    let until = sc.final_until(now);
     loop {
         let mut sink = |e| log.push(Log::Event(e));
         let report = match mode {
-            Mode::Stepwise => acc.advance_stepwise(cfg, until, |m, t| sc.price(m, t), &mut sink),
-            _ => acc.advance(cfg, until, max_ticks, 64, |m, t| sc.price(m, t), &mut sink),
+            Mode::Stepwise => {
+                acc.advance_stepwise(cfg, until, |m, t| sc.price_at(m, t, now), &mut sink)
+            }
+            _ => acc.advance(
+                cfg,
+                until,
+                max_ticks,
+                64,
+                |m, t| sc.price_at(m, t, now),
+                &mut sink,
+            ),
         }
         .unwrap();
         if !report.more {
@@ -131,8 +157,16 @@ fn run(sc: &Scenario, keepers: &[(u64, u32)], mode: Mode) -> (Account, Vec<Log>)
             // A keeper: one bounded call, maybe leaving work for later.
             let max_ticks = keepers[i].1;
             let mut sink = |e| log.push(Log::Event(e));
-            acc.advance(&cfg, at, max_ticks, 64, |m, t| sc.price(m, t), &mut sink)
-                .unwrap();
+            let until = sc.final_until(at);
+            acc.advance(
+                &cfg,
+                until,
+                max_ticks,
+                64,
+                |m, t| sc.price_at(m, t, at),
+                &mut sink,
+            )
+            .unwrap();
             continue;
         }
         // An intent: settle-on-touch first, then act.
@@ -187,7 +221,7 @@ fn run(sc: &Scenario, keepers: &[(u64, u32)], mode: Mode) -> (Account, Vec<Log>)
     } else {
         u32::MAX
     };
-    settle(&mut acc, &cfg, sc, END, mode, small, &mut log);
+    settle(&mut acc, &cfg, sc, END + sc.lag, mode, small, &mut log);
     (acc, log)
 }
 
@@ -225,12 +259,14 @@ fn scenario() -> impl Strategy<Value = Scenario> {
     (
         prop::collection::vec(series(), MARKETS as usize),
         prop::collection::vec((0..TICKS * RES / 3, intent()), 0..14),
+        prop_oneof![Just(0u64), Just(1), Just(9), Just(10), Just(25), Just(47)],
     )
-        .prop_map(|(series, mut intents)| {
+        .prop_map(|(series, mut intents, lag)| {
             intents.sort_by_key(|(t, _)| *t);
             Scenario {
                 series,
                 intents: intents.into_iter().map(|(t, i)| (T0 + t, i)).collect(),
+                lag,
             }
         })
 }
@@ -254,7 +290,8 @@ proptest! {
 
     /// Path independence: who advances, when, and in how many pieces does
     /// not change the final state or the event history. Skipping idle
-    /// stretches matches stepping through every tick.
+    /// stretches matches stepping through every tick. The oracle publishes
+    /// each tick `lag` seconds late; callers advance only over final ticks.
     #[test]
     fn path_independence(sc in scenario(), ks in keepers()) {
         let (lazy, lazy_log) = run(&sc, &ks, Mode::Lazy);

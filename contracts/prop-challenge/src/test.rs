@@ -86,6 +86,7 @@ impl Setup {
         Product {
             name: symbol_short!("sprint"),
             oracle: self.oracle.clone(),
+            finality_lag: 0,
             markets: vec![
                 &self.env,
                 MarketSpec {
@@ -134,6 +135,12 @@ fn add_product_is_admin_only_and_validated() {
         Err(Ok(Error::InvalidProduct))
     );
     let mut bad = s.demo_sprint();
+    bad.finality_lag = 86_401;
+    assert_eq!(
+        c.try_add_product(&bad, &true),
+        Err(Ok(Error::InvalidProduct))
+    );
+    let mut bad = s.demo_sprint();
     bad.markets = Vec::new(&s.env);
     assert_eq!(
         c.try_add_product(&bad, &true),
@@ -174,6 +181,7 @@ fn join_takes_the_fee_and_opens_a_venue_account() {
     assert_eq!(info.manager, s.program);
     assert_eq!(info.oracle, s.oracle);
     assert_eq!(info.limits.start, 1_000 * TOKEN);
+    assert_eq!(info.finality_lag, 0);
     assert_eq!(v.state(&account).status, VenueStatus::Active);
 }
 
@@ -257,4 +265,16 @@ fn admin_withdraws_only_free_funds() {
     assert_eq!(s.env.auths()[0].0, s.admin);
     assert_eq!(s.balance(&to), 4 * TOKEN);
     assert_eq!(c.vault().free, 6 * TOKEN);
+}
+
+#[test]
+fn join_passes_the_product_finality_lag_to_the_venue() {
+    let s = Setup::new();
+    let c = s.client();
+    let mut lagged = s.demo_sprint();
+    lagged.finality_lag = 40;
+    c.add_product(&lagged, &true);
+    let account = c.join(&s.trader, &0);
+    let v = VenueTestClient::new(&s.env, &s.venue);
+    assert_eq!(v.info(&account).finality_lag, 40);
 }

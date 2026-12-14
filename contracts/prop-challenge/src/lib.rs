@@ -53,6 +53,7 @@ pub trait VenueInterface {
         oracle: Address,
         markets: Vec<MarketSpec>,
         limits: Limits,
+        finality_lag: u64,
     ) -> u64;
 }
 
@@ -64,6 +65,8 @@ pub trait VenueInterface {
 pub struct Product {
     pub name: Symbol,
     pub oracle: Address,
+    /// Seconds after a tick before the oracle's price for it is final (0 for the demo oracle).
+    pub finality_lag: u64,
     pub markets: Vec<MarketSpec>,
     pub limits: Limits,
     /// Price in the program's token (7 decimals for SAC tokens).
@@ -260,7 +263,14 @@ impl PropChallenge {
 
         let venue = VenueClient::new(&env, &venue_address(&env));
         let p = &entry.product;
-        let account = venue.open_account(&this, &trader, &p.oracle, &p.markets, &p.limits);
+        let account = venue.open_account(
+            &this,
+            &trader,
+            &p.oracle,
+            &p.markets,
+            &p.limits,
+            &p.finality_lag,
+        );
 
         let mut vault = read_vault(&env);
         vault.free = vault.free.checked_add(fee).ok_or(Error::Overflow)?;
@@ -369,7 +379,8 @@ fn validate(p: &Product) -> Result<(), Error> {
         && (1..10_000).contains(&l.trail_bps)
         && l.fee_ppm < 1_000_000
         && (1..=5).contains(&l.max_positions)
-        && l.max_fill_delay_ticks <= 100;
+        && l.max_fill_delay_ticks <= 100
+        && p.finality_lag <= 86_400;
     if ok {
         Ok(())
     } else {

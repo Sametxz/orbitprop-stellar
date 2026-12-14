@@ -12,6 +12,13 @@
 //! - `advance`: anyone may move an account's cursor forward. Callers choose
 //!   only when work happens, never its outcome.
 //! - `view`: the account as of now, computed in memory without writing.
+//!
+//! **Finality.** A tick `t` is processed only once `t + finality_lag <= now`,
+//! where `finality_lag` is how long the account's oracle takes to publish a
+//! tick (set by the manager at opening; 0 for the demo oracle). Processing a
+//! tick before its price is published would record a gap and skip it for good,
+//! making outcomes depend on call timing. Every path that processes ticks goes
+//! through `run`, which applies this bound.
 
 #![no_std]
 
@@ -33,6 +40,8 @@ pub const MAX_TICKS: u32 = 64;
 pub const MAX_EVENTS: u32 = 64;
 /// Prices fetched per oracle call.
 const RANGE_CHUNK: u32 = 32;
+/// Largest accepted finality lag (one day).
+pub const MAX_FINALITY_LAG: u64 = 86_400;
 
 // ---- Oracle interface (SEP-40 shape; `prices_range` is the demo extension) ----
 
@@ -122,6 +131,8 @@ pub struct AccountInfo {
     pub oracle: Address,
     /// Seconds per tick, read from the oracle at opening.
     pub resolution: u64,
+    /// Seconds after a tick before its price counts as final.
+    pub finality_lag: u64,
     pub markets: Vec<MarketSpec>,
     pub limits: Limits,
     pub opened_at: u64,
@@ -201,9 +212,11 @@ pub struct AccountView {
     /// Equity at the cursor tick; `None` if a needed price is missing.
     pub equity: Option<i128>,
     pub used_margin: i128,
-    /// False if the cursor could not reach `as_of` in one call.
+    /// False if the cursor could not reach the last final tick in one call.
     pub settled: bool,
     pub as_of: u64,
+    /// Ticks up to this time are final (`as_of - finality_lag`).
+    pub final_until: u64,
 }
 
 #[contracterror]
@@ -336,9 +349,13 @@ impl Venue {
         oracle: Address,
         markets: Vec<MarketSpec>,
         limits: Limits,
+        finality_lag: u64,
     ) -> Result<u64, Error> {
         manager.require_auth();
-        if markets.is_empty() || markets.len() as usize > MAX_MARKETS {
+        if markets.is_empty()
+            || markets.len() as usize > MAX_MARKETS
+            || finality_lag > MAX_FINALITY_LAG
+        {
             return Err(Error::InvalidConfig);
         }
         let resolution = u64::from(OracleClient::new(&env, &oracle).resolution());
@@ -348,6 +365,7 @@ impl Venue {
             owner: owner.clone(),
             oracle,
             resolution,
+            finality_lag,
             markets,
             limits,
             opened_at: now,
@@ -424,12 +442,11 @@ impl Venue {
         Ok(())
     }
 
-    /// Process ticks up to `min(until, now)`. Anyone may call it.
+    /// Process final ticks up to `min(until, now - finality_lag)`. Anyone may call it.
     pub fn advance(env: Env, account: u64, until: u64) -> Result<AdvanceReport, Error> {
         let info = load_info(&env, account)?;
         let config = config_of(&info)?;
         let mut acc = load_state(&env, account)?;
-        let until = until.min(env.ledger().timestamp());
         let report = run(&env, account, &info, &config, &mut acc, until, true)?;
         save_state(&env, account, &acc);
         Ok(AdvanceReport {
@@ -456,6 +473,7 @@ impl Venue {
             used_margin: acc.used_margin(&config)?,
             settled: !report.more,
             as_of: now,
+            final_until: final_until(&env, &info),
         })
     }
 
@@ -480,7 +498,13 @@ fn authorize(info: &AccountInfo, caller: &Address) -> Result<(), Error> {
     Ok(())
 }
 
-/// Advance to `until`, publishing events when `publish` is set.
+/// Latest time whose ticks are final: `now - finality_lag`.
+fn final_until(env: &Env, info: &AccountInfo) -> u64 {
+    env.ledger().timestamp().saturating_sub(info.finality_lag)
+}
+
+/// Advance to `min(until, final_until)`, publishing events when `publish_events` is set.
+/// The only place ticks are processed.
 fn run(
     env: &Env,
     account: u64,
@@ -490,6 +514,7 @@ fn run(
     until: u64,
     publish_events: bool,
 ) -> Result<engine::Report, Error> {
+    let until = until.min(final_until(env, info));
     let mut prices = Prices::new(env, info, until);
     let report = acc.advance(
         config,
@@ -506,7 +531,7 @@ fn run(
     Ok(report)
 }
 
-/// Settle-on-touch for trader intents: the account must reach `now`.
+/// Settle-on-touch for trader intents: the account must reach the last final tick.
 fn settle_fully(
     env: &Env,
     account: u64,

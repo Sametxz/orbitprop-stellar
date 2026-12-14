@@ -4,8 +4,8 @@ use super::*;
 use demo_oracle::{Asset as OracleAsset, DemoOracle, DemoOracleClient};
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Ledger as _},
-    vec,
+    testutils::{Address as _, Events as _, Ledger as _},
+    vec, Event as _,
 };
 
 const RES: u64 = 10;
@@ -85,7 +85,13 @@ impl Setup {
     }
 
     fn open(&self) -> u64 {
-        let markets = vec![
+        self.open_with(0, 2)
+    }
+
+    /// Open with a finality lag and the first `n` of BTC, ETH and SOL
+    /// (SOL has no series in the oracle).
+    fn open_with(&self, finality_lag: u64, n: u32) -> u64 {
+        let mut markets = vec![
             &self.env,
             MarketSpec {
                 asset: Asset::Other(symbol_short!("BTC")),
@@ -95,13 +101,21 @@ impl Setup {
                 asset: Asset::Other(symbol_short!("ETH")),
                 leverage: 5,
             },
+            MarketSpec {
+                asset: Asset::Other(symbol_short!("SOL")),
+                leverage: 5,
+            },
         ];
+        while markets.len() > n {
+            markets.pop_back();
+        }
         self.client().open_account(
             &self.manager,
             &self.owner,
             &self.oracle,
             &markets,
             &Self::limits(),
+            &finality_lag,
         )
     }
 }
@@ -159,7 +173,7 @@ fn open_account_rejects_bad_config() {
     let c = s.client();
     let none = Vec::new(&s.env);
     assert_eq!(
-        c.try_open_account(&s.manager, &s.owner, &s.oracle, &none, &Setup::limits()),
+        c.try_open_account(&s.manager, &s.owner, &s.oracle, &none, &Setup::limits(), &0),
         Err(Ok(Error::InvalidConfig))
     );
     let markets = vec![
@@ -170,7 +184,14 @@ fn open_account_rejects_bad_config() {
         },
     ];
     assert_eq!(
-        c.try_open_account(&s.manager, &s.owner, &s.oracle, &markets, &Setup::limits()),
+        c.try_open_account(
+            &s.manager,
+            &s.owner,
+            &s.oracle,
+            &markets,
+            &Setup::limits(),
+            &0
+        ),
         Err(Ok(Error::InvalidConfig))
     );
 }
@@ -387,4 +408,100 @@ fn keepers_change_timing_not_outcomes() {
     let without = scenario(false);
     assert_eq!(with_keeper.positions.len(), 0);
     assert_eq!(with_keeper, without);
+}
+
+#[test]
+fn finality_lag_holds_back_unpublished_ticks() {
+    const LAG: u64 = 25;
+    let s = Setup::new(&path(100, 100, 300), &flat(300));
+    let id = s.open_with(LAG, 2);
+    let c = s.client();
+    assert_eq!(c.info(&id).finality_lag, LAG);
+    let (_, active_from) = c.place(&s.owner, &id, &long_btc(1_000));
+    assert_eq!(active_from, START_TIME + RES);
+
+    // One second before the tick is final: nothing is processed for it.
+    s.at(active_from + LAG - 1);
+    let r = c.advance(&id, &u64::MAX);
+    assert_eq!((r.ticks, r.fills, r.cursor), (0, 0, START_TIME));
+    assert!(s.env.events().all().events().is_empty());
+    let v = c.view(&id);
+    assert_eq!(v.state.positions.len(), 0);
+    assert_eq!(v.final_until, active_from - 1);
+    // Settle-on-touch respects the same bound: the order is still waiting.
+    assert_eq!(c.state(&id).orders.len(), 1);
+
+    // Once final, the tick is processed at its own price.
+    s.at(active_from + LAG);
+    let r = c.advance(&id, &u64::MAX);
+    assert_eq!((r.fills, r.cursor), (1, active_from));
+    let k = ((active_from - s.t0) / RES) as usize;
+    assert_eq!(
+        c.state(&id).positions.get(0).unwrap().entry,
+        path(100, 100, 300)[k]
+    );
+}
+
+#[test]
+fn missing_price_at_a_final_tick_is_a_gap() {
+    const LAG: u64 = 25;
+    let s = Setup::new(&flat(300), &flat(300));
+    // Market 2 (SOL) has no series: its price is missing at every final tick.
+    let id = s.open_with(LAG, 3);
+    let c = s.client();
+    let sol = OrderReq::Open(OpenReq {
+        market: 2,
+        side: Side::Long,
+        notional: 100 * TOKEN,
+    });
+    let (order, active_from) = c.place(&s.owner, &id, &sol);
+    s.at(active_from + LAG);
+    c.advance(&id, &u64::MAX);
+    let gap = TickGap {
+        account: id,
+        market: 2,
+        tick: active_from,
+    };
+    assert_eq!(
+        s.env.events().all().events(),
+        std::vec![gap.to_xdr(&s.env, &s.venue)].as_slice()
+    );
+    // After max_fill_delay_ticks more final ticks it is cancelled.
+    s.at(active_from + 3 * RES + LAG);
+    c.advance(&id, &u64::MAX);
+    let cancelled = OrderCancelled {
+        account: id,
+        order,
+        reason: CancelReason::NoPrice,
+        tick: active_from + 3 * RES,
+    };
+    assert!(s
+        .env
+        .events()
+        .all()
+        .events()
+        .contains(&cancelled.to_xdr(&s.env, &s.venue)));
+}
+
+#[test]
+fn finality_lag_is_bounded() {
+    let s = Setup::new(&flat(300), &flat(300));
+    let markets = vec![
+        &s.env,
+        MarketSpec {
+            asset: Asset::Other(symbol_short!("BTC")),
+            leverage: 5,
+        },
+    ];
+    assert_eq!(
+        s.client().try_open_account(
+            &s.manager,
+            &s.owner,
+            &s.oracle,
+            &markets,
+            &Setup::limits(),
+            &(MAX_FINALITY_LAG + 1)
+        ),
+        Err(Ok(Error::InvalidConfig))
+    );
 }

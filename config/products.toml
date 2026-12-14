@@ -5,6 +5,7 @@
 [demo_sprint]
 name = "sprint"
 oracle = "demo_oracle"
+finality_lag = 0          # seconds after a tick before its price is final
 fee = 10
 start = 1000
 daily_bps = 300
