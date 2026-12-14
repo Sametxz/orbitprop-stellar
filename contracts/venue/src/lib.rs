@@ -1,0 +1,837 @@
+//! Venue: the product-agnostic trading core.
+//!
+//! Owns accounts, orders, the tick cursor and positions. Every rule lives in
+//! `orbit-core`; this contract stores state, reads prices from a SEP-40 style
+//! oracle and publishes events. It has no admin, no upgrade path and never
+//! calls programs.
+//!
+//! - `open_account`: a manager (a program) opens an account for an owner with
+//!   its risk limits as data.
+//! - `place` / `cancel`: the owner's intents. Each first settles the account
+//!   up to now (settle-on-touch); intents take effect from the next tick.
+//! - `advance`: anyone may move an account's cursor forward. Callers choose
+//!   only when work happens, never its outcome.
+//! - `view`: the account as of now, computed in memory without writing.
+
+#![no_std]
+
+use orbit_core::engine::{
+    self, Account, CancelReason as CoreCancel, Config, EngineError, Event as CoreEvent, OrderKind,
+    Status as CoreStatus, MAX_MARKETS, MAX_ORDERS, MAX_POSITIONS,
+};
+use orbit_core::pnl::Side as CoreSide;
+use orbit_core::risk::{Breach as CoreBreach, RiskParams, RiskState};
+use soroban_sdk::{
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype, Address,
+    Env, Symbol, Vec,
+};
+
+/// Most ticks one call processes one by one (idle stretches are free).
+/// To be tuned with a CPU benchmark.
+pub const MAX_TICKS: u32 = 64;
+/// Event budget per call (the network allows ~16 KiB of events per tx).
+pub const MAX_EVENTS: u32 = 64;
+/// Prices fetched per oracle call.
+const RANGE_CHUNK: u32 = 32;
+
+// ---- Oracle interface (SEP-40 shape; `prices_range` is the demo extension) ----
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Asset {
+    Stellar(Address),
+    Other(Symbol),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PriceData {
+    pub price: i128,
+    pub timestamp: u64,
+}
+
+#[contractclient(name = "OracleClient")]
+pub trait PriceOracle {
+    fn resolution(env: Env) -> u32;
+    fn prices_range(env: Env, asset: Asset, from: u64, n: u32) -> Vec<Option<PriceData>>;
+}
+
+// ---- Types ----
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Side {
+    Long = 0,
+    Short = 1,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Status {
+    Active = 0,
+    Halted = 1,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum CancelReason {
+    User = 0,
+    NoPrice = 1,
+    Margin = 2,
+    Halt = 3,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Breach {
+    Trailing = 0,
+    Daily = 1,
+}
+
+/// One tradable market of an account.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MarketSpec {
+    pub asset: Asset,
+    pub leverage: u32,
+}
+
+/// Risk limits and costs of an account, given as data by its manager.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Limits {
+    /// Starting balance.
+    pub start: i128,
+    pub daily_bps: u32,
+    pub trail_bps: u32,
+    pub fee_ppm: u32,
+    pub max_positions: u32,
+    pub max_fill_delay_ticks: u32,
+}
+
+/// Fixed facts about an account.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountInfo {
+    pub manager: Address,
+    pub owner: Address,
+    pub oracle: Address,
+    /// Seconds per tick, read from the oracle at opening.
+    pub resolution: u64,
+    pub markets: Vec<MarketSpec>,
+    pub limits: Limits,
+    pub opened_at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OpenReq {
+    pub market: u32,
+    pub side: Side,
+    pub notional: i128,
+}
+
+/// An order request.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OrderReq {
+    /// Open a position at market.
+    Open(OpenReq),
+    /// Close the position with this id at market.
+    Close(u32),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrderData {
+    pub id: u32,
+    pub req: OrderReq,
+    pub active_from: u64,
+    /// `u64::MAX` unless a cancel is pending.
+    pub cancel_from: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PositionData {
+    pub id: u32,
+    pub market: u32,
+    pub side: Side,
+    pub notional: i128,
+    pub entry: i128,
+}
+
+/// Mutable account state.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountState {
+    pub status: Status,
+    pub balance: i128,
+    pub hwm: i128,
+    pub floor: i128,
+    pub day_index: u64,
+    pub sod: i128,
+    /// Last processed tick.
+    pub cursor: u64,
+    pub next_id: u32,
+    pub positions: Vec<PositionData>,
+    pub orders: Vec<OrderData>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdvanceReport {
+    pub ticks: u32,
+    pub fills: u32,
+    pub halted: bool,
+    /// More ticks remain before `until`; call again.
+    pub more: bool,
+    pub cursor: u64,
+}
+
+/// An account as of `as_of`, computed in memory.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountView {
+    pub state: AccountState,
+    /// Equity at the cursor tick; `None` if a needed price is missing.
+    pub equity: Option<i128>,
+    pub used_margin: i128,
+    /// False if the cursor could not reach `as_of` in one call.
+    pub settled: bool,
+    pub as_of: u64,
+}
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    InvalidConfig = 1,
+    AccountNotFound = 2,
+    NotOwner = 3,
+    NotActive = 4,
+    UnknownMarket = 5,
+    InvalidAmount = 6,
+    TooManyOrders = 7,
+    SlotsFull = 8,
+    PositionNotFound = 9,
+    ClosePending = 10,
+    OrderNotFound = 11,
+    CancelPending = 12,
+    /// The account has more ticks to process than one call allows; call `advance` first.
+    NotSettled = 13,
+    Math = 14,
+}
+
+impl From<EngineError> for Error {
+    fn from(e: EngineError) -> Self {
+        match e {
+            EngineError::Math(_) => Error::Math,
+            EngineError::InvalidConfig => Error::InvalidConfig,
+            EngineError::NotActive => Error::NotActive,
+            EngineError::UnknownMarket => Error::UnknownMarket,
+            EngineError::InvalidAmount => Error::InvalidAmount,
+            EngineError::TooManyOrders => Error::TooManyOrders,
+            EngineError::SlotsFull => Error::SlotsFull,
+            EngineError::PositionNotFound => Error::PositionNotFound,
+            EngineError::ClosePending => Error::ClosePending,
+            EngineError::OrderNotFound => Error::OrderNotFound,
+            EngineError::CancelPending => Error::CancelPending,
+        }
+    }
+}
+
+// ---- Events ----
+
+#[contractevent(topics = ["account_opened"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountOpened {
+    #[topic]
+    pub account: u64,
+    pub manager: Address,
+    pub owner: Address,
+}
+
+#[contractevent(topics = ["order_placed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrderPlaced {
+    #[topic]
+    pub account: u64,
+    pub order: u32,
+    pub req: OrderReq,
+    pub active_from: u64,
+}
+
+#[contractevent(topics = ["order_filled"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrderFilled {
+    #[topic]
+    pub account: u64,
+    /// 0 when a halt closed the position.
+    pub order: u32,
+    pub position: u32,
+    pub market: u32,
+    pub side: Side,
+    pub notional: i128,
+    pub price: i128,
+    pub tick: u64,
+    pub fee: i128,
+    pub realized: i128,
+    pub closing: bool,
+}
+
+#[contractevent(topics = ["order_cancelled"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrderCancelled {
+    #[topic]
+    pub account: u64,
+    pub order: u32,
+    pub reason: CancelReason,
+    pub tick: u64,
+}
+
+#[contractevent(topics = ["account_halted"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountHalted {
+    #[topic]
+    pub account: u64,
+    pub tick: u64,
+    pub equity: i128,
+    pub breach: Breach,
+}
+
+#[contractevent(topics = ["tick_gap"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TickGap {
+    #[topic]
+    pub account: u64,
+    pub market: u32,
+    pub tick: u64,
+}
+
+// ---- Storage ----
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    NextAccount,
+    Info(u64),
+    State(u64),
+}
+
+#[contract]
+pub struct Venue;
+
+#[contractimpl]
+impl Venue {
+    /// Open an account. The manager (usually a program contract) authorises it.
+    pub fn open_account(
+        env: Env,
+        manager: Address,
+        owner: Address,
+        oracle: Address,
+        markets: Vec<MarketSpec>,
+        limits: Limits,
+    ) -> Result<u64, Error> {
+        manager.require_auth();
+        if markets.is_empty() || markets.len() as usize > MAX_MARKETS {
+            return Err(Error::InvalidConfig);
+        }
+        let resolution = u64::from(OracleClient::new(&env, &oracle).resolution());
+        let now = env.ledger().timestamp();
+        let info = AccountInfo {
+            manager: manager.clone(),
+            owner: owner.clone(),
+            oracle,
+            resolution,
+            markets,
+            limits,
+            opened_at: now,
+        };
+        let config = config_of(&info)?;
+        let account = Account::open(&config, now)?;
+
+        let inst = env.storage().instance();
+        let id: u64 = inst.get(&DataKey::NextAccount).unwrap_or(1);
+        inst.set(
+            &DataKey::NextAccount,
+            &id.checked_add(1).ok_or(Error::Math)?,
+        );
+        extend_instance(&env);
+        save_info(&env, id, &info);
+        save_state(&env, id, &account);
+        AccountOpened {
+            account: id,
+            manager,
+            owner,
+        }
+        .publish(&env);
+        Ok(id)
+    }
+
+    /// Place an order. Returns `(order_id, active_from)`.
+    pub fn place(
+        env: Env,
+        owner: Address,
+        account: u64,
+        req: OrderReq,
+    ) -> Result<(u32, u64), Error> {
+        let info = load_info(&env, account)?;
+        authorize(&info, &owner)?;
+        let config = config_of(&info)?;
+        let mut acc = load_state(&env, account)?;
+        let now = env.ledger().timestamp();
+        settle_fully(&env, account, &info, &config, &mut acc, now)?;
+
+        let kind = match &req {
+            OrderReq::Open(o) => OrderKind::Open {
+                market: o.market,
+                side: o.side.into(),
+                notional: o.notional,
+            },
+            OrderReq::Close(position) => OrderKind::Close {
+                position: *position,
+            },
+        };
+        let (order, active_from) = acc.place(&config, kind, now)?;
+        save_state(&env, account, &acc);
+        OrderPlaced {
+            account,
+            order,
+            req,
+            active_from,
+        }
+        .publish(&env);
+        Ok((order, active_from))
+    }
+
+    /// Cancel an order from the next tick on.
+    pub fn cancel(env: Env, owner: Address, account: u64, order: u32) -> Result<(), Error> {
+        let info = load_info(&env, account)?;
+        authorize(&info, &owner)?;
+        let config = config_of(&info)?;
+        let mut acc = load_state(&env, account)?;
+        let now = env.ledger().timestamp();
+        settle_fully(&env, account, &info, &config, &mut acc, now)?;
+        if let Some(e) = acc.cancel(&config, order, now)? {
+            publish(&env, account, e);
+        }
+        save_state(&env, account, &acc);
+        Ok(())
+    }
+
+    /// Process ticks up to `min(until, now)`. Anyone may call it.
+    pub fn advance(env: Env, account: u64, until: u64) -> Result<AdvanceReport, Error> {
+        let info = load_info(&env, account)?;
+        let config = config_of(&info)?;
+        let mut acc = load_state(&env, account)?;
+        let until = until.min(env.ledger().timestamp());
+        let report = run(&env, account, &info, &config, &mut acc, until, true)?;
+        save_state(&env, account, &acc);
+        Ok(AdvanceReport {
+            ticks: report.ticks,
+            fills: report.fills,
+            halted: report.halted,
+            more: report.more,
+            cursor: acc.cursor,
+        })
+    }
+
+    /// The account as of now, advanced in memory. Writes nothing.
+    pub fn view(env: Env, account: u64) -> Result<AccountView, Error> {
+        let info = load_info(&env, account)?;
+        let config = config_of(&info)?;
+        let mut acc = load_state(&env, account)?;
+        let now = env.ledger().timestamp();
+        let report = run(&env, account, &info, &config, &mut acc, now, false)?;
+        let mut prices = Prices::new(&env, &info, acc.cursor);
+        let equity = acc.equity_at(acc.cursor, &mut |m, t| prices.get(m, t))?;
+        Ok(AccountView {
+            state: state_of(&env, &acc),
+            equity,
+            used_margin: acc.used_margin(&config)?,
+            settled: !report.more,
+            as_of: now,
+        })
+    }
+
+    pub fn info(env: Env, account: u64) -> Result<AccountInfo, Error> {
+        load_info(&env, account)
+    }
+
+    /// Stored state, without advancing.
+    pub fn state(env: Env, account: u64) -> Result<AccountState, Error> {
+        let acc = load_state(&env, account)?;
+        Ok(state_of(&env, &acc))
+    }
+}
+
+// ---- Helpers ----
+
+fn authorize(info: &AccountInfo, caller: &Address) -> Result<(), Error> {
+    if *caller != info.owner {
+        return Err(Error::NotOwner);
+    }
+    caller.require_auth();
+    Ok(())
+}
+
+/// Advance to `until`, publishing events when `publish` is set.
+fn run(
+    env: &Env,
+    account: u64,
+    info: &AccountInfo,
+    config: &Config,
+    acc: &mut Account,
+    until: u64,
+    publish_events: bool,
+) -> Result<engine::Report, Error> {
+    let mut prices = Prices::new(env, info, until);
+    let report = acc.advance(
+        config,
+        until,
+        MAX_TICKS,
+        MAX_EVENTS,
+        |m, t| prices.get(m, t),
+        |e| {
+            if publish_events {
+                publish(env, account, e)
+            }
+        },
+    )?;
+    Ok(report)
+}
+
+/// Settle-on-touch for trader intents: the account must reach `now`.
+fn settle_fully(
+    env: &Env,
+    account: u64,
+    info: &AccountInfo,
+    config: &Config,
+    acc: &mut Account,
+    now: u64,
+) -> Result<(), Error> {
+    let report = run(env, account, info, config, acc, now, true)?;
+    if report.more {
+        return Err(Error::NotSettled);
+    }
+    Ok(())
+}
+
+/// Lazily fetched oracle prices for the ticks up to `until`.
+struct Prices<'a> {
+    oracle: OracleClient<'a>,
+    markets: Vec<MarketSpec>,
+    res: u64,
+    until: u64,
+    cache: [Option<(u64, Vec<Option<PriceData>>)>; MAX_MARKETS],
+}
+
+impl<'a> Prices<'a> {
+    fn new(env: &'a Env, info: &AccountInfo, until: u64) -> Self {
+        Prices {
+            oracle: OracleClient::new(env, &info.oracle),
+            markets: info.markets.clone(),
+            res: info.resolution,
+            until,
+            cache: [None, None, None, None],
+        }
+    }
+
+    fn get(&mut self, market: u32, t: u64) -> Option<i128> {
+        if t > self.until {
+            return None;
+        }
+        let res = self.res;
+        let hit = matches!(
+            &self.cache.get(market as usize)?,
+            Some((from, v)) if t >= *from && (t - *from) / res < u64::from(v.len())
+        );
+        if !hit {
+            let asset = self.markets.get(market)?.asset;
+            let n = ((self.until - t) / res + 1).min(u64::from(RANGE_CHUNK)) as u32;
+            let v = self.oracle.prices_range(&asset, &t, &n);
+            self.cache[market as usize] = Some((t, v));
+        }
+        let (from, v) = self.cache[market as usize].as_ref()?;
+        let pd = v.get(((t - from) / res) as u32)??;
+        (pd.timestamp == t && pd.price > 0).then_some(pd.price)
+    }
+}
+
+fn config_of(info: &AccountInfo) -> Result<Config, Error> {
+    let n = info.markets.len();
+    if n == 0 || n as usize > MAX_MARKETS {
+        return Err(Error::InvalidConfig);
+    }
+    let mut leverage = [1u32; MAX_MARKETS];
+    for (i, m) in info.markets.iter().enumerate() {
+        leverage[i] = m.leverage;
+    }
+    let l = &info.limits;
+    let config = Config {
+        risk: RiskParams {
+            start: l.start,
+            daily_bps: l.daily_bps,
+            trail_bps: l.trail_bps,
+        },
+        fee_ppm: l.fee_ppm,
+        max_positions: l.max_positions,
+        max_fill_delay_ticks: l.max_fill_delay_ticks,
+        resolution: info.resolution,
+        markets: n,
+        leverage,
+    };
+    config.validate()?;
+    Ok(config)
+}
+
+fn publish(env: &Env, account: u64, e: CoreEvent) {
+    match e {
+        CoreEvent::Filled {
+            order,
+            position,
+            market,
+            side,
+            notional,
+            price,
+            tick,
+            fee,
+            realized,
+            closing,
+        } => OrderFilled {
+            account,
+            order,
+            position,
+            market,
+            side: side.into(),
+            notional,
+            price,
+            tick,
+            fee,
+            realized,
+            closing,
+        }
+        .publish(env),
+        CoreEvent::Cancelled {
+            order,
+            reason,
+            tick,
+        } => OrderCancelled {
+            account,
+            order,
+            reason: reason.into(),
+            tick,
+        }
+        .publish(env),
+        CoreEvent::Halted {
+            tick,
+            equity,
+            breach,
+        } => AccountHalted {
+            account,
+            tick,
+            equity,
+            breach: breach.into(),
+        }
+        .publish(env),
+        CoreEvent::PriceMissing { market, tick } => TickGap {
+            account,
+            market,
+            tick,
+        }
+        .publish(env),
+    }
+}
+
+// ---- Storage and conversions ----
+
+const DAY_LEDGERS: u32 = 17_280;
+const BUMP_THRESHOLD: u32 = 30 * DAY_LEDGERS;
+
+fn extend_instance(env: &Env) {
+    let max = env.storage().max_ttl();
+    env.storage().instance().extend_ttl(BUMP_THRESHOLD, max);
+}
+
+fn save_info(env: &Env, id: u64, info: &AccountInfo) {
+    let key = DataKey::Info(id);
+    env.storage().persistent().set(&key, info);
+    let max = env.storage().max_ttl();
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, max);
+}
+
+fn load_info(env: &Env, id: u64) -> Result<AccountInfo, Error> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Info(id))
+        .ok_or(Error::AccountNotFound)
+}
+
+fn save_state(env: &Env, id: u64, acc: &Account) {
+    let key = DataKey::State(id);
+    env.storage().persistent().set(&key, &state_of(env, acc));
+    let max = env.storage().max_ttl();
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, max);
+    // Keep the info entry alive as long as the state.
+    env.storage()
+        .persistent()
+        .extend_ttl(&DataKey::Info(id), BUMP_THRESHOLD, max);
+}
+
+fn load_state(env: &Env, id: u64) -> Result<Account, Error> {
+    let s: AccountState = env
+        .storage()
+        .persistent()
+        .get(&DataKey::State(id))
+        .ok_or(Error::AccountNotFound)?;
+    account_of(&s)
+}
+
+fn state_of(env: &Env, acc: &Account) -> AccountState {
+    let mut positions = Vec::new(env);
+    for p in acc.positions.iter().flatten() {
+        positions.push_back(PositionData {
+            id: p.id,
+            market: p.market,
+            side: p.side.into(),
+            notional: p.notional,
+            entry: p.entry,
+        });
+    }
+    let mut orders = Vec::new(env);
+    for o in acc.orders.iter().flatten() {
+        let req = match o.kind {
+            OrderKind::Open {
+                market,
+                side,
+                notional,
+            } => OrderReq::Open(OpenReq {
+                market,
+                side: side.into(),
+                notional,
+            }),
+            OrderKind::Close { position } => OrderReq::Close(position),
+        };
+        orders.push_back(OrderData {
+            id: o.id,
+            req,
+            active_from: o.active_from,
+            cancel_from: o.cancel_from,
+        });
+    }
+    AccountState {
+        status: match acc.status {
+            CoreStatus::Active => Status::Active,
+            CoreStatus::Halted => Status::Halted,
+        },
+        balance: acc.balance,
+        hwm: acc.risk.hwm,
+        floor: acc.risk.floor,
+        day_index: acc.risk.day_index,
+        sod: acc.risk.sod,
+        cursor: acc.cursor,
+        next_id: acc.next_id,
+        positions,
+        orders,
+    }
+}
+
+fn account_of(s: &AccountState) -> Result<Account, Error> {
+    if s.positions.len() as usize > MAX_POSITIONS || s.orders.len() as usize > MAX_ORDERS {
+        return Err(Error::InvalidConfig);
+    }
+    let mut positions = [None; MAX_POSITIONS];
+    for (i, p) in s.positions.iter().enumerate() {
+        positions[i] = Some(engine::Position {
+            id: p.id,
+            market: p.market,
+            side: p.side.into(),
+            notional: p.notional,
+            entry: p.entry,
+        });
+    }
+    let mut orders = [None; MAX_ORDERS];
+    for (i, o) in s.orders.iter().enumerate() {
+        let kind = match o.req {
+            OrderReq::Open(r) => OrderKind::Open {
+                market: r.market,
+                side: r.side.into(),
+                notional: r.notional,
+            },
+            OrderReq::Close(position) => OrderKind::Close { position },
+        };
+        orders[i] = Some(engine::Order {
+            id: o.id,
+            kind,
+            active_from: o.active_from,
+            cancel_from: o.cancel_from,
+        });
+    }
+    Ok(Account {
+        status: match s.status {
+            Status::Active => CoreStatus::Active,
+            Status::Halted => CoreStatus::Halted,
+        },
+        balance: s.balance,
+        risk: RiskState {
+            hwm: s.hwm,
+            floor: s.floor,
+            day_index: s.day_index,
+            sod: s.sod,
+        },
+        cursor: s.cursor,
+        next_id: s.next_id,
+        positions,
+        orders,
+    })
+}
+
+impl From<Side> for CoreSide {
+    fn from(s: Side) -> Self {
+        match s {
+            Side::Long => CoreSide::Long,
+            Side::Short => CoreSide::Short,
+        }
+    }
+}
+
+impl From<CoreSide> for Side {
+    fn from(s: CoreSide) -> Self {
+        match s {
+            CoreSide::Long => Side::Long,
+            CoreSide::Short => Side::Short,
+        }
+    }
+}
+
+impl From<CoreCancel> for CancelReason {
+    fn from(r: CoreCancel) -> Self {
+        match r {
+            CoreCancel::User => CancelReason::User,
+            CoreCancel::NoPrice => CancelReason::NoPrice,
+            CoreCancel::Margin => CancelReason::Margin,
+            CoreCancel::Halt => CancelReason::Halt,
+        }
+    }
+}
+
+impl From<CoreBreach> for Breach {
+    fn from(b: CoreBreach) -> Self {
+        match b {
+            CoreBreach::Trailing => Breach::Trailing,
+            CoreBreach::Daily => Breach::Daily,
+        }
+    }
+}
+
+#[cfg(test)]
+mod test;

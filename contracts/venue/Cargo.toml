@@ -1,0 +1,20 @@
+[package]
+name = "venue"
+description = "OrbitProp trading core: accounts, orders, tick cursor and risk. No admin, no upgrade."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+orbit-core = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+demo-oracle = { workspace = true }
