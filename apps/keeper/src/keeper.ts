@@ -3,6 +3,8 @@ import { apply, due, needsInfo, type Tracks } from "./plan.js";
 
 export interface KeeperOptions {
   sweepSecs: number;
+  /** Most sweeps per pass (default 5). */
+  maxSweeps?: number;
   log?: (entry: Record<string, unknown>) => void;
 }
 
@@ -60,7 +62,11 @@ export class Keeper {
       this.tracks.get(account)!.finalityLag = info.finality_lag;
     }
     let advanced = 0;
-    for (const { account, reason } of due(this.tracks, { now: this.now, sweepSecs: this.opts.sweepSecs })) {
+    for (const { account, reason } of due(this.tracks, {
+      now: this.now,
+      sweepSecs: this.opts.sweepSecs,
+      maxSweeps: this.opts.maxSweeps ?? 5,
+    })) {
       try {
         const report = await this.venue.advance(account);
         this.tracks.get(account)!.lastAdvance = this.now;

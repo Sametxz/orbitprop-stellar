@@ -60,28 +60,36 @@ export interface DueOptions {
   now: number;
   /** Advance accounts with open positions at least this often (seconds); 0 = never. */
   sweepSecs: number;
+  /** Most sweeps returned per pass, so sweeps never hold up due orders. */
+  maxSweeps?: number;
 }
 
 export type Reason = "order" | "sweep";
 
 /**
- * Accounts worth an `advance` now: an order whose first tick is final, or open
- * positions not advanced for `sweepSecs`. Accounts with an unknown finality
- * lag are not returned; read their `info` first (see {@link needsInfo}).
+ * Accounts worth an `advance` now: first every account with an order whose
+ * first tick is final (by account id), then at most `maxSweeps` accounts with
+ * open positions not advanced for `sweepSecs` (least recently advanced first).
+ * Accounts with an unknown finality lag are not returned; read their `info`
+ * first (see {@link needsInfo}).
  */
 export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; reason: Reason }> {
-  const out: Array<{ account: bigint; reason: Reason }> = [];
+  const orders: Array<{ account: bigint; reason: Reason }> = [];
+  const sweeps: Array<{ account: bigint; reason: Reason; last: number }> = [];
   const now = BigInt(o.now);
   for (const [account, t] of tracks) {
     if (t.halted || t.finalityLag === undefined) continue;
     const lag = t.finalityLag;
     const orderDue = [...t.pending.values()].some((from) => from + lag <= now);
-    if (orderDue) out.push({ account, reason: "order" });
+    if (orderDue) orders.push({ account, reason: "order" });
     else if (o.sweepSecs > 0 && t.openPositions > 0 && o.now - t.lastAdvance >= o.sweepSecs) {
-      out.push({ account, reason: "sweep" });
+      sweeps.push({ account, reason: "sweep", last: t.lastAdvance });
     }
   }
-  return out.sort((a, b) => (a.account < b.account ? -1 : 1));
+  orders.sort((a, b) => (a.account < b.account ? -1 : 1));
+  sweeps.sort((a, b) => a.last - b.last || (a.account < b.account ? -1 : 1));
+  const picked = sweeps.slice(0, o.maxSweeps ?? Infinity).map(({ account, reason }) => ({ account, reason }));
+  return [...orders, ...picked];
 }
 
 /** Live accounts whose finality lag has not been read yet. */

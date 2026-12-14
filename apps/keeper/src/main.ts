@@ -3,7 +3,8 @@
 //
 // Env: ORBIT_NETWORK (default local), ORBIT_KEEPER_SECRET (required where
 // there is no friendbot; otherwise a key is kept in .orbit/), ORBIT_POLL_MS
-// (default 2000), ORBIT_SWEEP_SECS (default 60). Flag --once: one pass, exit.
+// (default 2000), ORBIT_SWEEP_SECS (default 60), ORBIT_MAX_SWEEPS per pass
+// (default 5; due orders are always served first). Flag --once: one pass, exit.
 
 import { Keypair, keypairSigner } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork, localKey } from "@orbitprop/sdk/node";
@@ -24,6 +25,7 @@ async function main() {
 
   const keeper = new Keeper(network, deployment, keypairSigner(keypair, network.networkPassphrase), {
     sweepSecs: Number(env("ORBIT_SWEEP_SECS", "60")),
+    maxSweeps: Number(env("ORBIT_MAX_SWEEPS", "5")),
   });
   const pollMs = Number(env("ORBIT_POLL_MS", "2000"));
   console.log(JSON.stringify({ keeper: keypair.publicKey(), network: network.name, venue: deployment.contracts.venue.id }));

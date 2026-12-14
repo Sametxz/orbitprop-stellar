@@ -63,3 +63,20 @@ test("program events are ignored", () => {
   apply(tracks, { source: "prop_challenge", event: { name: "Joined", data: {} }, meta } as unknown as OrbitEvent);
   assert.equal(tracks.size, 0);
 });
+
+test("due orders come before sweeps, and sweeps are capped, oldest first", () => {
+  const tracks: Tracks = new Map();
+  for (const a of [1n, 2n, 3n, 9n]) {
+    apply(tracks, venue("OrderFilled", { account: a, order: 1, closing: false }));
+    tracks.get(a)!.finalityLag = 0n;
+  }
+  tracks.get(1n)!.lastAdvance = 50;
+  tracks.get(2n)!.lastAdvance = 10;
+  tracks.get(3n)!.lastAdvance = 30;
+  apply(tracks, venue("OrderPlaced", { account: 9n, order: 2, active_from: 90n }));
+  assert.deepEqual(due(tracks, { now: 100, sweepSecs: 10, maxSweeps: 2 }), [
+    { account: 9n, reason: "order" },
+    { account: 2n, reason: "sweep" },
+    { account: 3n, reason: "sweep" },
+  ]);
+});
