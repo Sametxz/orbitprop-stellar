@@ -205,8 +205,15 @@ fn market_order_fills_at_the_next_tick_price() {
     let k0 = (START_TIME - s.t0) / RES; // series index at the opening tick
 
     s.at(START_TIME + 3);
-    let (order, active_from) = c.place(&s.owner, &id, &long_btc(2_000));
-    assert_eq!((order, active_from), (1, START_TIME + RES));
+    let p = c.place(&s.owner, &id, &long_btc(2_000));
+    assert_eq!(
+        p,
+        Placement {
+            order: 1,
+            active_from: START_TIME + RES,
+            queued: false
+        }
+    );
     assert_eq!(c.state(&id).orders.len(), 1);
 
     s.at(START_TIME + RES);
@@ -242,8 +249,7 @@ fn close_realizes_pnl() {
     c.place(&s.owner, &id, &long_btc(1_000));
     s.at(START_TIME + RES + 5);
     // Settle-on-touch fills the open before the close is placed.
-    let (close, _) = c.place(&s.owner, &id, &OrderReq::Close(1));
-    assert_eq!(close, 2);
+    assert_eq!(c.place(&s.owner, &id, &OrderReq::Close(1)).order, 2);
     s.at(START_TIME + 2 * RES);
     c.advance(&id, &u64::MAX);
     let st = c.state(&id);
@@ -336,12 +342,21 @@ fn bounded_work_and_settle_on_touch() {
     let id = s.open();
     let c = s.client();
     c.place(&s.owner, &id, &long_btc(100));
-    s.at(START_TIME + 200 * RES);
-    // Too many ticks for one call: intents must wait for advance.
+    let now = START_TIME + 200 * RES + 4;
+    s.at(now);
+    // Too many ticks for one call: the call advances 64 and queues the intent.
+    let p = c.place(&s.owner, &id, &long_btc(1));
     assert_eq!(
-        c.try_place(&s.owner, &id, &long_btc(1)),
-        Err(Ok(Error::NotSettled))
+        p,
+        Placement {
+            order: 0,
+            active_from: START_TIME + 201 * RES,
+            queued: true
+        }
     );
+    let st = c.state(&id);
+    assert_eq!(st.cursor, START_TIME + 64 * RES);
+    assert_eq!(st.intents.len(), 1);
     let v = c.view(&id);
     assert!(!v.settled);
     let mut calls = 0;
@@ -353,8 +368,89 @@ fn bounded_work_and_settle_on_touch() {
             break;
         }
     }
-    assert_eq!(calls, 4); // 200 ticks / 64 per call
-    c.place(&s.owner, &id, &long_btc(1));
+    assert_eq!(calls, 3); // the remaining 136 ticks at 64 per call
+                          // The last advance reached the intent and placed the order.
+    let placed = OrderPlaced {
+        account: id,
+        order: 2,
+        req: long_btc(1),
+        active_from: START_TIME + 201 * RES,
+    };
+    assert!(s
+        .env
+        .events()
+        .all()
+        .events()
+        .contains(&placed.to_xdr(&s.env, &s.venue)));
+    let st = c.state(&id);
+    assert_eq!(st.intents.len(), 0);
+    assert_eq!(st.orders.len(), 1);
+    assert_eq!(
+        st.orders.get(0).unwrap().active_from,
+        START_TIME + 201 * RES
+    );
+}
+
+/// An exit made while the account is far behind takes effect at the same
+/// tick as if a keeper had kept it current: the trader decides the timing of
+/// their intents, callers only when the work happens.
+#[test]
+fn exit_timing_does_not_depend_on_keepers() {
+    fn scenario(keeper: bool) -> AccountState {
+        let s = Setup::new(&path(100, 37, 400), &flat(400));
+        let id = s.open();
+        let c = s.client();
+        c.place(&s.owner, &id, &long_btc(1_000));
+        let exit = START_TIME + 150 * RES + 7;
+        if keeper {
+            let mut t = START_TIME;
+            while t + RES <= exit {
+                t += RES;
+                s.at(t);
+                c.advance(&id, &u64::MAX);
+            }
+        }
+        s.at(exit);
+        let p = c.place(&s.owner, &id, &OrderReq::Close(1));
+        assert_eq!(p.queued, !keeper);
+        assert_eq!(p.active_from, START_TIME + 151 * RES);
+        s.at(START_TIME + 160 * RES);
+        while c.advance(&id, &u64::MAX).more {}
+        c.state(&id)
+    }
+    let with_keeper = scenario(true);
+    let without = scenario(false);
+    assert_eq!(with_keeper.positions.len(), 0);
+    assert_eq!(with_keeper, without);
+}
+
+#[test]
+fn queued_intents_are_bounded_and_rejections_are_reported() {
+    let s = Setup::new(&flat(1_000), &flat(1_000));
+    let id = s.open();
+    let c = s.client();
+    c.place(&s.owner, &id, &long_btc(100));
+    // 500 ticks behind: each call advances 64 and queues its intent.
+    let t = START_TIME + 500 * RES;
+    s.at(t);
+    for _ in 0..MAX_INTENTS {
+        assert!(c.cancel(&s.owner, &id, &9));
+    }
+    assert_eq!(c.try_cancel(&s.owner, &id, &9), Err(Ok(Error::QueueFull)));
+    // The last advance reaches the intents and rejects them: order 9 never existed.
+    while c.advance(&id, &u64::MAX).more {}
+    let rejected = IntentRejected {
+        account: id,
+        at: t,
+        error: Error::OrderNotFound as u32,
+    };
+    assert!(s
+        .env
+        .events()
+        .all()
+        .events()
+        .contains(&rejected.to_xdr(&s.env, &s.venue)));
+    assert_eq!(c.state(&id).intents.len(), 0);
 }
 
 #[test]
@@ -417,7 +513,7 @@ fn finality_lag_holds_back_unpublished_ticks() {
     let id = s.open_with(LAG, 2);
     let c = s.client();
     assert_eq!(c.info(&id).finality_lag, LAG);
-    let (_, active_from) = c.place(&s.owner, &id, &long_btc(1_000));
+    let active_from = c.place(&s.owner, &id, &long_btc(1_000)).active_from;
     assert_eq!(active_from, START_TIME + RES);
 
     // One second before the tick is final: nothing is processed for it.
@@ -454,7 +550,9 @@ fn missing_price_at_a_final_tick_is_a_gap() {
         side: Side::Long,
         notional: 100 * TOKEN,
     });
-    let (order, active_from) = c.place(&s.owner, &id, &sol);
+    let Placement {
+        order, active_from, ..
+    } = c.place(&s.owner, &id, &sol);
     s.at(active_from + LAG);
     c.advance(&id, &u64::MAX);
     let gap = TickGap {

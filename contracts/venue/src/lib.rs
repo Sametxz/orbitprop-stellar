@@ -7,8 +7,11 @@
 //!
 //! - `open_account`: a manager (a program) opens an account for an owner with
 //!   its risk limits as data.
-//! - `place` / `cancel`: the owner's intents. Each first settles the account
-//!   up to now (settle-on-touch); intents take effect from the next tick.
+//! - `place` / `cancel`: the owner's intents. Each first advances the account
+//!   (settle-on-touch, bounded). If the account then stands at the last final
+//!   tick the intent is applied at once; otherwise it is queued and applied
+//!   by a later advance at exactly that point. Either way the result is the
+//!   same, and intents take effect from the next tick.
 //! - `advance`: anyone may move an account's cursor forward. Callers choose
 //!   only when work happens, never its outcome.
 //! - `view`: the account as of now, computed in memory without writing.
@@ -23,8 +26,9 @@
 #![no_std]
 
 use orbit_core::engine::{
-    self, Account, CancelReason as CoreCancel, Config, EngineError, Event as CoreEvent, OrderKind,
-    Status as CoreStatus, MAX_MARKETS, MAX_ORDERS, MAX_POSITIONS,
+    self, Account, CancelReason as CoreCancel, Config, EngineError, Event as CoreEvent, Intent,
+    IntentKind, OrderKind, Status as CoreStatus, Submitted, MAX_INTENTS, MAX_MARKETS, MAX_ORDERS,
+    MAX_POSITIONS,
 };
 use orbit_core::pnl::Side as CoreSide;
 use orbit_core::risk::{Breach as CoreBreach, RiskParams, RiskState};
@@ -38,6 +42,8 @@ use soroban_sdk::{
 pub const MAX_TICKS: u32 = 64;
 /// Event budget per call (the network allows ~16 KiB of events per tx).
 pub const MAX_EVENTS: u32 = 64;
+/// Events left for the intent of a trader call after advancing.
+const INTENT_EVENTS: u32 = 2;
 /// Prices fetched per oracle call.
 const RANGE_CHUNK: u32 = 32;
 /// Largest accepted finality lag (one day).
@@ -156,6 +162,36 @@ pub enum OrderReq {
     Close(u32),
 }
 
+/// A trader intent: an order or the cancel of one.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum IntentReq {
+    Place(OrderReq),
+    Cancel(u32),
+}
+
+/// An intent waiting for the account to reach `valid_at`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IntentData {
+    /// Ledger time the intent was made.
+    pub at: u64,
+    /// Ticks up to this time were final when it was made.
+    pub valid_at: u64,
+    pub req: IntentReq,
+}
+
+/// What `place` did.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Placement {
+    /// The order id; 0 while queued (see `order_placed` for the id).
+    pub order: u32,
+    /// First tick at which the order can fill.
+    pub active_from: u64,
+    pub queued: bool,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OrderData {
@@ -191,6 +227,8 @@ pub struct AccountState {
     pub next_id: u32,
     pub positions: Vec<PositionData>,
     pub orders: Vec<OrderData>,
+    /// Intents waiting for the cursor, oldest first.
+    pub intents: Vec<IntentData>,
 }
 
 #[contracttype]
@@ -235,9 +273,11 @@ pub enum Error {
     ClosePending = 10,
     OrderNotFound = 11,
     CancelPending = 12,
-    /// The account has more ticks to process than one call allows; call `advance` first.
+    /// No longer returned: intents made while the account is behind are queued.
     NotSettled = 13,
     Math = 14,
+    /// Too many intents are waiting; call `advance` first.
+    QueueFull = 15,
 }
 
 impl From<EngineError> for Error {
@@ -254,6 +294,7 @@ impl From<EngineError> for Error {
             EngineError::ClosePending => Error::ClosePending,
             EngineError::OrderNotFound => Error::OrderNotFound,
             EngineError::CancelPending => Error::CancelPending,
+            EngineError::QueueFull => Error::QueueFull,
         }
     }
 }
@@ -277,6 +318,29 @@ pub struct OrderPlaced {
     pub order: u32,
     pub req: OrderReq,
     pub active_from: u64,
+}
+
+/// An intent was made while the account was behind; a later advance applies it.
+#[contractevent(topics = ["intent_queued"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IntentQueued {
+    #[topic]
+    pub account: u64,
+    pub req: IntentReq,
+    pub at: u64,
+    /// For an order: the first tick at which it can fill.
+    pub active_from: u64,
+}
+
+/// A queued intent failed its checks when applied; nothing changed.
+#[contractevent(topics = ["intent_rejected"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IntentRejected {
+    #[topic]
+    pub account: u64,
+    pub at: u64,
+    /// A venue `Error` code.
+    pub error: u32,
 }
 
 #[contractevent(topics = ["order_filled"])]
@@ -391,55 +455,53 @@ impl Venue {
         Ok(id)
     }
 
-    /// Place an order. Returns `(order_id, active_from)`.
+    /// Place an order. It is checked against the account as of the last final
+    /// tick; if the account is not there yet the order is queued.
     pub fn place(
         env: Env,
         owner: Address,
         account: u64,
         req: OrderReq,
-    ) -> Result<(u32, u64), Error> {
-        let info = load_info(&env, account)?;
-        authorize(&info, &owner)?;
-        let config = config_of(&info)?;
-        let mut acc = load_state(&env, account)?;
-        let now = env.ledger().timestamp();
-        settle_fully(&env, account, &info, &config, &mut acc, now)?;
-
-        let kind = match &req {
-            OrderReq::Open(o) => OrderKind::Open {
-                market: o.market,
-                side: o.side.into(),
-                notional: o.notional,
+    ) -> Result<Placement, Error> {
+        let kind = IntentKind::Place(order_kind(&req));
+        let placement = match touch(&env, &owner, account, kind, IntentReq::Place(req.clone()))? {
+            Submitted::Placed { order, active_from } => {
+                OrderPlaced {
+                    account,
+                    order,
+                    req,
+                    active_from,
+                }
+                .publish(&env);
+                Placement {
+                    order,
+                    active_from,
+                    queued: false,
+                }
+            }
+            Submitted::Queued { active_from } => Placement {
+                order: 0,
+                active_from,
+                queued: true,
             },
-            OrderReq::Close(position) => OrderKind::Close {
-                position: *position,
-            },
+            Submitted::Cancelled(_) => return Err(Error::Math),
         };
-        let (order, active_from) = acc.place(&config, kind, now)?;
-        save_state(&env, account, &acc);
-        OrderPlaced {
-            account,
-            order,
-            req,
-            active_from,
-        }
-        .publish(&env);
-        Ok((order, active_from))
+        Ok(placement)
     }
 
-    /// Cancel an order from the next tick on.
-    pub fn cancel(env: Env, owner: Address, account: u64, order: u32) -> Result<(), Error> {
-        let info = load_info(&env, account)?;
-        authorize(&info, &owner)?;
-        let config = config_of(&info)?;
-        let mut acc = load_state(&env, account)?;
-        let now = env.ledger().timestamp();
-        settle_fully(&env, account, &info, &config, &mut acc, now)?;
-        if let Some(e) = acc.cancel(&config, order, now)? {
-            publish(&env, account, e);
+    /// Cancel an order from the next tick on. Returns true if queued.
+    pub fn cancel(env: Env, owner: Address, account: u64, order: u32) -> Result<bool, Error> {
+        let kind = IntentKind::Cancel(order);
+        match touch(&env, &owner, account, kind, IntentReq::Cancel(order))? {
+            Submitted::Cancelled(removed) => {
+                if let Some(e) = removed {
+                    publish(&env, account, e);
+                }
+                Ok(false)
+            }
+            Submitted::Queued { .. } => Ok(true),
+            Submitted::Placed { .. } => Err(Error::Math),
         }
-        save_state(&env, account, &acc);
-        Ok(())
     }
 
     /// Process final ticks up to `min(until, now - finality_lag)`. Anyone may call it.
@@ -520,7 +582,7 @@ fn run(
         config,
         until,
         MAX_TICKS,
-        MAX_EVENTS,
+        MAX_EVENTS - INTENT_EVENTS,
         |m, t| prices.get(m, t),
         |e| {
             if publish_events {
@@ -531,20 +593,62 @@ fn run(
     Ok(report)
 }
 
-/// Settle-on-touch for trader intents: the account must reach the last final tick.
-fn settle_fully(
+/// Settle-on-touch for a trader intent: advance as far as one call allows,
+/// then submit the intent as of the last final tick. Saves the state.
+fn touch(
     env: &Env,
+    owner: &Address,
     account: u64,
-    info: &AccountInfo,
-    config: &Config,
-    acc: &mut Account,
-    now: u64,
-) -> Result<(), Error> {
-    let report = run(env, account, info, config, acc, now, true)?;
-    if report.more {
-        return Err(Error::NotSettled);
+    kind: IntentKind,
+    req: IntentReq,
+) -> Result<Submitted, Error> {
+    let info = load_info(env, account)?;
+    authorize(&info, owner)?;
+    let config = config_of(&info)?;
+    let mut acc = load_state(env, account)?;
+    let now = env.ledger().timestamp();
+    let valid_at = final_until(env, &info);
+    run(env, account, &info, &config, &mut acc, now, true)?;
+    let submitted = acc.submit(&config, kind, now, valid_at)?;
+    save_state(env, account, &acc);
+    if let Submitted::Queued { active_from } = submitted {
+        IntentQueued {
+            account,
+            req,
+            at: now,
+            active_from,
+        }
+        .publish(env);
     }
-    Ok(())
+    Ok(submitted)
+}
+
+fn order_kind(req: &OrderReq) -> OrderKind {
+    match req {
+        OrderReq::Open(o) => OrderKind::Open {
+            market: o.market,
+            side: o.side.into(),
+            notional: o.notional,
+        },
+        OrderReq::Close(position) => OrderKind::Close {
+            position: *position,
+        },
+    }
+}
+
+fn order_req(kind: &OrderKind) -> OrderReq {
+    match *kind {
+        OrderKind::Open {
+            market,
+            side,
+            notional,
+        } => OrderReq::Open(OpenReq {
+            market,
+            side: side.into(),
+            notional,
+        }),
+        OrderKind::Close { position } => OrderReq::Close(position),
+    }
 }
 
 /// Lazily fetched oracle prices for the ticks up to `until`.
@@ -670,6 +774,26 @@ fn publish(env: &Env, account: u64, e: CoreEvent) {
             tick,
         }
         .publish(env),
+        CoreEvent::Placed {
+            order,
+            kind,
+            active_from,
+            ..
+        } => OrderPlaced {
+            account,
+            order,
+            req: order_req(&kind),
+            active_from,
+        }
+        .publish(env),
+        // A pending cancel shows up as `order_cancelled` when it takes effect.
+        CoreEvent::CancelAccepted { .. } => {}
+        CoreEvent::Rejected { at, error } => IntentRejected {
+            account,
+            at,
+            error: Error::from(error) as u32,
+        }
+        .publish(env),
     }
 }
 
@@ -734,21 +858,9 @@ fn state_of(env: &Env, acc: &Account) -> AccountState {
     }
     let mut orders = Vec::new(env);
     for o in acc.orders.iter().flatten() {
-        let req = match o.kind {
-            OrderKind::Open {
-                market,
-                side,
-                notional,
-            } => OrderReq::Open(OpenReq {
-                market,
-                side: side.into(),
-                notional,
-            }),
-            OrderKind::Close { position } => OrderReq::Close(position),
-        };
         orders.push_back(OrderData {
             id: o.id,
-            req,
+            req: order_req(&o.kind),
             active_from: o.active_from,
             cancel_from: o.cancel_from,
         });
@@ -767,11 +879,28 @@ fn state_of(env: &Env, acc: &Account) -> AccountState {
         next_id: acc.next_id,
         positions,
         orders,
+        intents: {
+            let mut v = Vec::new(env);
+            for i in acc.intents.iter().flatten() {
+                v.push_back(IntentData {
+                    at: i.at,
+                    valid_at: i.valid_at,
+                    req: match &i.kind {
+                        IntentKind::Place(k) => IntentReq::Place(order_req(k)),
+                        IntentKind::Cancel(id) => IntentReq::Cancel(*id),
+                    },
+                });
+            }
+            v
+        },
     }
 }
 
 fn account_of(s: &AccountState) -> Result<Account, Error> {
-    if s.positions.len() as usize > MAX_POSITIONS || s.orders.len() as usize > MAX_ORDERS {
+    if s.positions.len() as usize > MAX_POSITIONS
+        || s.orders.len() as usize > MAX_ORDERS
+        || s.intents.len() as usize > MAX_INTENTS
+    {
         return Err(Error::InvalidConfig);
     }
     let mut positions = [None; MAX_POSITIONS];
@@ -786,17 +915,9 @@ fn account_of(s: &AccountState) -> Result<Account, Error> {
     }
     let mut orders = [None; MAX_ORDERS];
     for (i, o) in s.orders.iter().enumerate() {
-        let kind = match o.req {
-            OrderReq::Open(r) => OrderKind::Open {
-                market: r.market,
-                side: r.side.into(),
-                notional: r.notional,
-            },
-            OrderReq::Close(position) => OrderKind::Close { position },
-        };
         orders[i] = Some(engine::Order {
             id: o.id,
-            kind,
+            kind: order_kind(&o.req),
             active_from: o.active_from,
             cancel_from: o.cancel_from,
         });
@@ -817,6 +938,20 @@ fn account_of(s: &AccountState) -> Result<Account, Error> {
         next_id: s.next_id,
         positions,
         orders,
+        intents: {
+            let mut v = [None; MAX_INTENTS];
+            for (n, i) in s.intents.iter().enumerate() {
+                v[n] = Some(Intent {
+                    at: i.at,
+                    valid_at: i.valid_at,
+                    kind: match &i.req {
+                        IntentReq::Place(r) => IntentKind::Place(order_kind(r)),
+                        IntentReq::Cancel(id) => IntentKind::Cancel(*id),
+                    },
+                });
+            }
+            v
+        },
     })
 }
 

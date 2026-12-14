@@ -16,6 +16,18 @@
 //! - **Bounded work (T6).** `advance` stops after `max_ticks` processed ticks or
 //!   when the event budget is nearly spent, and reports `more`. Idle stretches
 //!   (no positions, no active orders) are skipped for free.
+//! - **Settle-on-touch (T7).** Trader intents go through [`Account::submit`]
+//!   with the time they were made (`at`) and the time up to which prices were
+//!   final then (`valid_at`). An intent is checked against the state after
+//!   every tick up to `valid_at`. If the account is not there yet, the intent
+//!   waits in a small queue and `advance` applies it at exactly that point, so
+//!   how far a caller had advanced never changes the result.
+//! - **Value range.** Start balance <= [`MAX_START`], notional <= [`MAX_NOTIONAL`];
+//!   an oracle price outside `1..=MAX_PRICE` counts as missing. Within these
+//!   bounds PnL cannot overflow; equity and balance saturate at
+//!   +/-[`MAX_VALUE`] (gains are capped, a loss that large is a breach). So no
+//!   tick can fail on trader input or oracle data: `advance` only returns an
+//!   error for an invalid config.
 //!
 //! This version handles market orders (open and close). Limit, stop and
 //! brackets come later.
@@ -31,11 +43,32 @@ pub const MAX_MARKETS: usize = 4;
 pub const MAX_POSITIONS: usize = 5;
 /// Most live orders per account.
 pub const MAX_ORDERS: usize = 8;
+/// Most trader intents waiting for the account to catch up.
+pub const MAX_INTENTS: usize = 4;
 /// `cancel_from` of an order nobody has cancelled.
 pub const NEVER: u64 = u64::MAX;
-/// Upper bound on the events one processed tick can emit: a price-missing
-/// and a cancel per order, a close per position and the halt itself.
-pub const MAX_EVENTS_PER_TICK: u32 = (2 * MAX_ORDERS + MAX_POSITIONS + 1) as u32;
+/// Largest start balance.
+pub const MAX_START: i128 = 1_000_000_000_000_000; // 1e15
+/// Largest order notional.
+pub const MAX_NOTIONAL: i128 = 100_000_000_000_000_000; // 1e17
+/// Largest usable oracle price; larger prices count as missing.
+pub const MAX_PRICE: i128 = 1_000_000_000_000_000_000_000; // 1e21
+/// Equity and balance saturate at +/- this value.
+pub const MAX_VALUE: i128 = 1_000_000_000_000_000_000_000_000_000_000; // 1e30
+
+/// A price the engine can use: `1..=MAX_PRICE`, otherwise treated as missing.
+fn usable(p: Option<i128>) -> Option<i128> {
+    p.filter(|p| (1..=MAX_PRICE).contains(p))
+}
+
+fn clamp_value(v: i128) -> i128 {
+    v.clamp(-MAX_VALUE, MAX_VALUE)
+}
+
+/// Upper bound on the events one processed tick can emit: two per queued
+/// intent applied before it, a price-missing and a cancel per order, a close
+/// per position and the halt itself.
+pub const MAX_EVENTS_PER_TICK: u32 = (2 * MAX_INTENTS + 2 * MAX_ORDERS + MAX_POSITIONS + 1) as u32;
 
 /// Errors from engine operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +84,8 @@ pub enum EngineError {
     ClosePending,
     OrderNotFound,
     CancelPending,
+    /// The intent queue is full; advance the account first.
+    QueueFull,
 }
 
 impl From<MathError> for EngineError {
@@ -83,7 +118,8 @@ impl Config {
             .validate()
             .map_err(|_| EngineError::InvalidConfig)?;
         let markets = self.markets as usize;
-        let ok = self.fee_ppm < 1_000_000
+        let ok = self.risk.start <= MAX_START
+            && self.fee_ppm < 1_000_000
             && (1..=MAX_POSITIONS as u32).contains(&self.max_positions)
             && self.max_fill_delay_ticks <= 100
             && self.resolution > 0
@@ -137,6 +173,39 @@ pub struct Position {
     pub entry: i128,
 }
 
+/// A trader intent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntentKind {
+    Place(OrderKind),
+    Cancel(u32),
+}
+
+/// An intent waiting for the account to reach `valid_at`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Intent {
+    /// Ledger time the intent was made. Orders take effect from `next_tick(at)`.
+    pub at: u64,
+    /// The intent is checked against the state after every tick up to this time.
+    pub valid_at: u64,
+    pub kind: IntentKind,
+}
+
+/// What [`Account::submit`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Submitted {
+    Placed {
+        order: u32,
+        active_from: u64,
+    },
+    /// A cancel; the event if the order was removed at once.
+    Cancelled(Option<Event>),
+    /// Waiting for the account to reach `valid_at`; an order would take
+    /// effect from `active_from`.
+    Queued {
+        active_from: u64,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Account {
     pub status: Status,
@@ -147,6 +216,8 @@ pub struct Account {
     pub next_id: u32,
     pub positions: [Option<Position>; MAX_POSITIONS],
     pub orders: [Option<Order>; MAX_ORDERS],
+    /// Queued intents, oldest first, packed at the front.
+    pub intents: [Option<Intent>; MAX_INTENTS],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,6 +256,18 @@ pub enum Event {
     },
     /// An order could not be processed at `tick` because a price was missing.
     PriceMissing { market: u32, tick: u64 },
+    /// A queued intent placed an order.
+    Placed {
+        order: u32,
+        kind: OrderKind,
+        active_from: u64,
+        at: u64,
+    },
+    /// A queued cancel was accepted (a `Cancelled` event follows if the order
+    /// was removed at once).
+    CancelAccepted { order: u32, at: u64 },
+    /// A queued intent failed its checks; nothing changed.
+    Rejected { at: u64, error: EngineError },
 }
 
 /// What one `advance` call did.
@@ -223,6 +306,7 @@ impl Account {
             next_id: 1,
             positions: [None; MAX_POSITIONS],
             orders: [None; MAX_ORDERS],
+            intents: [None; MAX_INTENTS],
         })
     }
 
@@ -246,6 +330,98 @@ impl Account {
             .count()
     }
 
+    /// Submit a trader intent made at ledger time `at`, when prices were final
+    /// up to `valid_at` (`<= at`). Applied at once if the account has reached
+    /// `valid_at` and nothing is queued; otherwise queued. Checks that need no
+    /// state (market, amount) fail at once either way.
+    pub fn submit(
+        &mut self,
+        config: &Config,
+        kind: IntentKind,
+        at: u64,
+        valid_at: u64,
+    ) -> Result<Submitted, EngineError> {
+        if valid_at > at {
+            return Err(EngineError::Math(MathError::InvalidInput));
+        }
+        if let IntentKind::Place(OrderKind::Open {
+            market, notional, ..
+        }) = kind
+        {
+            if market >= config.markets {
+                return Err(EngineError::UnknownMarket);
+            }
+            if notional <= 0 || notional > MAX_NOTIONAL {
+                return Err(EngineError::InvalidAmount);
+            }
+        }
+        if self.intents[0].is_none() && self.cursor >= tick_of(valid_at, config.resolution) {
+            return self.apply(config, kind, at);
+        }
+        let slot = self
+            .intents
+            .iter()
+            .position(Option::is_none)
+            .ok_or(EngineError::QueueFull)?;
+        self.intents[slot] = Some(Intent { at, valid_at, kind });
+        Ok(Submitted::Queued {
+            active_from: next_tick(at, config.resolution)?,
+        })
+    }
+
+    fn apply(
+        &mut self,
+        config: &Config,
+        kind: IntentKind,
+        at: u64,
+    ) -> Result<Submitted, EngineError> {
+        match kind {
+            IntentKind::Place(k) => self
+                .place(config, k, at)
+                .map(|(order, active_from)| Submitted::Placed { order, active_from }),
+            IntentKind::Cancel(id) => self.cancel(config, id, at).map(Submitted::Cancelled),
+        }
+    }
+
+    /// Apply queued intents whose `valid_at` tick the cursor has reached.
+    fn apply_due_intents<S: FnMut(Event)>(&mut self, config: &Config, emit: &mut S) {
+        while let Some(intent) = self.intents[0] {
+            if tick_of(intent.valid_at, config.resolution) > self.cursor {
+                break;
+            }
+            self.intents.copy_within(1.., 0);
+            self.intents[MAX_INTENTS - 1] = None;
+            match self.apply(config, intent.kind, intent.at) {
+                Ok(Submitted::Placed { order, active_from }) => {
+                    if let IntentKind::Place(kind) = intent.kind {
+                        emit(Event::Placed {
+                            order,
+                            kind,
+                            active_from,
+                            at: intent.at,
+                        });
+                    }
+                }
+                Ok(Submitted::Cancelled(removed)) => {
+                    if let IntentKind::Cancel(order) = intent.kind {
+                        emit(Event::CancelAccepted {
+                            order,
+                            at: intent.at,
+                        });
+                    }
+                    if let Some(e) = removed {
+                        emit(e);
+                    }
+                }
+                Ok(Submitted::Queued { .. }) => {}
+                Err(error) => emit(Event::Rejected {
+                    at: intent.at,
+                    error,
+                }),
+            }
+        }
+    }
+
     /// Place an order at ledger time `now`.
     ///
     /// The caller must first advance the account as far as prices are final at
@@ -267,7 +443,7 @@ impl Account {
                 if market >= config.markets {
                     return Err(EngineError::UnknownMarket);
                 }
-                if notional <= 0 {
+                if notional <= 0 || notional > MAX_NOTIONAL {
                     return Err(EngineError::InvalidAmount);
                 }
                 if self.open_positions() + self.pending_opens() >= config.max_positions as usize {
@@ -399,6 +575,7 @@ impl Account {
         };
 
         while self.cursor < target {
+            self.apply_due_intents(config, &mut |e| emit(e, &mut report));
             if self.status == Status::Halted {
                 // Nothing can change any more.
                 self.cursor = target;
@@ -415,7 +592,11 @@ impl Account {
                     .map(|o| o.active_from.min(o.cancel_from))
                     .min()
                     .unwrap_or(NEVER);
-                let jump_to = target.min(first_action.saturating_sub(res));
+                // Stop where the next queued intent is due, too.
+                let first_intent = self.intents[0].map_or(NEVER, |i| tick_of(i.valid_at, res));
+                let jump_to = target
+                    .min(first_action.saturating_sub(res))
+                    .min(first_intent);
                 if jump_to > self.cursor {
                     self.risk = risk::day_roll(&self.risk, jump_to, self.balance);
                     self.cursor = jump_to;
@@ -436,6 +617,7 @@ impl Account {
             self.cursor = t;
             report.ticks += 1;
         }
+        self.apply_due_intents(config, &mut |e| emit(e, &mut report));
         report.halted = self.status == Status::Halted;
         Ok(report)
     }
@@ -534,7 +716,7 @@ impl Account {
         P: FnMut(u32, u64) -> Option<i128>,
         S: FnMut(Event),
     {
-        let Some(price) = prices(market, t).filter(|p| *p > 0) else {
+        let Some(price) = usable(prices(market, t)) else {
             return Ok(Outcome::Wait(market));
         };
         // The margin test needs every open position marked at this tick.
@@ -546,15 +728,18 @@ impl Account {
             Some(s) if self.open_positions() < config.max_positions as usize => s,
             _ => return Ok(Outcome::Cancel(CancelReason::Margin)),
         };
-        let used = self.used_margin(config)?;
-        let needed = used
+        // Margin for all positions plus the fee of this fill must be covered,
+        // so equity is never below used margin right after an open.
+        let fee = fill_fee(notional, config.fee_ppm)?;
+        let needed = self
+            .used_margin(config)?
             .checked_add(required_margin(notional, config.leverage[market as usize])?)
+            .and_then(|m| m.checked_add(fee))
             .ok_or(MathError::Overflow)?;
         if needed > equity {
             return Ok(Outcome::Cancel(CancelReason::Margin));
         }
-        let fee = fill_fee(notional, config.fee_ppm)?;
-        self.balance = self.balance.checked_sub(fee).ok_or(MathError::Overflow)?;
+        self.balance = clamp_value(self.balance.saturating_sub(fee));
         self.positions[slot] = Some(Position {
             id: order.id,
             market,
@@ -601,7 +786,7 @@ impl Account {
         let Some(pos) = self.positions[slot] else {
             return Ok(Outcome::Cancel(CancelReason::Halt));
         };
-        let Some(price) = prices(pos.market, t).filter(|p| *p > 0) else {
+        let Some(price) = usable(prices(pos.market, t)) else {
             return Ok(Outcome::Wait(pos.market));
         };
         self.realize(config, slot, order.id, price, t, emit)?;
@@ -627,11 +812,7 @@ impl Account {
         };
         let realized = pnl(pos.side, pos.notional, pos.entry, price)?;
         let fee = fill_fee(pos.notional, config.fee_ppm)?;
-        self.balance = self
-            .balance
-            .checked_add(realized)
-            .and_then(|b| b.checked_sub(fee))
-            .ok_or(MathError::Overflow)?;
+        self.balance = clamp_value(self.balance.saturating_add(realized).saturating_sub(fee));
         self.positions[slot] = None;
         self.risk = risk::trailing_lock(&self.risk, &config.risk, self.balance)?;
         emit(Event::Filled {
@@ -674,9 +855,8 @@ impl Account {
                 continue;
             };
             // `equity_at` succeeded at this tick, so every price exists.
-            let price = prices(pos.market, t)
-                .filter(|p| *p > 0)
-                .ok_or(EngineError::Math(MathError::InvalidInput))?;
+            let price =
+                usable(prices(pos.market, t)).ok_or(EngineError::Math(MathError::InvalidInput))?;
             self.realize(config, slot, 0, price, t, emit)?;
         }
         for slot in order_slots_by_id(&self.orders) {
@@ -698,14 +878,12 @@ impl Account {
     {
         let mut equity = self.balance;
         for pos in self.positions.iter().flatten() {
-            let Some(price) = prices(pos.market, t).filter(|p| *p > 0) else {
+            let Some(price) = usable(prices(pos.market, t)) else {
                 return Ok(None);
             };
-            equity = equity
-                .checked_add(pnl(pos.side, pos.notional, pos.entry, price)?)
-                .ok_or(MathError::Overflow)?;
+            equity = equity.saturating_add(pnl(pos.side, pos.notional, pos.entry, price)?);
         }
-        Ok(Some(equity))
+        Ok(Some(clamp_value(equity)))
     }
 
     /// Margin locked by open positions.
@@ -730,7 +908,7 @@ impl Account {
         self.positions
             .iter()
             .flatten()
-            .find(|p| prices(p.market, t).filter(|x| *x > 0).is_none())
+            .find(|p| usable(prices(p.market, t)).is_none())
             .map(|p| p.market)
     }
 }
@@ -1130,5 +1308,160 @@ mod tests {
         collect(&mut acc, &cfg, start + day + RES, flat);
         assert_eq!(acc.risk.day_index, 11);
         assert_eq!(acc.risk.sod, acc.balance);
+    }
+
+    /// Regression: a huge order next to an open position used to overflow in
+    /// the margin sum and make every later advance fail, so the account could
+    /// never halt.
+    #[test]
+    fn extreme_values_never_fail_a_tick() {
+        let mut cfg = config();
+        cfg.leverage = [1, 1, 1, 1];
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.place(&cfg, open_long(1_000), T0).unwrap();
+        collect(&mut acc, &cfg, T0 + RES, flat);
+        assert_eq!(acc.open_positions(), 1);
+        assert_eq!(
+            acc.place(&cfg, open_long(MAX_NOTIONAL + 1), T0 + RES),
+            Err(EngineError::InvalidAmount)
+        );
+        acc.place(&cfg, open_long(MAX_NOTIONAL), T0 + RES).unwrap();
+        // Absurd prices count as missing; the order waits, then is cancelled.
+        let wild = |_: u32, t: u64| {
+            Some(if t == T0 + 2 * RES {
+                MAX_PRICE + 1
+            } else {
+                100_000
+            })
+        };
+        let ev = collect(&mut acc, &cfg, T0 + 3 * RES, wild);
+        assert!(ev.contains(&Event::PriceMissing {
+            market: 0,
+            tick: T0 + 2 * RES
+        }));
+        assert!(ev.contains(&Event::Cancelled {
+            order: 2,
+            reason: CancelReason::Margin,
+            tick: T0 + 3 * RES
+        }));
+        // A position marked at the largest usable price does not overflow either.
+        let top = |_: u32, _: u64| Some(MAX_PRICE);
+        collect(&mut acc, &cfg, T0 + 5 * RES, top);
+        assert!(
+            acc.equity_at(T0 + 5 * RES, &mut |_, _| Some(MAX_PRICE))
+                .unwrap()
+                .unwrap()
+                <= MAX_VALUE
+        );
+    }
+
+    /// The fee of an open must be covered on top of its margin.
+    #[test]
+    fn margin_check_includes_the_fee() {
+        let mut cfg = config();
+        cfg.leverage = [1, 1, 1, 1];
+        cfg.fee_ppm = 10_000; // 1 %
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        // Margin 1M equals equity, but the 10k fee is not covered.
+        acc.place(&cfg, open_long(1_000_000), T0).unwrap();
+        let ev = collect(&mut acc, &cfg, T0 + RES, flat);
+        assert_eq!(
+            ev,
+            [Event::Cancelled {
+                order: 1,
+                reason: CancelReason::Margin,
+                tick: T0 + RES
+            }]
+        );
+        // 990,099 + fee 9,901 = 1,000,000: just fits.
+        acc.place(&cfg, open_long(990_099), T0 + RES).unwrap();
+        collect(&mut acc, &cfg, T0 + 2 * RES, flat);
+        assert_eq!(acc.open_positions(), 1);
+        let equity = acc.equity_at(T0 + 2 * RES, &mut flat).unwrap().unwrap();
+        assert!(equity >= acc.used_margin(&cfg).unwrap());
+    }
+
+    /// An intent made while the account is behind waits in the queue and is
+    /// applied at exactly the state the caller could have seen.
+    #[test]
+    fn queued_intent_matches_direct() {
+        let cfg = config();
+        let at = T0 + 5 * RES + 3;
+        let valid_at = at - 2;
+        // Direct: advance first, then submit.
+        let mut direct = Account::open(&cfg, T0).unwrap();
+        direct.place(&cfg, open_long(10_000), T0).unwrap();
+        let mut ev_direct = collect(&mut direct, &cfg, valid_at, flat);
+        let r = direct
+            .submit(
+                &cfg,
+                IntentKind::Place(OrderKind::Close { position: 1 }),
+                at,
+                valid_at,
+            )
+            .unwrap();
+        assert_eq!(
+            r,
+            Submitted::Placed {
+                order: 2,
+                active_from: T0 + 6 * RES
+            }
+        );
+        ev_direct.extend(collect(&mut direct, &cfg, T0 + 9 * RES, flat));
+
+        // Queued: submit without advancing; advance later in small pieces.
+        let mut queued = Account::open(&cfg, T0).unwrap();
+        queued.place(&cfg, open_long(10_000), T0).unwrap();
+        let r = queued
+            .submit(
+                &cfg,
+                IntentKind::Place(OrderKind::Close { position: 1 }),
+                at,
+                valid_at,
+            )
+            .unwrap();
+        assert_eq!(
+            r,
+            Submitted::Queued {
+                active_from: T0 + 6 * RES
+            }
+        );
+        let mut ev_queued = std::vec::Vec::new();
+        while queued.cursor < T0 + 9 * RES {
+            queued
+                .advance(&cfg, T0 + 9 * RES, 2, u32::MAX, flat, |e| ev_queued.push(e))
+                .unwrap();
+        }
+        assert!(ev_queued.contains(&Event::Placed {
+            order: 2,
+            kind: OrderKind::Close { position: 1 },
+            active_from: T0 + 6 * RES,
+            at
+        }));
+        ev_queued.retain(|e| !matches!(e, Event::Placed { .. }));
+        assert_eq!(queued, direct);
+        assert_eq!(ev_queued, ev_direct);
+
+        // A queued intent that fails its checks is reported and changes nothing.
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.submit(&cfg, IntentKind::Cancel(7), T0 + 3 * RES, T0 + 3 * RES)
+            .unwrap();
+        let ev = collect(&mut acc, &cfg, T0 + 4 * RES, flat);
+        assert_eq!(
+            ev,
+            [Event::Rejected {
+                at: T0 + 3 * RES,
+                error: EngineError::OrderNotFound
+            }]
+        );
+        // The queue is bounded.
+        for _ in 0..MAX_INTENTS {
+            acc.submit(&cfg, IntentKind::Cancel(7), T0 + 9 * RES, T0 + 9 * RES)
+                .unwrap();
+        }
+        assert_eq!(
+            acc.submit(&cfg, IntentKind::Cancel(7), T0 + 9 * RES, T0 + 9 * RES),
+            Err(EngineError::QueueFull)
+        );
     }
 }
