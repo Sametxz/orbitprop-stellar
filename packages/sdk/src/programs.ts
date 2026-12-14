@@ -3,17 +3,28 @@ import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
 import { read, readPlain, requireSigner, write, type ContractRef } from "./tx.js";
 
+export { Stage, Unit } from "@orbitprop/contracts/prop-challenge";
 export type {
   Product,
   ProductEntry,
+  Rules,
   Challenge,
   Vault,
+  Evaluation,
+  Metric,
   ContractEvent as PropChallengeEvent,
 } from "@orbitprop/contracts/prop-challenge";
 
+/** Calls a challenge's `evaluate` can offer as available now. */
+export type ChallengeAction = "progress" | "claim" | "release" | "advance";
+
 const C: ContractRef = { name: "prop_challenge", errors: gen.Error };
 
-/** The prop-challenge program: products and join. Reads need no signer. */
+/**
+ * The prop-challenge program: products, join, phases and payouts. Reads need
+ * no signer. A challenge's id is the venue account opened at join; once
+ * funded, its trading account is `challenge(id).account`.
+ */
 export class PropChallenge {
   readonly client: gen.Client;
   private readonly reader: gen.Client;
@@ -43,11 +54,16 @@ export class PropChallenge {
     return read(C, this.reader.product({ id }));
   }
 
-  challenge(account: bigint): Promise<gen.Challenge> {
-    return read(C, this.reader.challenge({ account }));
+  challenge(id: bigint): Promise<gen.Challenge> {
+    return read(C, this.reader.challenge({ id }));
   }
 
-  /** Venue accounts a trader has joined, oldest first. */
+  /** Where a challenge stands, as generic metrics, and what can be done now. */
+  evaluate(id: bigint): Promise<gen.Evaluation> {
+    return read(C, this.reader.evaluate({ challenge: id }));
+  }
+
+  /** Challenges a trader has joined, oldest first. */
   challengesOf(trader: string): Promise<bigint[]> {
     return readPlain(this.reader.challenges_of({ trader }));
   }
@@ -56,9 +72,31 @@ export class PropChallenge {
     return readPlain(this.reader.vault());
   }
 
-  /** Pay the product's fee and get a venue account. Returns the account id. */
+  /** Pay the product's fee and get a venue account. Returns the challenge id. */
   join(product: number): Promise<bigint> {
     const trader = requireSigner(C.name, this.signer).address;
     return write(C, () => this.client.join({ trader, product }));
+  }
+
+  /**
+   * Move to the next stage (phase 2, then funded on a new account). Needs a
+   * flat account at its target. Returns the stage after; `Failed` if the
+   * account had halted.
+   */
+  progress(id: bigint): Promise<gen.Stage> {
+    const trader = requireSigner(C.name, this.signer).address;
+    return write(C, () => this.client.progress({ trader, challenge: id }));
+  }
+
+  /** Claim the trader's share of funded profit. Returns the amount paid. */
+  claim(id: bigint): Promise<bigint> {
+    const trader = requireSigner(C.name, this.signer).address;
+    return write(C, () => this.client.claim({ trader, challenge: id }));
+  }
+
+  /** Record a halted account as failed and free its reserve. Anyone may. */
+  release(id: bigint): Promise<gen.Stage> {
+    requireSigner(C.name, this.signer);
+    return write(C, () => this.client.release({ challenge: id }));
   }
 }

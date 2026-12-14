@@ -15,3 +15,9 @@ max_positions = 5
 max_fill_delay_ticks = 3
 markets = ["BTC", "ETH", "XLM"]
 leverage = [5, 5, 2]
+p1_bps = 100              # phase 1 profit target (+1 %)
+p2_bps = 200              # phase 2 target, cumulative on the same account (+2 %)
+split_bps = 8000          # trader's share of funded profit
+cap_bps = 1000            # payout cap = start * 10 % * split, reserved at join
+buffer_bps = 100          # only profit above start + 1 % is paid
+claim_gap_secs = 0        # seconds between payouts

@@ -3,6 +3,24 @@
 import {Address} from '@stellar/stellar-sdk';
 
     /**
+ * Enum: Unit
+ */
+export enum Unit {
+  /**
+   * Enum Case: Token
+   */
+  Token = 0,
+  /**
+   * Enum Case: Bps
+   */
+  Bps = 1,
+  /**
+   * Enum Case: Seconds
+   */
+  Seconds = 2
+}
+
+/**
  * Union: Asset
  */
  export type Asset =
@@ -23,15 +41,99 @@ export const Error = {
   5 : { message: "ChallengeNotFound" },
   6 : { message: "InsufficientFree" },
   7 : { message: "InvalidAmount" },
-  8 : { message: "Overflow" }
+  8 : { message: "Overflow" },
+  /**
+   * The vault cannot reserve this product's payout cap.
+   */
+  9 : { message: "InsufficientLiquidity" },
+  /**
+   * Not possible at the challenge's stage.
+   */
+  10 : { message: "BadStage" },
+  /**
+   * The account has open positions, orders or queued intents.
+   */
+  11 : { message: "NotFlat" },
+  12 : { message: "TargetNotMet" },
+  /**
+   * The venue account is too far behind for one call; advance it first.
+   */
+  13 : { message: "AccountBehind" },
+  /**
+   * Payouts start once the trailing floor has locked at the start balance.
+   */
+  14 : { message: "FloorNotLocked" },
+  15 : { message: "ClaimTooEarly" },
+  16 : { message: "NothingToClaim" },
+  17 : { message: "NotTrader" }
+}
+
+/**
+ * Phase targets and payout terms of a product.
+ */
+export interface Rules {
+  /**
+   * Only profit above `start * (1 + buffer_bps / 10^4)` is paid.
+   */
+  buffer_bps: number;
+  /**
+   * Payout cap: `start * cap_bps * split_bps / 10^8`, reserved at join.
+   */
+  cap_bps: number;
+  /**
+   * Seconds after funding or a payout before the next payout.
+   */
+  claim_gap_secs: bigint;
+  /**
+   * Phase 1 profit target, bps of start.
+   */
+  p1_bps: number;
+  /**
+   * Phase 2 profit target (cumulative, same account), bps of start.
+   */
+  p2_bps: number;
+  /**
+   * Trader's share of funded profit.
+   */
+  split_bps: number;
+}
+
+/**
+ * Enum: Stage
+ */
+export enum Stage {
+  /**
+   * Enum Case: Phase1
+   */
+  Phase1 = 0,
+  /**
+   * Enum Case: Phase2
+   */
+  Phase2 = 1,
+  /**
+   * Enum Case: Funded
+   */
+  Funded = 2,
+  /**
+   * Enum Case: Failed
+   */
+  Failed = 3
 }
 
 /**
  * Struct: Vault
  */
 export interface Vault {
+  /**
+   * Tokens not promised to anyone.
+   */
   free: bigint;
+  /**
+   * Tokens held for challenges' payouts.
+   */
+  reserved: bigint;
   total_fees: bigint;
+  total_paid: bigint;
 }
 
 /**
@@ -47,6 +149,19 @@ export interface Limits {
 }
 
 /**
+ * A generic indicator: `value` against `goal`.
+ */
+export interface Metric {
+  /**
+   * 0 when the metric has no goal.
+   */
+  goal: bigint;
+  label: string;
+  unit: Unit;
+  value: bigint;
+}
+
+/**
  * Event: Joined
  */
 export interface JoinedEvent {
@@ -56,6 +171,7 @@ export interface JoinedEvent {
     product?: number;
     account?: bigint;
     fee?: bigint;
+    reserved?: bigint;
   };
 }
 
@@ -75,17 +191,52 @@ export interface Product {
   markets: Array<MarketSpec>;
   name: string;
   oracle: string;
+  rules: Rules;
 }
 
 /**
- * One purchase: a venue account owned by `trader`.
+ * One purchase. Its id is the venue account opened at join.
  */
 export interface Challenge {
+  /**
+   * The venue account of the current stage (a new one once funded).
+   */
   account: bigint;
+  /**
+   * Funded profit already paid for (before the split).
+   */
+  claimed: bigint;
   fee: bigint;
+  /**
+   * 0 until funded.
+   */
+  funded_at: bigint;
+  id: bigint;
   joined_at: bigint;
+  last_claim_at: bigint;
+  /**
+   * Tokens paid to the trader.
+   */
+  paid: bigint;
   product: number;
+  /**
+   * Tokens held in the vault for this challenge's payouts.
+   */
+  reserved: bigint;
+  stage: Stage;
   trader: string;
+}
+
+/**
+ * A challenge described for clients: where it stands, how it measures up,
+ * and which calls would do something now (`progress`, `claim`, `release`,
+ * or `advance` on the venue).
+ */
+export interface Evaluation {
+  account: bigint;
+  actions: Array<string>;
+  metrics: Array<Metric>;
+  stage: Stage;
 }
 
 /**
@@ -94,6 +245,33 @@ export interface Challenge {
 export interface MarketSpec {
   asset: Asset;
   leverage: number;
+}
+
+/**
+ * Event: PayoutSent
+ */
+export interface PayoutSentEvent {
+  name: "PayoutSent";
+  data: {
+    challenge: bigint;
+    trader?: string;
+    amount?: bigint;
+    /**
+     * Moved from free funds back into this challenge's reserve.
+     */
+    relocked?: bigint;
+  };
+}
+
+/**
+ * Event: VaultFunded
+ */
+export interface VaultFundedEvent {
+  name: "VaultFunded";
+  data: {
+    from: string;
+    amount?: bigint;
+  };
 }
 
 /**
@@ -114,6 +292,21 @@ export interface ProductAddedEvent {
     product: number;
     name?: string;
     fee?: bigint;
+  };
+}
+
+/**
+ * Event: PhaseAdvanced
+ */
+export interface PhaseAdvancedEvent {
+  name: "PhaseAdvanced";
+  data: {
+    challenge: bigint;
+    stage?: Stage;
+    /**
+     * The account for the new stage (a new one when funded).
+     */
+    account?: bigint;
   };
 }
 
@@ -148,4 +341,22 @@ export interface VaultWithdrawnEvent {
     amount?: bigint;
   };
 }
-    export type ContractEvent = JoinedEvent | ProductAddedEvent | ProductActiveEvent | ProductUpdatedEvent | VaultWithdrawnEvent;
+
+/**
+ * Event: ChallengeFailed
+ */
+export interface ChallengeFailedEvent {
+  name: "ChallengeFailed";
+  data: {
+    challenge: bigint;
+    /**
+     * The stage it failed in.
+     */
+    stage?: Stage;
+    /**
+     * Reserve returned to the vault's free funds.
+     */
+    released?: bigint;
+  };
+}
+    export type ContractEvent = JoinedEvent | PayoutSentEvent | VaultFundedEvent | ProductAddedEvent | PhaseAdvancedEvent | ProductActiveEvent | ProductUpdatedEvent | VaultWithdrawnEvent | ChallengeFailedEvent;

@@ -17,6 +17,10 @@ const RES: u64 = 10;
 const START_TIME: u64 = 1_765_000_000;
 const P: i128 = 100_000_000_000_000; // 1.0 at 14 decimals
 const TOKEN: i128 = 10_000_000; // 1 token at 7 decimals
+/// Free funds the admin puts in the vault at setup.
+const SEED: i128 = 1_000 * TOKEN;
+/// Demo Sprint payout cap: 1000 * 10 % * 80 %.
+const CAP: i128 = 80 * TOKEN;
 
 struct Setup {
     env: Env,
@@ -28,8 +32,25 @@ struct Setup {
     program: Address,
 }
 
+/// `n` prices from 100, changing by `step_bps` per tick.
+fn path(step_bps: i128, n: usize) -> std::vec::Vec<i128> {
+    let mut px = 100 * P;
+    (0..n)
+        .map(|_| {
+            let out = px;
+            px += px * step_bps / 10_000;
+            out
+        })
+        .collect()
+}
+
 impl Setup {
     fn new() -> Self {
+        Self::with_btc(&path(0, 200))
+    }
+
+    /// BTC follows `btc` from START_TIME; ETH is flat.
+    fn with_btc(btc: &[i128]) -> Self {
         let env = Env::default();
         env.mock_all_auths();
         env.ledger().set_timestamp(START_TIME);
@@ -45,10 +66,13 @@ impl Setup {
             ),
         );
         let oc = DemoOracleClient::new(&env, &oracle);
-        for sym in [symbol_short!("BTC"), symbol_short!("ETH")] {
+        for (sym, series) in [
+            (symbol_short!("BTC"), btc.to_vec()),
+            (symbol_short!("ETH"), path(0, 200)),
+        ] {
             let mut v = Vec::new(&env);
-            for _ in 0..200 {
-                v.push_back(100 * P);
+            for px in series {
+                v.push_back(px);
             }
             oc.load(&OracleAsset::Other(sym), &0, &v);
         }
@@ -60,7 +84,10 @@ impl Setup {
         let program = env.register(PropChallenge, (admin.clone(), venue.clone(), token.clone()));
 
         let trader = Address::generate(&env);
-        StellarAssetClient::new(&env, &token).mint(&trader, &(100 * TOKEN));
+        let mint = StellarAssetClient::new(&env, &token);
+        mint.mint(&trader, &(100 * TOKEN));
+        mint.mint(&admin, &SEED);
+        PropChallengeClient::new(&env, &program).fund_vault(&admin, &SEED);
 
         Setup {
             env,
@@ -77,11 +104,24 @@ impl Setup {
         PropChallengeClient::new(&self.env, &self.program)
     }
 
+    fn venue(&self) -> VenueTestClient<'_> {
+        VenueTestClient::new(&self.env, &self.venue)
+    }
+
     fn balance(&self, who: &Address) -> i128 {
         TokenClient::new(&self.env, &self.token).balance(who)
     }
 
-    /// Demo Sprint parameters: account 1000, fee 10.
+    fn now(&self) -> u64 {
+        self.env.ledger().timestamp()
+    }
+
+    fn at(&self, t: u64) {
+        self.env.ledger().set_timestamp(t);
+    }
+
+    /// Demo Sprint parameters: account 1000, fee 10, targets +1 % / +2 %,
+    /// 80 % split, cap 10 %, buffer 1 %, no claim gap.
     fn demo_sprint(&self) -> Product {
         Product {
             name: symbol_short!("sprint"),
@@ -106,8 +146,56 @@ impl Setup {
                 max_positions: 5,
                 max_fill_delay_ticks: 3,
             },
+            rules: Rules {
+                p1_bps: 100,
+                p2_bps: 200,
+                split_bps: 8_000,
+                cap_bps: 1_000,
+                buffer_bps: 100,
+                claim_gap_secs: 0,
+            },
             fee: 10 * TOKEN,
         }
+    }
+
+    fn open_btc(&self, account: u64, side: VenueSide) {
+        self.venue().place(
+            &self.trader,
+            &account,
+            &OrderReq::Open(OpenReq {
+                market: 0,
+                side,
+                notional: 1_000 * TOKEN,
+            }),
+        );
+    }
+
+    /// From a tick boundary: open a 1000-token BTC long, hold it `hold`
+    /// ticks and close it; stops at the tick where the close fills, so the
+    /// account is flat as of now without an `advance`.
+    fn round_trip(&self, account: u64, hold: u64) {
+        let t = self.now();
+        assert_eq!(t % RES, 0);
+        self.open_btc(account, VenueSide::Long);
+        self.at(t + hold * RES + 5);
+        let v = self.venue();
+        let pos = v.view(&account).state.positions.get(0).unwrap().id;
+        v.place(&self.trader, &account, &OrderReq::Close(pos));
+        self.at(t + (hold + 1) * RES);
+    }
+
+    /// Whether `e` offers exactly these actions.
+    fn actions_are(&self, e: &Evaluation, names: &[&str]) -> bool {
+        let mut want = Vec::new(&self.env);
+        for n in names {
+            want.push_back(Symbol::new(&self.env, n));
+        }
+        e.actions == want
+    }
+
+    fn metric(&self, e: &Evaluation, label: &str) -> Metric {
+        let label = Symbol::new(&self.env, label);
+        e.metrics.iter().find(|m| m.label == label).unwrap()
     }
 }
 
@@ -122,81 +210,98 @@ fn add_product_is_admin_only_and_validated() {
     assert_eq!((entry.active, entry.sold), (true, 0));
     assert_eq!(c.products().len(), 1);
 
-    let mut bad = s.demo_sprint();
-    bad.fee = 0;
-    assert_eq!(
-        c.try_add_product(&bad, &true),
-        Err(Ok(Error::InvalidProduct))
-    );
-    let mut bad = s.demo_sprint();
-    bad.limits.trail_bps = 10_000;
-    assert_eq!(
-        c.try_add_product(&bad, &true),
-        Err(Ok(Error::InvalidProduct))
-    );
-    let mut bad = s.demo_sprint();
-    bad.limits.start = orbit_core::engine::MAX_START + 1;
-    assert_eq!(
-        c.try_add_product(&bad, &true),
-        Err(Ok(Error::InvalidProduct))
-    );
-    let mut bad = s.demo_sprint();
-    bad.finality_lag = 86_401;
-    assert_eq!(
-        c.try_add_product(&bad, &true),
-        Err(Ok(Error::InvalidProduct))
-    );
-    let mut bad = s.demo_sprint();
-    bad.markets = Vec::new(&s.env);
-    assert_eq!(
-        c.try_add_product(&bad, &true),
-        Err(Ok(Error::InvalidProduct))
-    );
+    let bad: [fn(&mut Product); 9] = [
+        |p| p.fee = 0,
+        |p| p.limits.trail_bps = 10_000,
+        |p| p.limits.start = orbit_core::engine::MAX_START + 1,
+        |p| p.finality_lag = 86_401,
+        |p| p.rules.p1_bps = 0,
+        |p| p.rules.p2_bps = p.rules.p1_bps,
+        |p| p.rules.split_bps = 0,
+        |p| p.rules.cap_bps = 10_001,
+        |p| p.rules.buffer_bps = 10_001,
+    ];
+    for f in bad {
+        let mut p = s.demo_sprint();
+        f(&mut p);
+        assert_eq!(c.try_add_product(&p, &true), Err(Ok(Error::InvalidProduct)));
+    }
+    let mut p = s.demo_sprint();
+    p.markets = Vec::new(&s.env);
+    assert_eq!(c.try_add_product(&p, &true), Err(Ok(Error::InvalidProduct)));
 }
 
 #[test]
-fn join_takes_the_fee_and_opens_a_venue_account() {
+fn join_takes_the_fee_reserves_the_cap_and_opens_a_venue_account() {
     let s = Setup::new();
     let c = s.client();
     c.add_product(&s.demo_sprint(), &true);
 
-    let account = c.join(&s.trader, &0);
+    let id = c.join(&s.trader, &0);
     // The trader authorised join, including the fee transfer under it.
     assert_eq!(s.env.auths()[0].0, s.trader);
 
     assert_eq!(s.balance(&s.trader), 90 * TOKEN);
-    assert_eq!(s.balance(&s.program), 10 * TOKEN);
+    assert_eq!(s.balance(&s.program), SEED + 10 * TOKEN);
     assert_eq!(
         c.vault(),
         Vault {
-            free: 10 * TOKEN,
-            total_fees: 10 * TOKEN
+            free: SEED + 10 * TOKEN - CAP,
+            reserved: CAP,
+            total_fees: 10 * TOKEN,
+            total_paid: 0,
         }
     );
     assert_eq!(c.product(&0).sold, 1);
-    let ch = c.challenge(&account);
+    let ch = c.challenge(&id);
     assert_eq!(
-        (ch.trader, ch.product, ch.fee),
-        (s.trader.clone(), 0, 10 * TOKEN)
+        (
+            ch.trader,
+            ch.product,
+            ch.fee,
+            ch.account,
+            ch.stage,
+            ch.reserved
+        ),
+        (s.trader.clone(), 0, 10 * TOKEN, id, Stage::Phase1, CAP)
     );
 
     // The venue account belongs to the trader and is managed by the program.
-    let v = VenueTestClient::new(&s.env, &s.venue);
-    let info = v.info(&account);
+    let v = s.venue();
+    let info = v.info(&id);
     assert_eq!(info.owner, s.trader);
     assert_eq!(info.manager, s.program);
     assert_eq!(info.oracle, s.oracle);
     assert_eq!(info.limits.start, 1_000 * TOKEN);
     assert_eq!(info.finality_lag, 0);
-    assert_eq!(v.state(&account).status, VenueStatus::Active);
+    assert_eq!(v.state(&id).status, VenueStatus::Active);
 
-    // The program indexes accounts by trader.
+    // The program indexes challenges by trader.
     let second = c.join(&s.trader, &0);
-    assert_eq!(
-        c.challenges_of(&s.trader),
-        soroban_sdk::vec![&s.env, account, second]
-    );
+    assert_eq!(c.challenges_of(&s.trader), vec![&s.env, id, second]);
     assert_eq!(c.challenges_of(&s.program).len(), 0);
+}
+
+#[test]
+fn join_needs_room_for_the_cap_in_the_vault() {
+    let s = Setup::new();
+    let c = s.client();
+    let mut big = s.demo_sprint();
+    // Cap = 20000 * 10 % * 80 % = 1600 tokens, more than the vault has.
+    big.limits.start = 20_000 * TOKEN;
+    c.add_product(&big, &true);
+    let before = c.vault();
+    assert_eq!(
+        c.try_join(&s.trader, &0),
+        Err(Ok(Error::InsufficientLiquidity))
+    );
+    assert_eq!(c.vault(), before);
+    assert_eq!(s.balance(&s.trader), 100 * TOKEN);
+    // Funding the vault opens sales again.
+    StellarAssetClient::new(&s.env, &s.token).mint(&s.admin, &(600 * TOKEN));
+    c.fund_vault(&s.admin, &(600 * TOKEN));
+    c.join(&s.trader, &0);
+    assert_eq!(c.vault().free, 10 * TOKEN);
 }
 
 #[test]
@@ -206,14 +311,14 @@ fn the_trader_trades_on_the_venue_account() {
     c.add_product(&s.demo_sprint(), &true);
     let account = c.join(&s.trader, &0);
 
-    let v = VenueTestClient::new(&s.env, &s.venue);
+    let v = s.venue();
     let req = OrderReq::Open(OpenReq {
         market: 1,
         side: VenueSide::Short,
         notional: 500 * TOKEN,
     });
     v.place(&s.trader, &account, &req);
-    s.env.ledger().set_timestamp(START_TIME + RES);
+    s.at(START_TIME + RES);
     let r = v.advance(&account, &u64::MAX);
     assert_eq!(r.fills, 1);
     assert_eq!(v.state(&account).positions.len(), 1);
@@ -245,7 +350,7 @@ fn sold_products_are_frozen() {
 
     c.join(&s.trader, &0);
     let mut changed = s.demo_sprint();
-    changed.limits.trail_bps = 500;
+    changed.rules.split_bps = 9_000;
     assert_eq!(
         c.try_update_product(&0, &changed),
         Err(Ok(Error::ProductLocked))
@@ -257,10 +362,11 @@ fn join_without_funds_fails_and_changes_nothing() {
     let s = Setup::new();
     let c = s.client();
     c.add_product(&s.demo_sprint(), &true);
+    let before = c.vault();
     let poor = Address::generate(&s.env);
     assert!(c.try_join(&poor, &0).is_err());
     assert_eq!(c.product(&0).sold, 0);
-    assert_eq!(c.vault(), Vault::default());
+    assert_eq!(c.vault(), before);
 }
 
 #[test]
@@ -270,15 +376,21 @@ fn admin_withdraws_only_free_funds() {
     c.add_product(&s.demo_sprint(), &true);
     c.join(&s.trader, &0);
     let to = Address::generate(&s.env);
+    let free = SEED + 10 * TOKEN - CAP;
     assert_eq!(
-        c.try_withdraw_free(&to, &(11 * TOKEN)),
+        c.try_withdraw_free(&to, &(free + 1)),
         Err(Ok(Error::InsufficientFree))
     );
     assert_eq!(c.try_withdraw_free(&to, &0), Err(Ok(Error::InvalidAmount)));
-    c.withdraw_free(&to, &(4 * TOKEN));
+    c.withdraw_free(&to, &free);
     assert_eq!(s.env.auths()[0].0, s.admin);
-    assert_eq!(s.balance(&to), 4 * TOKEN);
-    assert_eq!(c.vault().free, 6 * TOKEN);
+    assert_eq!(s.balance(&to), free);
+    // The reserve stays in the contract.
+    assert_eq!(s.balance(&s.program), CAP);
+    assert_eq!(
+        c.try_fund_vault(&s.admin, &0),
+        Err(Ok(Error::InvalidAmount))
+    );
 }
 
 #[test]
@@ -289,6 +401,188 @@ fn join_passes_the_product_finality_lag_to_the_venue() {
     lagged.finality_lag = 40;
     c.add_product(&lagged, &true);
     let account = c.join(&s.trader, &0);
-    let v = VenueTestClient::new(&s.env, &s.venue);
-    assert_eq!(v.info(&account).finality_lag, 40);
+    assert_eq!(s.venue().info(&account).finality_lag, 40);
+}
+
+/// Phase 1 -> phase 2 -> funded -> payout, with BTC rising 1 % a tick.
+#[test]
+fn a_challenge_passes_both_phases_and_is_paid() {
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+
+    let e = c.evaluate(&id);
+    assert_eq!((e.stage, e.account), (Stage::Phase1, id));
+    assert_eq!(s.metric(&e, "profit").goal, 10 * TOKEN);
+    assert!(s.actions_are(&e, &[]));
+    assert_eq!(c.try_progress(&s.trader, &id), Err(Ok(Error::TargetNotMet)));
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::BadStage)));
+
+    // Phase 1: +2 % on 1000 minus two fees of about 0.45 clears +1 %.
+    s.round_trip(id, 2);
+    let e = c.evaluate(&id);
+    assert!(s.metric(&e, "profit").value >= 10 * TOKEN);
+    assert!(s.actions_are(&e, &["progress"]));
+    // Only the trader may move on.
+    let other = Address::generate(&s.env);
+    assert_eq!(c.try_progress(&other, &id), Err(Ok(Error::NotTrader)));
+    assert_eq!(c.progress(&s.trader, &id), Stage::Phase2);
+    assert_eq!(s.env.auths()[0].0, s.trader);
+    let ch = c.challenge(&id);
+    assert_eq!((ch.stage, ch.account), (Stage::Phase2, id));
+
+    // Phase 2 continues on the same account to a cumulative +2 %.
+    assert_eq!(c.try_progress(&s.trader, &id), Err(Ok(Error::TargetNotMet)));
+    s.round_trip(id, 2);
+    assert_eq!(c.progress(&s.trader, &id), Stage::Funded);
+    let ch = c.challenge(&id);
+    assert_eq!(ch.stage, Stage::Funded);
+    assert_ne!(ch.account, id);
+    assert_eq!(ch.funded_at, s.now());
+    let funded = ch.account;
+    // A fresh account at the start balance, still owned by the trader.
+    let v = s.venue();
+    assert_eq!(v.info(&funded).owner, s.trader);
+    assert_eq!(v.summary(&funded).balance, 1_000 * TOKEN);
+    assert_eq!(c.try_progress(&s.trader, &id), Err(Ok(Error::BadStage)));
+
+    // Funded: below the trailing lock (start + 2 %) payouts wait.
+    s.round_trip(funded, 1);
+    let sm = v.summary(&funded);
+    assert!(sm.balance > 1_000 * TOKEN && sm.floor < 1_000 * TOKEN);
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::FloorNotLocked)));
+    assert!(s.actions_are(&c.evaluate(&id), &[]));
+
+    s.round_trip(funded, 3);
+    let sm = v.summary(&funded);
+    assert_eq!(sm.floor, 1_000 * TOKEN);
+    let expected = (sm.balance - 1_010 * TOKEN) * 8_000 / 10_000;
+    assert!(expected > 0 && expected < CAP);
+    let e = c.evaluate(&id);
+    assert_eq!(s.metric(&e, "claimable").value, expected);
+    assert!(s.actions_are(&e, &["claim"]));
+
+    let before = s.balance(&s.trader);
+    assert_eq!(c.claim(&s.trader, &id), expected);
+    assert_eq!(s.balance(&s.trader), before + expected);
+    let ch = c.challenge(&id);
+    assert_eq!(ch.paid, expected);
+    // The reserve was topped back up to the cap from free funds.
+    assert_eq!(ch.reserved, CAP);
+    let vault = c.vault();
+    assert_eq!(vault.total_paid, expected);
+    assert_eq!(vault.reserved, CAP);
+    assert_eq!(vault.free, SEED + 10 * TOKEN - CAP - expected);
+    assert_eq!(s.balance(&s.program), vault.free + vault.reserved);
+
+    // The same profit is never paid twice.
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::NothingToClaim)));
+    assert_eq!(s.metric(&c.evaluate(&id), "claimable").value, 0);
+}
+
+#[test]
+fn payouts_are_capped_by_the_reserve_and_wait_for_the_gap() {
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    let mut p = s.demo_sprint();
+    // Cap = 1000 * 1 % * 80 % = 8 tokens; one day between payouts.
+    p.rules.cap_bps = 100;
+    p.rules.claim_gap_secs = 86_400;
+    c.add_product(&p, &true);
+    let id = c.join(&s.trader, &0);
+    s.round_trip(id, 2);
+    c.progress(&s.trader, &id);
+    s.round_trip(id, 2);
+    c.progress(&s.trader, &id);
+    let funded = c.challenge(&id).account;
+    s.round_trip(funded, 4);
+
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::ClaimTooEarly)));
+    let funded_at = c.challenge(&id).funded_at;
+    // The account is flat, so moving time on changes nothing on it.
+    s.at(funded_at + 86_400);
+    assert_eq!(c.claim(&s.trader, &id), 8 * TOKEN);
+    let ch = c.challenge(&id);
+    // 8 tokens at an 80 % split use up 10 tokens of profit.
+    assert_eq!(
+        (ch.paid, ch.claimed, ch.reserved),
+        (8 * TOKEN, 10 * TOKEN, 8 * TOKEN)
+    );
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::ClaimTooEarly)));
+    s.at(funded_at + 2 * 86_400);
+    // More than 10 tokens of profit are left, so the cap applies again.
+    assert_eq!(c.claim(&s.trader, &id), 8 * TOKEN);
+    assert_eq!(c.challenge(&id).claimed, 20 * TOKEN);
+}
+
+#[test]
+fn stage_changes_need_a_flat_account() {
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    s.round_trip(id, 2);
+    // A new order, not yet filled, blocks the stage change.
+    s.open_btc(id, VenueSide::Long);
+    assert_eq!(c.try_progress(&s.trader, &id), Err(Ok(Error::NotFlat)));
+    assert!(s.actions_are(&c.evaluate(&id), &[]));
+}
+
+/// BTC falls 1 % a tick: a 1000-token long breaks the 2 % trailing floor.
+fn halted() -> (Setup, u64) {
+    let s = Setup::with_btc(&path(-100, 200));
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    s.open_btc(id, VenueSide::Long);
+    s.at(START_TIME + 5 * RES);
+    assert_eq!(s.venue().summary(&id).status, VenueStatus::Halted);
+    (s, id)
+}
+
+#[test]
+fn a_halt_fails_the_challenge_and_releases_the_reserve() {
+    let (s, id) = halted();
+    let c = s.client();
+    let e = c.evaluate(&id);
+    assert_eq!(e.stage, Stage::Failed);
+    assert!(s.actions_are(&e, &["release"]));
+    // The stored stage is unchanged until someone records the halt.
+    assert_eq!(c.challenge(&id).stage, Stage::Phase1);
+
+    // Anyone may record it; it needs no authorisation.
+    assert_eq!(c.release(&id), Stage::Failed);
+    assert!(s.env.auths().is_empty());
+    let ch = c.challenge(&id);
+    assert_eq!((ch.stage, ch.reserved), (Stage::Failed, 0));
+    let vault = c.vault();
+    assert_eq!((vault.free, vault.reserved), (SEED + 10 * TOKEN, 0));
+    // Recording it again changes nothing; trader calls see the failure.
+    assert_eq!(c.release(&id), Stage::Failed);
+    assert_eq!(c.vault(), vault);
+    assert_eq!(c.progress(&s.trader, &id), Stage::Failed);
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::BadStage)));
+    assert!(s.actions_are(&c.evaluate(&id), &[]));
+}
+
+#[test]
+fn a_trader_call_records_a_halt_itself() {
+    let (s, id) = halted();
+    let c = s.client();
+    // progress succeeds so the failure is stored, rather than reverting.
+    assert_eq!(c.progress(&s.trader, &id), Stage::Failed);
+    assert_eq!(c.challenge(&id).stage, Stage::Failed);
+    assert_eq!(c.vault().reserved, 0);
+}
+
+#[test]
+fn release_does_nothing_while_the_account_is_active() {
+    let s = Setup::new();
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    assert_eq!(c.release(&id), Stage::Phase1);
+    assert_eq!(c.vault().reserved, CAP);
+    assert_eq!(c.try_release(&99), Err(Ok(Error::ChallengeNotFound)));
 }

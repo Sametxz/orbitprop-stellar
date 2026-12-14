@@ -8,6 +8,7 @@ export type {
   AccountInfo,
   AccountState,
   AccountView,
+  AccountSummary,
   AdvanceReport,
   OrderData,
   PositionData,
@@ -65,6 +66,11 @@ export class Venue {
   /** The account advanced in memory to the last final tick. Writes nothing. */
   view(account: bigint): Promise<gen.AccountView> {
     return read(C, this.reader.view({ account }));
+  }
+
+  /** `view` reduced to a few numbers. Writes nothing. */
+  summary(account: bigint): Promise<gen.AccountSummary> {
+    return read(C, this.reader.summary({ account }));
   }
 
   /** Stored state, not advanced. */

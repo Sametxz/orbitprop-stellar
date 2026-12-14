@@ -26,6 +26,8 @@ const DECIMALS = 14;
 const TICKS = 720; // 2 hours of 10 s ticks; the oracle plays it back and forth
 const CHUNK = 200;
 const TOKEN = 10n ** 7n;
+/** XLM the deployer puts in the program's vault (payout reserves come from it). */
+const VAULT_SEED = 3_000n;
 
 function stellar(args, { quiet = false } = {}) {
   const needsNetwork = !(args[0] === "keys" || (args[0] === "contract" && args[1] === "build"));
@@ -113,6 +115,12 @@ function checkProduct(key, p) {
   int("max_positions", 1, 5);
   int("max_fill_delay_ticks", 0, 100);
   if (p.finality_lag !== undefined) int("finality_lag", 0, 86_400);
+  int("p1_bps", 1, 9_999);
+  int("p2_bps", p.p1_bps + 1, 10_000);
+  int("split_bps", 1, 10_000);
+  int("cap_bps", 1, 10_000);
+  int("buffer_bps", 0, 10_000);
+  int("claim_gap_secs", 0, 365 * 86_400);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -206,11 +214,23 @@ async function main() {
           max_positions: p.max_positions,
           max_fill_delay_ticks: p.max_fill_delay_ticks,
         },
+        rules: {
+          p1_bps: p.p1_bps,
+          p2_bps: p.p2_bps,
+          split_bps: p.split_bps,
+          cap_bps: p.cap_bps,
+          buffer_bps: p.buffer_bps,
+          claim_gap_secs: p.claim_gap_secs,
+        },
         fee: (BigInt(Math.round(p.fee * 1e7))).toString(),
       },
       active: true,
     });
   }
+
+  // join reserves each product's payout cap, so the vault needs free funds.
+  invoke(program, "fund_vault", { from: deployer, amount: (VAULT_SEED * TOKEN).toString() });
+  console.log(`   vault funded with ${VAULT_SEED} XLM`);
 
   const deployment = {
     network: "local",

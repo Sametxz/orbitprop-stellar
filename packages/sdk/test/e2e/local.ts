@@ -1,6 +1,7 @@
 // End-to-end check of the SDK against the local network and the contracts
 // from `pnpm deploy:local`. A fresh trader joins Demo Sprint, opens a market
-// position and advances until it fills; then the events are read back.
+// position and advances until it fills; the program's evaluation and stage
+// checks are exercised along the way, then the events are read back.
 //
 // Run: pnpm --filter @orbitprop/sdk e2e (needs `stellar container start local`
 // and `pnpm deploy:local`).
@@ -9,8 +10,10 @@ import assert from "node:assert/strict";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
   EventReader,
+  OrbitError,
   PropChallenge,
   Side,
+  Stage,
   Venue,
   formatUnits,
   fund,
@@ -45,6 +48,15 @@ async function main() {
   // Others may join concurrently; at least ours was counted.
   assert.ok((await program.product(productId!)).sold >= soldBefore + 1);
   console.log(`joined: account ${account}`);
+  assert.equal(challenge.stage, Stage.Phase1);
+  assert.equal(challenge.reserved > 0n, true, "join reserves the payout cap");
+
+  const e = await program.evaluate(account);
+  assert.equal(e.stage, Stage.Phase1);
+  assert.equal(e.account, account);
+  const profit = e.metrics.find((m) => m.label === "profit");
+  assert.ok(profit && profit.goal > 0n, "evaluate reports the phase 1 target");
+  await assert.rejects(program.progress(account), (err: unknown) => err instanceof OrbitError && err.code === "TargetNotMet");
 
   const info = await venue.info(account);
   assert.equal(info.owner, trader.publicKey());
@@ -67,6 +79,9 @@ async function main() {
   const view = await venue.view(account);
   assert.equal(view.state.positions.length, 1);
   console.log(`filled at ${view.state.positions[0]!.entry}; equity ${formatUnits(view.equity ?? 0n)}`);
+  // A stage change needs every position closed.
+  await assert.rejects(program.progress(account), (err: unknown) => err instanceof OrbitError && err.code === "NotFlat");
+  assert.equal((await venue.summary(account)).positions, 1);
 
   // Events for this account, read back and decoded.
   const reader = new EventReader(network, deployment);

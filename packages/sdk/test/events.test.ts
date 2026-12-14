@@ -43,11 +43,11 @@ test("decodes a program event with an address topic", () => {
   const d = reader.decode(
     PROGRAM,
     [sym("joined"), new Address(trader).toScVal()],
-    map([["product", u32(0)], ["account", u64(3n)], ["fee", i128(100_000_000n)]]),
+    map([["product", u32(0)], ["account", u64(3n)], ["fee", i128(100_000_000n)], ["reserved", i128(800_000_000n)]]),
   );
   assert.equal(d?.source, "prop_challenge");
   assert.equal(d?.event.name, "Joined");
-  assert.deepEqual({ ...d?.event.data }, { trader, product: 0, account: 3n, fee: 100_000_000n });
+  assert.deepEqual({ ...d?.event.data }, { trader, product: 0, account: 3n, fee: 100_000_000n, reserved: 800_000_000n });
 });
 
 test("ignores other contracts and unknown events", () => {

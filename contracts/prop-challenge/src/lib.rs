@@ -1,23 +1,44 @@
 //! Prop challenge: the first program on top of the venue.
 //!
-//! v0 scope: a product list stored as data and `join`, which takes the fee in
-//! the program's token and opens a venue account for the buyer with the
-//! product's markets and risk limits. Phases, evaluation and claims come later.
+//! - **Products** are data: markets and risk limits for the venue account,
+//!   phase targets and payout terms. The admin adds products and switches
+//!   sales on or off; a product that has been sold is frozen.
+//! - **join** takes the fee, reserves the product's payout cap in the vault
+//!   and opens a venue account for the trader. Sales stop when the vault
+//!   cannot reserve the cap, so every funded trader's next payout is covered.
+//! - **Phases.** Phase 1 and phase 2 run on the same venue account with
+//!   cumulative profit targets. The trader moves on with `progress` once the
+//!   account is flat and at the target; passing phase 2 opens a fresh funded
+//!   account. Moving on is the trader's own call, so no keeper or other
+//!   caller can change the outcome.
+//! - **Failure.** A halted venue account fails the challenge and returns its
+//!   reserve to the vault. A halt is final, so anyone may record it with
+//!   `release`; trader calls record it too.
+//! - **Payouts.** On the funded account the trader claims `split` of the
+//!   realised profit above `start + buffer`, up to what is reserved; the
+//!   reserve is then topped up from free funds as far as they go. The venue
+//!   balance is not reduced: the program counts the profit already paid for,
+//!   so the same profit is never paid twice.
+//! - **evaluate** describes a challenge as generic metrics plus the calls
+//!   that would do something now, so a client can draw it without code
+//!   specific to this program.
 //!
-//! - The admin adds products and can switch sales on or off. A product that
-//!   has been sold is frozen: its rules can never change afterwards.
-//! - Fees go to the program's vault (`free`); the admin can withdraw only `free`.
-//! - The program is the account's manager on the venue. The venue never calls
-//!   back into the program.
+//! The program is the account's manager on the venue. The venue never calls
+//! back into the program.
 
 #![no_std]
 
 use orbit_core::engine::MAX_START;
+use orbit_core::fixed::{div_ceil, mul_div_floor};
 use orbit_core::margin::MAX_LEVERAGE;
+use orbit_core::risk::daily_floor;
+use orbit_core::MathError;
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
     Address, Env, Symbol, Vec,
 };
+
+const BPS: i128 = 10_000;
 
 // ---- Venue interface (same XDR shapes as the venue contract) ----
 
@@ -46,6 +67,31 @@ pub struct Limits {
     pub max_fill_delay_ticks: u32,
 }
 
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Status {
+    Active = 0,
+    Halted = 1,
+}
+
+/// The venue's `AccountSummary`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountSummary {
+    pub status: Status,
+    pub balance: i128,
+    pub equity: Option<i128>,
+    pub hwm: i128,
+    pub floor: i128,
+    pub sod: i128,
+    pub positions: u32,
+    pub orders: u32,
+    pub intents: u32,
+    pub cursor: u64,
+    pub settled: bool,
+}
+
 #[contractclient(name = "VenueClient")]
 pub trait VenueInterface {
     fn open_account(
@@ -57,9 +103,28 @@ pub trait VenueInterface {
         limits: Limits,
         finality_lag: u64,
     ) -> u64;
+    fn summary(env: Env, account: u64) -> AccountSummary;
 }
 
 // ---- Types ----
+
+/// Phase targets and payout terms of a product.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Rules {
+    /// Phase 1 profit target, bps of start.
+    pub p1_bps: u32,
+    /// Phase 2 profit target (cumulative, same account), bps of start.
+    pub p2_bps: u32,
+    /// Trader's share of funded profit.
+    pub split_bps: u32,
+    /// Payout cap: `start * cap_bps * split_bps / 10^8`, reserved at join.
+    pub cap_bps: u32,
+    /// Only profit above `start * (1 + buffer_bps / 10^4)` is paid.
+    pub buffer_bps: u32,
+    /// Seconds after funding or a payout before the next payout.
+    pub claim_gap_secs: u64,
+}
 
 /// A challenge product, stored as data.
 #[contracttype]
@@ -71,6 +136,7 @@ pub struct Product {
     pub finality_lag: u64,
     pub markets: Vec<MarketSpec>,
     pub limits: Limits,
+    pub rules: Rules,
     /// Price in the program's token (7 decimals for SAC tokens).
     pub fee: i128,
 }
@@ -83,22 +149,80 @@ pub struct ProductEntry {
     pub sold: u32,
 }
 
-/// One purchase: a venue account owned by `trader`.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Stage {
+    Phase1 = 0,
+    Phase2 = 1,
+    Funded = 2,
+    Failed = 3,
+}
+
+/// One purchase. Its id is the venue account opened at join.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Challenge {
+    pub id: u64,
     pub trader: Address,
     pub product: u32,
+    /// The venue account of the current stage (a new one once funded).
     pub account: u64,
+    pub stage: Stage,
     pub fee: i128,
     pub joined_at: u64,
+    /// 0 until funded.
+    pub funded_at: u64,
+    /// Tokens held in the vault for this challenge's payouts.
+    pub reserved: i128,
+    /// Funded profit already paid for (before the split).
+    pub claimed: i128,
+    /// Tokens paid to the trader.
+    pub paid: i128,
+    pub last_claim_at: u64,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Vault {
+    /// Tokens not promised to anyone.
     pub free: i128,
+    /// Tokens held for challenges' payouts.
+    pub reserved: i128,
     pub total_fees: i128,
+    pub total_paid: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Unit {
+    Token = 0,
+    Bps = 1,
+    Seconds = 2,
+}
+
+/// A generic indicator: `value` against `goal`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Metric {
+    pub label: Symbol,
+    pub value: i128,
+    /// 0 when the metric has no goal.
+    pub goal: i128,
+    pub unit: Unit,
+}
+
+/// A challenge described for clients: where it stands, how it measures up,
+/// and which calls would do something now (`progress`, `claim`, `release`,
+/// or `advance` on the venue).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Evaluation {
+    pub stage: Stage,
+    pub account: u64,
+    pub metrics: Vec<Metric>,
+    pub actions: Vec<Symbol>,
 }
 
 #[contracterror]
@@ -114,6 +238,26 @@ pub enum Error {
     InsufficientFree = 6,
     InvalidAmount = 7,
     Overflow = 8,
+    /// The vault cannot reserve this product's payout cap.
+    InsufficientLiquidity = 9,
+    /// Not possible at the challenge's stage.
+    BadStage = 10,
+    /// The account has open positions, orders or queued intents.
+    NotFlat = 11,
+    TargetNotMet = 12,
+    /// The venue account is too far behind for one call; advance it first.
+    AccountBehind = 13,
+    /// Payouts start once the trailing floor has locked at the start balance.
+    FloorNotLocked = 14,
+    ClaimTooEarly = 15,
+    NothingToClaim = 16,
+    NotTrader = 17,
+}
+
+impl From<MathError> for Error {
+    fn from(_: MathError) -> Self {
+        Error::Overflow
+    }
 }
 
 // ---- Events ----
@@ -150,6 +294,47 @@ pub struct Joined {
     pub product: u32,
     pub account: u64,
     pub fee: i128,
+    pub reserved: i128,
+}
+
+#[contractevent(topics = ["phase_advanced"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PhaseAdvanced {
+    #[topic]
+    pub challenge: u64,
+    pub stage: Stage,
+    /// The account for the new stage (a new one when funded).
+    pub account: u64,
+}
+
+#[contractevent(topics = ["challenge_failed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChallengeFailed {
+    #[topic]
+    pub challenge: u64,
+    /// The stage it failed in.
+    pub stage: Stage,
+    /// Reserve returned to the vault's free funds.
+    pub released: i128,
+}
+
+#[contractevent(topics = ["payout_sent"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayoutSent {
+    #[topic]
+    pub challenge: u64,
+    pub trader: Address,
+    pub amount: i128,
+    /// Moved from free funds back into this challenge's reserve.
+    pub relocked: i128,
+}
+
+#[contractevent(topics = ["vault_funded"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VaultFunded {
+    #[topic]
+    pub from: Address,
+    pub amount: i128,
 }
 
 #[contractevent(topics = ["vault_withdrawn"])]
@@ -172,7 +357,7 @@ enum DataKey {
     ProductCount,
     Product(u32),
     Challenge(u64),
-    /// Accounts a trader has joined, oldest first.
+    /// Challenges a trader has joined, oldest first.
     Trader(Address),
 }
 
@@ -253,48 +438,54 @@ impl PropChallenge {
         Ok(())
     }
 
-    /// Buy a challenge: pay the fee and get a venue account. Returns the account id.
+    /// Buy a challenge: pay the fee, reserve the payout cap and get a venue
+    /// account. Returns the challenge id (the account id).
     pub fn join(env: Env, trader: Address, product: u32) -> Result<u64, Error> {
         trader.require_auth();
         let mut entry = load_product(&env, product)?;
         if !entry.active {
             return Err(Error::ProductInactive);
         }
-        let fee = entry.product.fee;
-        let this = env.current_contract_address();
-
-        let token = token::Client::new(&env, &token_address(&env));
-        token.transfer(&trader, &this, &fee);
-
-        let venue = VenueClient::new(&env, &venue_address(&env));
-        let p = &entry.product;
-        let account = venue.open_account(
-            &this,
-            &trader,
-            &p.oracle,
-            &p.markets,
-            &p.limits,
-            &p.finality_lag,
-        );
-
+        let p = entry.product.clone();
+        let fee = p.fee;
+        let cap = cap_amount(&p)?;
         let mut vault = read_vault(&env);
-        vault.free = vault.free.checked_add(fee).ok_or(Error::Overflow)?;
-        vault.total_fees = vault.total_fees.checked_add(fee).ok_or(Error::Overflow)?;
-        env.storage().instance().set(&DataKey::Vault, &vault);
+        let free = vault
+            .free
+            .checked_add(fee)
+            .and_then(|f| f.checked_sub(cap))
+            .ok_or(Error::Overflow)?;
+        if free < 0 {
+            return Err(Error::InsufficientLiquidity);
+        }
+        let this = env.current_contract_address();
+        token::Client::new(&env, &token_address(&env)).transfer(&trader, &this, &fee);
+        let account = open_account(&env, &trader, &p);
 
+        vault.free = free;
+        vault.reserved = vault.reserved.checked_add(cap).ok_or(Error::Overflow)?;
+        vault.total_fees = vault.total_fees.checked_add(fee).ok_or(Error::Overflow)?;
+        save_vault(&env, &vault);
         entry.sold = entry.sold.checked_add(1).ok_or(Error::Overflow)?;
         save_product(&env, product, &entry);
 
-        let challenge = Challenge {
-            trader: trader.clone(),
-            product,
-            account,
-            fee,
-            joined_at: env.ledger().timestamp(),
-        };
-        let key = DataKey::Challenge(account);
-        env.storage().persistent().set(&key, &challenge);
-        bump_persistent(&env, &key);
+        save_challenge(
+            &env,
+            &Challenge {
+                id: account,
+                trader: trader.clone(),
+                product,
+                account,
+                stage: Stage::Phase1,
+                fee,
+                joined_at: env.ledger().timestamp(),
+                funded_at: 0,
+                reserved: cap,
+                claimed: 0,
+                paid: 0,
+                last_claim_at: 0,
+            },
+        );
         let key = DataKey::Trader(trader.clone());
         let mut mine: Vec<u64> = env
             .storage()
@@ -311,12 +502,148 @@ impl PropChallenge {
             product,
             account,
             fee,
+            reserved: cap,
         }
         .publish(&env);
         Ok(account)
     }
 
-    /// Move fees out of the vault. Admin only, `free` funds only.
+    /// Move to the next stage: phase 1 -> phase 2 on the same account, phase
+    /// 2 -> funded on a new account. The account must be current, flat and
+    /// at its target. If it has halted, the challenge fails instead and the
+    /// call succeeds so the failure is recorded. Returns the stage after.
+    pub fn progress(env: Env, trader: Address, challenge: u64) -> Result<Stage, Error> {
+        let mut ch = load_challenge(&env, challenge)?;
+        authorize(&ch, &trader)?;
+        let s = venue(&env).summary(&ch.account);
+        if fail_if_halted(&env, &mut ch, &s)? {
+            return Ok(Stage::Failed);
+        }
+        let p = load_product(&env, ch.product)?.product;
+        let target = match ch.stage {
+            Stage::Phase1 => p.rules.p1_bps,
+            Stage::Phase2 => p.rules.p2_bps,
+            Stage::Funded | Stage::Failed => return Err(Error::BadStage),
+        };
+        ready(&s)?;
+        if s.balance < target_of(p.limits.start, target)? {
+            return Err(Error::TargetNotMet);
+        }
+        if ch.stage == Stage::Phase1 {
+            ch.stage = Stage::Phase2;
+        } else {
+            ch.stage = Stage::Funded;
+            ch.account = open_account(&env, &ch.trader, &p);
+            ch.funded_at = env.ledger().timestamp();
+        }
+        save_challenge(&env, &ch);
+        PhaseAdvanced {
+            challenge,
+            stage: ch.stage,
+            account: ch.account,
+        }
+        .publish(&env);
+        Ok(ch.stage)
+    }
+
+    /// Record that a challenge's account has halted: the challenge fails and
+    /// its reserve returns to the vault. Anyone may call it; a halt is final.
+    /// Returns the stage after (unchanged if the account has not halted).
+    pub fn release(env: Env, challenge: u64) -> Result<Stage, Error> {
+        let mut ch = load_challenge(&env, challenge)?;
+        if ch.stage == Stage::Failed {
+            return Ok(Stage::Failed);
+        }
+        let s = venue(&env).summary(&ch.account);
+        fail_if_halted(&env, &mut ch, &s)?;
+        Ok(ch.stage)
+    }
+
+    /// Pay the trader their share of the funded account's profit. Returns the
+    /// amount paid; 0 if the account has halted (the challenge then fails).
+    pub fn claim(env: Env, trader: Address, challenge: u64) -> Result<i128, Error> {
+        let mut ch = load_challenge(&env, challenge)?;
+        authorize(&ch, &trader)?;
+        if ch.stage != Stage::Funded {
+            return Err(Error::BadStage);
+        }
+        let s = venue(&env).summary(&ch.account);
+        if fail_if_halted(&env, &mut ch, &s)? {
+            return Ok(0);
+        }
+        let p = load_product(&env, ch.product)?.product;
+        ready(&s)?;
+        if s.floor < p.limits.start {
+            return Err(Error::FloorNotLocked);
+        }
+        let now = env.ledger().timestamp();
+        if !gap_passed(&p, &ch, now) {
+            return Err(Error::ClaimTooEarly);
+        }
+        let paid = payable(&p, &ch, s.balance)?;
+        if paid <= 0 {
+            return Err(Error::NothingToClaim);
+        }
+        // Profit used up by this payout, rounded up (against the trader).
+        let used = div_ceil(
+            paid.checked_mul(BPS).ok_or(Error::Overflow)?,
+            i128::from(p.rules.split_bps),
+        )?;
+        ch.claimed = ch.claimed.checked_add(used).ok_or(Error::Overflow)?;
+        ch.paid = ch.paid.checked_add(paid).ok_or(Error::Overflow)?;
+        ch.reserved = ch.reserved.checked_sub(paid).ok_or(Error::Overflow)?;
+        ch.last_claim_at = now;
+        let mut vault = read_vault(&env);
+        vault.reserved = vault.reserved.checked_sub(paid).ok_or(Error::Overflow)?;
+        vault.total_paid = vault.total_paid.checked_add(paid).ok_or(Error::Overflow)?;
+        // Top the reserve up again from free funds, as far as they go.
+        let relocked = cap_amount(&p)?
+            .checked_sub(ch.reserved)
+            .ok_or(Error::Overflow)?
+            .min(vault.free)
+            .max(0);
+        vault.free = vault.free.checked_sub(relocked).ok_or(Error::Overflow)?;
+        vault.reserved = vault
+            .reserved
+            .checked_add(relocked)
+            .ok_or(Error::Overflow)?;
+        ch.reserved = ch.reserved.checked_add(relocked).ok_or(Error::Overflow)?;
+        save_vault(&env, &vault);
+        save_challenge(&env, &ch);
+        token::Client::new(&env, &token_address(&env)).transfer(
+            &env.current_contract_address(),
+            &ch.trader,
+            &paid,
+        );
+        PayoutSent {
+            challenge,
+            trader: ch.trader.clone(),
+            amount: paid,
+            relocked,
+        }
+        .publish(&env);
+        Ok(paid)
+    }
+
+    /// Add tokens to the vault's free funds. Anyone may.
+    pub fn fund_vault(env: Env, from: Address, amount: i128) -> Result<(), Error> {
+        from.require_auth();
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let mut v = read_vault(&env);
+        v.free = v.free.checked_add(amount).ok_or(Error::Overflow)?;
+        token::Client::new(&env, &token_address(&env)).transfer(
+            &from,
+            env.current_contract_address(),
+            &amount,
+        );
+        save_vault(&env, &v);
+        VaultFunded { from, amount }.publish(&env);
+        Ok(())
+    }
+
+    /// Move tokens out of the vault. Admin only, `free` funds only.
     pub fn withdraw_free(env: Env, to: Address, amount: i128) -> Result<(), Error> {
         read_admin(&env).require_auth();
         if amount <= 0 {
@@ -327,7 +654,7 @@ impl PropChallenge {
             return Err(Error::InsufficientFree);
         }
         v.free = v.free.checked_sub(amount).ok_or(Error::InsufficientFree)?;
-        env.storage().instance().set(&DataKey::Vault, &v);
+        save_vault(&env, &v);
         token::Client::new(&env, &token_address(&env)).transfer(
             &env.current_contract_address(),
             &to,
@@ -339,11 +666,83 @@ impl PropChallenge {
 
     // ---- Reads ----
 
+    /// Where a challenge stands, as generic metrics, and what can be done now.
+    pub fn evaluate(env: Env, challenge: u64) -> Result<Evaluation, Error> {
+        let ch = load_challenge(&env, challenge)?;
+        let p = load_product(&env, ch.product)?.product;
+        let s = venue(&env).summary(&ch.account);
+        let halted = s.status == Status::Halted;
+        let stage = if halted { Stage::Failed } else { ch.stage };
+        let start = p.limits.start;
+        let can_act = s.settled && s.positions == 0 && s.orders == 0 && s.intents == 0;
+
+        let mut metrics = Vec::new(&env);
+        let mut actions = Vec::new(&env);
+        let token = |label: &str, value: i128, goal: i128| Metric {
+            label: Symbol::new(&env, label),
+            value,
+            goal,
+            unit: Unit::Token,
+        };
+        if halted && ch.stage != Stage::Failed {
+            actions.push_back(Symbol::new(&env, "release"));
+        }
+        if !halted && !s.settled {
+            actions.push_back(Symbol::new(&env, "advance"));
+        }
+        if stage != Stage::Failed {
+            // Distance from equity to the nearer halt floor.
+            let floor = s.floor.max(daily_floor(s.sod, p.limits.daily_bps)?);
+            let room = s
+                .equity
+                .unwrap_or(s.balance)
+                .checked_sub(floor)
+                .ok_or(Error::Overflow)?;
+            metrics.push_back(token("room_to_floor", room, 0));
+        }
+        match stage {
+            Stage::Phase1 | Stage::Phase2 => {
+                let bps = if stage == Stage::Phase1 {
+                    p.rules.p1_bps
+                } else {
+                    p.rules.p2_bps
+                };
+                let goal = target_of(start, bps)?
+                    .checked_sub(start)
+                    .ok_or(Error::Overflow)?;
+                let profit = s.balance.checked_sub(start).ok_or(Error::Overflow)?;
+                metrics.push_back(token("profit", profit, goal));
+                if can_act && profit >= goal {
+                    actions.push_back(Symbol::new(&env, "progress"));
+                }
+            }
+            Stage::Funded => {
+                let owed = payable(&p, &ch, s.balance)?.max(0);
+                metrics.push_back(token("claimable", owed, 0));
+                metrics.push_back(token("reserved", ch.reserved, 0));
+                metrics.push_back(token("paid", ch.paid, 0));
+                let now = env.ledger().timestamp();
+                if owed > 0 && can_act && s.floor >= start && gap_passed(&p, &ch, now) {
+                    actions.push_back(Symbol::new(&env, "claim"));
+                }
+            }
+            Stage::Failed => {
+                metrics.push_back(token("paid", ch.paid, 0));
+            }
+        }
+        Ok(Evaluation {
+            stage,
+            account: ch.account,
+            metrics,
+            actions,
+        })
+    }
+
     pub fn product(env: Env, id: u32) -> Result<ProductEntry, Error> {
         load_product(&env, id)
     }
 
-    /// Venue accounts `trader` has joined, oldest first.
+    /// Challenges `trader` has joined, oldest first.
     pub fn challenges_of(env: Env, trader: Address) -> Vec<u64> {
         env.storage()
             .persistent()
@@ -366,11 +765,8 @@ impl PropChallenge {
         out
     }
 
-    pub fn challenge(env: Env, account: u64) -> Result<Challenge, Error> {
-        env.storage()
-            .persistent()
-            .get(&DataKey::Challenge(account))
-            .ok_or(Error::ChallengeNotFound)
+    pub fn challenge(env: Env, id: u64) -> Result<Challenge, Error> {
+        load_challenge(&env, id)
     }
 
     pub fn vault(env: Env) -> Vault {
@@ -390,10 +786,13 @@ impl PropChallenge {
     }
 }
 
-/// The venue's own checks, so a product that cannot open accounts is refused
-/// when it is added rather than at the first join.
+// ---- Rules ----
+
+/// The venue's own checks plus the program's rules, so a product that cannot
+/// work is refused when it is added rather than at the first join.
 fn validate(p: &Product) -> Result<(), Error> {
     let l = &p.limits;
+    let r = &p.rules;
     let ok = p.fee > 0
         && !p.markets.is_empty()
         && p.markets.len() <= 4
@@ -406,12 +805,126 @@ fn validate(p: &Product) -> Result<(), Error> {
         && l.fee_ppm < 1_000_000
         && (1..=5).contains(&l.max_positions)
         && l.max_fill_delay_ticks <= 100
-        && p.finality_lag <= 86_400;
+        && p.finality_lag <= 86_400
+        && 0 < r.p1_bps
+        && r.p1_bps < r.p2_bps
+        && r.p2_bps <= 10_000
+        && (1..=10_000).contains(&r.split_bps)
+        && (1..=10_000).contains(&r.cap_bps)
+        && r.buffer_bps <= 10_000
+        && r.claim_gap_secs <= 365 * 86_400;
     if ok {
         Ok(())
     } else {
         Err(Error::InvalidProduct)
     }
+}
+
+/// `start + ceil(start * bps / 10^4)`.
+fn target_of(start: i128, bps: u32) -> Result<i128, Error> {
+    let up = div_ceil(
+        start.checked_mul(i128::from(bps)).ok_or(Error::Overflow)?,
+        BPS,
+    )?;
+    start.checked_add(up).ok_or(Error::Overflow)
+}
+
+/// Payout cap: `floor(start * cap_bps * split_bps / 10^8)`.
+fn cap_amount(p: &Product) -> Result<i128, Error> {
+    let r = &p.rules;
+    let n = p
+        .limits
+        .start
+        .checked_mul(i128::from(r.cap_bps))
+        .and_then(|x| x.checked_mul(i128::from(r.split_bps)))
+        .ok_or(Error::Overflow)?;
+    Ok(n / (BPS * BPS))
+}
+
+/// What a claim would pay for a funded `balance`, before the timing and
+/// flatness checks: `min(floor(excess * split / 10^4), reserved)` with
+/// `excess = balance - (start + buffer) - claimed`; 0 if there is no excess.
+fn payable(p: &Product, ch: &Challenge, balance: i128) -> Result<i128, Error> {
+    let threshold = target_of(p.limits.start, p.rules.buffer_bps)?;
+    let excess = balance
+        .checked_sub(threshold)
+        .and_then(|x| x.checked_sub(ch.claimed))
+        .ok_or(Error::Overflow)?;
+    if excess <= 0 {
+        return Ok(0);
+    }
+    let share = mul_div_floor(excess, i128::from(p.rules.split_bps), BPS)?;
+    Ok(share.min(ch.reserved))
+}
+
+fn gap_passed(p: &Product, ch: &Challenge, now: u64) -> bool {
+    now.saturating_sub(ch.funded_at.max(ch.last_claim_at)) >= p.rules.claim_gap_secs
+}
+
+/// The account must be current and flat before a stage change or a payout.
+fn ready(s: &AccountSummary) -> Result<(), Error> {
+    if !s.settled {
+        return Err(Error::AccountBehind);
+    }
+    if s.positions > 0 || s.orders > 0 || s.intents > 0 {
+        return Err(Error::NotFlat);
+    }
+    Ok(())
+}
+
+/// If the account has halted, fail the challenge and release its reserve.
+/// Returns whether the challenge is (now) failed.
+fn fail_if_halted(env: &Env, ch: &mut Challenge, s: &AccountSummary) -> Result<bool, Error> {
+    if ch.stage == Stage::Failed {
+        return Ok(true);
+    }
+    if s.status != Status::Halted {
+        return Ok(false);
+    }
+    let released = ch.reserved;
+    let mut vault = read_vault(env);
+    vault.free = vault.free.checked_add(released).ok_or(Error::Overflow)?;
+    vault.reserved = vault
+        .reserved
+        .checked_sub(released)
+        .ok_or(Error::Overflow)?;
+    save_vault(env, &vault);
+    let stage = ch.stage;
+    ch.stage = Stage::Failed;
+    ch.reserved = 0;
+    save_challenge(env, ch);
+    ChallengeFailed {
+        challenge: ch.id,
+        stage,
+        released,
+    }
+    .publish(env);
+    Ok(true)
+}
+
+fn authorize(ch: &Challenge, trader: &Address) -> Result<(), Error> {
+    if *trader != ch.trader {
+        return Err(Error::NotTrader);
+    }
+    trader.require_auth();
+    Ok(())
+}
+
+fn open_account(env: &Env, trader: &Address, p: &Product) -> u64 {
+    venue(env).open_account(
+        &env.current_contract_address(),
+        trader,
+        &p.oracle,
+        &p.markets,
+        &p.limits,
+        &p.finality_lag,
+    )
+}
+
+// ---- Storage ----
+
+fn venue(env: &Env) -> VenueClient<'_> {
+    VenueClient::new(env, &venue_address(env))
 }
 
 fn read_admin(env: &Env) -> Address {
@@ -433,6 +946,10 @@ fn read_vault(env: &Env) -> Vault {
         .unwrap_or_default()
 }
 
+fn save_vault(env: &Env, v: &Vault) {
+    env.storage().instance().set(&DataKey::Vault, v);
+}
+
 fn load_product(env: &Env, id: u32) -> Result<ProductEntry, Error> {
     env.storage()
         .persistent()
@@ -443,6 +960,19 @@ fn load_product(env: &Env, id: u32) -> Result<ProductEntry, Error> {
 fn save_product(env: &Env, id: u32, entry: &ProductEntry) {
     let key = DataKey::Product(id);
     env.storage().persistent().set(&key, entry);
+    bump_persistent(env, &key);
+}
+
+fn load_challenge(env: &Env, id: u64) -> Result<Challenge, Error> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Challenge(id))
+        .ok_or(Error::ChallengeNotFound)
+}
+
+fn save_challenge(env: &Env, ch: &Challenge) {
+    let key = DataKey::Challenge(ch.id);
+    env.storage().persistent().set(&key, ch);
     bump_persistent(env, &key);
 }
 
