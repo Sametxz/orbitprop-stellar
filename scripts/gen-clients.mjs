@@ -4,10 +4,13 @@
 // contract spec inside the WASM, so no network is needed and the output is
 // reproducible. The output is committed; CI regenerates it and fails on a diff.
 //
+// The generator is the pinned @stellar/stellar-sdk installed for
+// packages/contracts (pnpm-lock.yaml), run with this Node: no npx, no shell.
+//
 // Usage: node scripts/gen-clients.mjs [--skip-build]
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,8 +18,14 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const wasmDir = join(root, "target", "wasm32v1-none", "release");
 const outRoot = join(root, "packages", "contracts", "src");
-const sdkVersion = JSON.parse(readFileSync(join(root, "packages", "contracts", "package.json"), "utf8"))
-  .dependencies["@stellar/stellar-sdk"];
+const sdkDir = join(root, "packages", "contracts", "node_modules", "@stellar", "stellar-sdk");
+const generator = join(sdkDir, "bin", "stellar-js");
+const wanted = JSON.parse(readFileSync(join(root, "packages", "contracts", "package.json"), "utf8")).dependencies[
+  "@stellar/stellar-sdk"
+];
+if (!existsSync(generator)) throw new Error(`${generator} not found; run pnpm install first`);
+const installed = JSON.parse(readFileSync(join(sdkDir, "package.json"), "utf8")).version;
+if (installed !== wanted) throw new Error(`installed @stellar/stellar-sdk ${installed}, packages/contracts pins ${wanted}`);
 
 // wasm file name -> output folder
 const CONTRACTS = {
@@ -25,18 +34,19 @@ const CONTRACTS = {
   demo_oracle: "demo-oracle",
 };
 
-const run = (cmd, args) =>
-  execFileSync(cmd, args, { cwd: root, stdio: ["ignore", "pipe", "inherit"], shell: process.platform === "win32" });
+const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
 
-if (!process.argv.includes("--skip-build")) run("stellar", ["contract", "build"]);
+if (!process.argv.includes("--skip-build")) {
+  // stellar is a native binary; on Windows it is stellar.exe, which execFile finds without a shell.
+  run("stellar", ["contract", "build"]);
+}
 
 const tmp = mkdtempSync(join(tmpdir(), "orbit-gen-"));
 try {
   for (const [wasm, dir] of Object.entries(CONTRACTS)) {
     const out = join(tmp, dir);
-    run("npx", [
-      "-y",
-      `@stellar/stellar-sdk@${sdkVersion}`,
+    run(process.execPath, [
+      generator,
       "generate",
       "--wasm",
       join(wasmDir, `${wasm}.wasm`),

@@ -22,19 +22,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # rust-toolchain.toml pins the channel, components and wasm target;
-      # rustup installs them on first use.
-      - name: Show toolchain
-        run: rustup show active-toolchain || rustup toolchain install
+      # rust-toolchain.toml pins the channel, components and wasm target.
+      - name: install toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: test
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
       - name: orbit-core builds for wasm32v1-none
-        run: cargo build -p orbit-core --target wasm32v1-none --release
+        run: cargo build --locked -p orbit-core --target wasm32v1-none --release
       # soroban-sdk 30 only builds contracts through stellar-cli.
       - name: install stellar-cli
         run: |
@@ -45,15 +46,34 @@ jobs:
           stellar --version
       - name: contracts build for wasm32v1-none
         run: stellar contract build
+      # The generator is the pinned @stellar/stellar-sdk from the lockfile.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: install generator
+        run: pnpm install --frozen-lockfile --filter @orbitprop/contracts
       - name: generated TS clients are up to date
         run: |
+          set -euo pipefail
           node scripts/gen-clients.mjs --skip-build
-          git diff --exit-code -- packages/contracts/src
+          drift="$(git status --porcelain -- packages/contracts/src)"
+          if [ -n "$drift" ]; then
+            echo "$drift"
+            git diff -- packages/contracts/src | head -100
+            echo "::error::packages/contracts/src is stale; run pnpm gen:clients and commit"
+            exit 1
+          fi
       - name: WASM size gate (<= 128 KiB)
         run: |
           set -euo pipefail
           shopt -s nullglob
-          for f in target/wasm32v1-none/release/*.wasm; do
+          files=(target/wasm32v1-none/release/*.wasm)
+          for name in venue prop_challenge demo_oracle; do
+            [ -f "target/wasm32v1-none/release/$name.wasm" ] || { echo "::error::$name.wasm was not built"; exit 1; }
+          done
+          for f in "${files[@]}"; do
             size=$(stat -c %s "$f")
             echo "$f: $size bytes"
             if [ "$size" -gt 131072 ]; then

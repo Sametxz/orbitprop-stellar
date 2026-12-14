@@ -34,3 +34,6 @@ planning/
 
 # Local deployments (recreated often)
 deployments/local.json
+
+# Claude Code local settings
+.claude/settings.local.json
