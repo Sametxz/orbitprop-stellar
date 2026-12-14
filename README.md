@@ -11,7 +11,8 @@ source are on-chain and verifiable.
 
 | Part | What it is |
 |---|---|
-| `crates/orbit-core` | Pure `no_std` Rust math (no soroban): checked fixed-point helpers, PnL, equity, fill fee, initial margin, risk floor (trailing lock, daily roll, breach test). Rounding always goes against the trader. Unit tests and property tests. |
+| `crates/orbit-core` | Pure `no_std` Rust (no soroban): checked fixed-point helpers, PnL, equity, fill fee, initial margin, risk floor (trailing lock, daily roll, breach test), and the per-tick account engine (market orders, tick cursor, halt on breach). Rounding always goes against the trader. Property tests check path independence (keeper timing never changes outcomes), idempotency, balance conservation and that intents only affect future ticks. |
+| `contracts/venue` | Trading core contract, no admin and no upgrade: `open_account`, `place`, `cancel`, permissionless `advance` (bounded per call), `view`. Market orders only for now. Integration tests run against the real demo oracle. |
 | `contracts/demo-oracle` | Sealed SEP-40 replay oracle: `base`, `assets`, `decimals`, `resolution`, `price`, `prices`, `lastprice`, `last_timestamp`, plus `prices_range`. The admin loads the series in chunks into a running hash chain; `seal()` removes the admin for good. |
 | CI | GitHub Actions: Rust fmt, clippy (`-D warnings`), tests, wasm builds with a 128 KiB size gate; TypeScript lint and test once packages exist. |
 
@@ -19,11 +20,11 @@ source are on-chain and verifiable.
 
 | Part | Planned |
 |---|---|
-| `venue` contract | Product-agnostic trading core: accounts, orders, tick cursor (`advance`), positions, `view`, previews, delegates. |
+| `venue` order types | Limit, stop, SL/TP brackets; `set_delegate`; `preview_*`; `advance_many`; recent-fills ring. |
 | `prop-challenge` contract | First program: products, phases, vault, claim. |
 | `mock-program` contract | Test-only second program. |
 | SDK, keeper, web, MCP server, CLI | `packages/*`, `apps/*`. |
-| Deployments | Local and testnet deployments, `pnpm demo`. |
+| Deployments | Testnet deployment, `pnpm demo`, real replay series (`data/replay-series.json`). Local deploys use a synthetic series. |
 
 ## Develop
 
@@ -35,6 +36,10 @@ Windows, the MSVC C++ build tools are needed to link host code.
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 stellar contract build
+
+# Local network (Docker) and a deploy with a smoke trade
+stellar container start local
+pnpm deploy:local   # writes deployments/local.json
 ```
 
 The v1 design is kept for history in `legacy/`.

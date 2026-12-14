@@ -31,3 +31,6 @@ Thumbs.db
 
 # Internal planning (never public)
 planning/
+
+# Local deployments (recreated often)
+deployments/local.json
