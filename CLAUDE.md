@@ -1,0 +1,32 @@
+# OrbitProp — guide for coding agents
+
+OrbitProp is a transparent prop-trading-challenge platform on Stellar/Soroban (testnet). Simulated positions are priced by a SEP-40 oracle; the rules and the price source are on-chain and verifiable.
+
+## Source of truth
+- The local design lives in `planning/TECH_ARCHITECTURE_V5.md`. It is gitignored and exists only on the developer's machine; read it before any structural change.
+- `planning/` is **never** copied, quoted or summarized into tracked files (README, docs, code comments, commits). It contains internal notes.
+- The v4.1 specs in `planning/specs/` are reference only for rule parameters. Where they conflict with v5, v5 wins.
+
+## Architecture (short)
+- `crates/orbit-core`: pure `no_std` Rust; no soroban dependency. All math and the per-tick state machine: PnL, equity, margin, risk floor, order predicates, fill price, rounding. Rounding always goes against the trader.
+- `contracts/venue`: product-agnostic trading core. Immutable, no admin. Owns accounts, orders, triggering (`advance` tick cursor), positions, `view`, `preview_*`, `set_delegate`. It never calls programs.
+- `contracts/prop-challenge`: first program (products, phases, vault, claim). It opens venue accounts as manager.
+- `contracts/demo-oracle`: sealed SEP-40 replay series plus `prices_range`. `contracts/mock-program`: test-only.
+- `packages/sdk` is the only package that imports the generated clients (`packages/contracts`). `apps/web`, `apps/keeper`, `apps/mcp` and `apps/cli` depend only on the SDK.
+- Core invariant: an account's state is a pure function of (trader intents with their ledger times) + (oracle series). Callers and keepers affect timing only, never outcomes. Property-test it.
+
+## Pinned toolchain
+soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/stellar-sdk` 17.5.0 (`rpc` namespace; generate clients with `npx @stellar/stellar-sdk generate`, not the deprecated `stellar contract bindings typescript`) · Node 22 · pnpm workspaces + turbo · Next.js for `apps/web`. Do not import OpenZeppelin Stellar crates; they require soroban-sdk 28.
+
+## Rules
+- Release profile `overflow-checks = true`. Use checked arithmetic. No `panic!` with strings; use `#[contracterror]` enums, append-only.
+- Events use `#[contractevent]`. Each contract has its own error enum.
+- No secrets in the repo. Keys live in a gitignored `.orbit/`; there are no `NEXT_PUBLIC_` secrets.
+- Network IDs and contract addresses come from `config/` and `deployments/`, never hard-coded. The testnet resets on 16 Dec 2026 17:00 UTC; before then, work against the local network (`stellar container start local`).
+- Never claim something works without a test or a run that shows it. The README lists only what is built; everything else goes in a "NOT BUILT" table.
+- Commit small and often with clear messages (conventional commits). Every commit must build and pass `cargo test` / `pnpm test` for what it touches.
+
+## Commands (keep this list current as they are added)
+- `cargo test --workspace`, `cargo clippy --workspace -- -D warnings`
+- `stellar contract build`
+- `pnpm i`, `pnpm test`, `pnpm demo`, `pnpm keeper`, `pnpm local`, `pnpm e2e`
