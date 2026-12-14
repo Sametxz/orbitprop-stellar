@@ -14,6 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  STELLAR_CLI_VERSION: 30.0.1
 
 jobs:
   rust:
@@ -34,13 +35,16 @@ jobs:
         run: cargo test --workspace
       - name: orbit-core builds for wasm32v1-none
         run: cargo build -p orbit-core --target wasm32v1-none --release
-      - name: contracts build for wasm32v1-none
+      # soroban-sdk 30 only builds contracts through stellar-cli.
+      - name: install stellar-cli
         run: |
           set -euo pipefail
-          for manifest in contracts/*/Cargo.toml; do
-            [ -e "$manifest" ] || continue
-            cargo build --manifest-path "$manifest" --target wasm32v1-none --release
-          done
+          v="${STELLAR_CLI_VERSION}"
+          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v${v}/stellar-cli-${v}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$HOME/.cargo/bin" stellar
+          stellar --version
+      - name: contracts build for wasm32v1-none
+        run: stellar contract build
       - name: WASM size gate (<= 128 KiB)
         run: |
           set -euo pipefail
