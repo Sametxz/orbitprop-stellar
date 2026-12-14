@@ -1,22 +1,27 @@
-import { formatUnits, type Asset } from "@orbitprop/sdk";
+import { TxPendingError, formatUnits, type Asset } from "@orbitprop/sdk";
 
 /** Token amount with at most `dp` decimals shown (truncated, exact otherwise). */
 export function tokens(v: bigint, dp = 2): string {
   const s = formatUnits(v);
   const [w, f = ""] = s.split(".");
   const frac = f.slice(0, dp).replace(/0+$/, "");
-  return `${Number(w).toLocaleString("en-US")}${frac ? "." + frac : ""}`.replace("-0", "-0");
+  const negative = w!.startsWith("-");
+  const whole = BigInt(negative ? w!.slice(1) : w!).toLocaleString("en-US");
+  // Nothing left to show (e.g. -0.001 at 2 decimals) is zero, not "-0".
+  if (whole === "0" && !frac) return "0";
+  return `${negative ? "-" : ""}${whole}${frac ? "." + frac : ""}`;
 }
 
 /** Oracle price (14 decimals by default) shown with `dp` decimals. */
 export function price(v: bigint, decimals = 14, dp = 2): string {
   const s = formatUnits(v, decimals);
   const [w, f = ""] = s.split(".");
-  return `${Number(w).toLocaleString("en-US")}.${f.padEnd(dp, "0").slice(0, dp)}`;
+  return `${BigInt(w!).toLocaleString("en-US")}.${f.padEnd(dp, "0").slice(0, dp)}`;
 }
 
 export function signed(v: bigint, dp = 2): string {
-  return (v > 0n ? "+" : "") + tokens(v, dp);
+  const s = tokens(v, dp);
+  return v > 0n && s !== "0" ? "+" + s : s;
 }
 
 export function assetLabel(a: Asset): string {
@@ -32,5 +37,8 @@ export function clock(unix: bigint | number): string {
 }
 
 export function errorText(e: unknown): string {
+  if (e instanceof TxPendingError) {
+    return `Sent, but not confirmed yet (tx ${e.hash.slice(0, 10)}…). It may still land; wait before trying again.`;
+  }
   return e instanceof Error ? e.message : String(e);
 }

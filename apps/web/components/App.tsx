@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  EventReader,
   PropChallenge,
+  isLocalNetwork,
   freighterWallet,
   localDevWallet,
   type Deployment,
@@ -30,36 +30,21 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
   // and the first client render then show the same buttons.
   const [wallets, setWallets] = useState<Wallet[]>(() => [freighterWallet(network)]);
   useEffect(() => {
-    if (network.name === "local") setWallets([freighterWallet(network), localDevWallet(network, window.localStorage)]);
+    if (isLocalNetwork(network)) setWallets([freighterWallet(network), localDevWallet(network, window.localStorage)]);
   }, [network]);
 
   useEffect(() => {
     program.products().then(setProducts, (e) => setError(errorText(e)));
   }, [program]);
 
-  // Find this trader's challenges from the program's Joined events.
-  const findAccounts = useCallback(async (address: string) => {
-    const reader = new EventReader(network, deployment);
-    const found: bigint[] = [];
-    let page = await reader.read({ startLedger: deployment.startLedger ?? 1 });
-    while (page.events.length > 0) {
-      for (const e of page.events) {
-        if (e.source === "prop_challenge" && e.event.name === "Joined" && e.event.data.trader === address && e.event.data.account !== undefined) {
-          found.push(e.event.data.account);
-        }
-      }
-      page = await reader.read({ cursor: page.cursor });
-    }
-    return found;
-  }, [network, deployment]);
-
   async function connect(w: Wallet) {
     setError(undefined);
     setBusy(`Connecting ${w.name}…`);
     try {
       const s = await w.connect();
+      // The program indexes challenges by trader; no event history needed.
+      const found = await program.challengesOf(s.address);
       setSigner(s);
-      const found = await findAccounts(s.address);
       setAccounts(found);
       setSelected(found.at(-1));
     } catch (e) {

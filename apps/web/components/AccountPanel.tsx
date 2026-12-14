@@ -5,7 +5,9 @@ import {
   Oracle,
   Side,
   Status,
+  TxPendingError,
   Venue,
+  txStatus,
   dailyFloor,
   positionPnl,
   toUnits,
@@ -19,6 +21,8 @@ import {
 import { assetLabel, clock, errorText, price, signed, tokens } from "@/lib/format";
 
 const POLL_MS = 2_000;
+/** Stop waiting for an unconfirmed transaction after this long (it has expired by then). */
+const PENDING_MAX_MS = 6 * 60_000;
 
 interface Live {
   view: AccountView;
@@ -33,16 +37,32 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
   const [info, setInfo] = useState<AccountInfo>();
   const [oracle, setOracle] = useState<{ o: Oracle; decimals: number }>();
   const [live, setLive] = useState<Live>();
+  /** Errors from the user's last action; kept until the next action. */
   const [error, setError] = useState<string>();
+  /** Errors from loading and polling; cleared by the next successful poll. */
+  const [loadError, setLoadError] = useState<string>();
   const [busy, setBusy] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  /** A sent transaction whose outcome is unknown: actions wait for it. */
+  const [pendingTx, setPendingTx] = useState<{ hash: string; since: number }>();
 
   useEffect(() => {
-    venue.info(account).then(async (i) => {
-      setInfo(i);
-      const o = new Oracle(network, i.oracle);
-      setOracle({ o, decimals: await o.decimals() });
-    }, (e) => setError(errorText(e)));
+    let cancelled = false;
+    (async () => {
+      try {
+        const i = await venue.info(account);
+        const o = new Oracle(network, i.oracle);
+        const decimals = await o.decimals();
+        if (cancelled) return;
+        setInfo(i);
+        setOracle({ o, decimals });
+      } catch (e) {
+        if (!cancelled) setLoadError(errorText(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [venue, network, account]);
 
   const refresh = useCallback(async () => {
@@ -63,8 +83,22 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
       running.current = true;
       try {
         await refresh();
+        setLoadError(undefined);
+        if (pendingTx) {
+          const status = await txStatus(network, pendingTx.hash);
+          if (status === "SUCCESS") {
+            setPendingTx(undefined);
+            setNotice("The transaction landed.");
+          } else if (status === "FAILED") {
+            setPendingTx(undefined);
+            setError("The transaction failed; nothing changed.");
+          } else if (Date.now() - pendingTx.since > PENDING_MAX_MS) {
+            setPendingTx(undefined);
+            setNotice("The transaction never landed and has expired; nothing changed.");
+          }
+        }
       } catch (e) {
-        setError(errorText(e));
+        setLoadError(errorText(e));
       } finally {
         running.current = false;
       }
@@ -72,7 +106,7 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
     void tick();
     const id = setInterval(tick, POLL_MS);
     return () => clearInterval(id);
-  }, [refresh]);
+  }, [refresh, network, pendingTx]);
 
   async function act(label: string, f: () => Promise<string>) {
     setError(undefined);
@@ -82,7 +116,12 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
       setNotice(await f());
       await refresh();
     } catch (e) {
-      setError(errorText(e));
+      if (e instanceof TxPendingError) {
+        setPendingTx({ hash: e.hash, since: Date.now() });
+        setNotice(errorText(e));
+      } else {
+        setError(errorText(e));
+      }
     } finally {
       setBusy(undefined);
     }
@@ -92,7 +131,16 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
   const [side, setSide] = useState<Side>(Side.Long);
   const [notional, setNotional] = useState("100");
 
-  if (!info || !oracle || !live) return <p className="muted">Loading account #{account.toString()}…</p>;
+  const locked = !!busy || !!pendingTx;
+
+  if (!info || !oracle || !live) {
+    return (
+      <div className="panel">
+        {loadError && <p className="error" role="alert">{loadError}</p>}
+        <p className="muted">Loading account #{account.toString()}…</p>
+      </div>
+    );
+  }
 
   const { view, stored, marks } = live;
   const s = view.state;
@@ -114,12 +162,14 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
         <span className="muted small">
           as of tick {clock(s.cursor)} · on-chain cursor {clock(stored.cursor)}
           {keeperBehind > 0n ? ` (keeper ${keeperBehind.toString()}s behind)` : ""}
+          {stored.intents.length > 0 ? ` · ${stored.intents.length} queued intent(s)` : ""}
         </span>
       </div>
 
       {notice && <p className="notice">{notice}</p>}
       {busy && <p className="notice">{busy}</p>}
       {error && <p className="error" role="alert">{error}</p>}
+      {loadError && <p className="error" role="alert">Refresh failed: {loadError}</p>}
 
       <div className="stats">
         <Stat label="Equity" value={equity !== undefined ? tokens(equity) : "price missing"} />
@@ -144,8 +194,10 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
           onSubmit={(e) => {
             e.preventDefault();
             act("Placing market order…", async () => {
-              const { order, activeFrom } = await venue.openMarket(account, { market, side, notional: toUnits(notional) });
-              return `Order #${order} placed. It fills at the price of tick ${clock(activeFrom)}, once that tick is final.`;
+              const p = await venue.openMarket(account, { market, side, notional: toUnits(notional) });
+              return p.queued
+                ? `Order queued: the account is catching up. It fills at the price of tick ${clock(p.activeFrom)}, once that tick is final.`
+                : `Order #${p.order} placed. It fills at the price of tick ${clock(p.activeFrom)}, once that tick is final.`;
             });
           }}
         >
@@ -166,7 +218,7 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
             <input inputMode="decimal" value={notional} onChange={(e) => setNotional(e.target.value)} aria-label="Notional" />
           </label>
           <span className="muted small">margin ≈ {safeMargin(notional, leverage)}</span>
-          <button type="submit" disabled={!!busy}>Market order</button>
+          <button type="submit" disabled={locked}>Market order</button>
         </form>
       )}
 
@@ -195,10 +247,10 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
                   <td>
                     <button
                       className="small"
-                      disabled={!!busy || closing || halted}
+                      disabled={locked || closing || halted}
                       onClick={() => act("Closing at market…", async () => {
-                        const { order } = await venue.closeMarket(account, p.id);
-                        return `Close order #${order} placed.`;
+                        const r = await venue.closeMarket(account, p.id);
+                        return r.queued ? "Close queued: the account is catching up." : `Close order #${r.order} placed.`;
                       })}
                     >
                       {closing ? "Closing…" : "Close"}
@@ -228,9 +280,9 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
                 </td>
                 <td>{clock(o.active_from)}</td>
                 <td>
-                  <button className="small" disabled={!!busy} onClick={() => act("Cancelling…", async () => {
-                    await venue.cancel(account, o.id);
-                    return `Order #${o.id} cancelled from the next tick.`;
+                  <button className="small" disabled={locked} onClick={() => act("Cancelling…", async () => {
+                    const queued = await venue.cancel(account, o.id);
+                    return queued ? `Cancel of order #${o.id} queued.` : `Order #${o.id} cancelled from the next tick.`;
                   })}>Cancel</button>
                 </td>
               </tr>
