@@ -1,0 +1,33 @@
+{
+  "name": "@orbitprop/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Typed clients generated from the OrbitProp contracts. Only packages/sdk imports this.",
+  "type": "module",
+  "exports": {
+    "./venue": {
+      "types": "./dist/venue/index.d.ts",
+      "default": "./dist/venue/index.js"
+    },
+    "./prop-challenge": {
+      "types": "./dist/prop-challenge/index.d.ts",
+      "default": "./dist/prop-challenge/index.js"
+    },
+    "./demo-oracle": {
+      "types": "./dist/demo-oracle/index.d.ts",
+      "default": "./dist/demo-oracle/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "gen": "node ../../scripts/gen-clients.mjs",
+    "build": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.5.0"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

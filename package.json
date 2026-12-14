@@ -10,7 +10,9 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "deploy:local": "node scripts/deploy-local.mjs"
+    "deploy:local": "node scripts/deploy-local.mjs",
+    "gen:clients": "node scripts/gen-clients.mjs",
+    "e2e": "turbo run e2e"
   },
   "devDependencies": {
     "turbo": "2.11.14"

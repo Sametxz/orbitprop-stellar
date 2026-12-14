@@ -45,6 +45,10 @@ jobs:
           stellar --version
       - name: contracts build for wasm32v1-none
         run: stellar contract build
+      - name: generated TS clients are up to date
+        run: |
+          node scripts/gen-clients.mjs --skip-build
+          git diff --exit-code -- packages/contracts/src
       - name: WASM size gate (<= 128 KiB)
         run: |
           set -euo pipefail
