@@ -21,7 +21,7 @@ jobs:
     name: Rust (fmt, clippy, test, wasm size)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # rust-toolchain.toml pins the channel, components and wasm target;
       # rustup installs them on first use.
       - name: Show toolchain
@@ -62,7 +62,7 @@ jobs:
     name: TypeScript (lint, test)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Detect workspace packages
         id: detect
         run: |
@@ -72,9 +72,9 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "No TypeScript packages yet; skipping lint and test."
           fi
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         if: steps.detect.outputs.present == 'true'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.detect.outputs.present == 'true'
         with:
           node-version-file: .nvmrc
