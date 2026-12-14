@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test, wasm size)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml pins the channel, components and wasm target;
+      # rustup installs them on first use.
+      - name: Show toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace
+      - name: orbit-core builds for wasm32v1-none
+        run: cargo build -p orbit-core --target wasm32v1-none --release
+      - name: contracts build for wasm32v1-none
+        run: |
+          set -euo pipefail
+          for manifest in contracts/*/Cargo.toml; do
+            [ -e "$manifest" ] || continue
+            cargo build --manifest-path "$manifest" --target wasm32v1-none --release
+          done
+      - name: WASM size gate (<= 128 KiB)
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for f in target/wasm32v1-none/release/*.wasm; do
+            size=$(stat -c %s "$f")
+            echo "$f: $size bytes"
+            if [ "$size" -gt 131072 ]; then
+              echo "::error file=$f::WASM is larger than 128 KiB"
+              exit 1
+            fi
+          done
+
+  ts:
+    name: TypeScript (lint, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect workspace packages
+        id: detect
+        run: |
+          if ls apps/*/package.json packages/*/package.json >/dev/null 2>&1; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No TypeScript packages yet; skipping lint and test."
+          fi
+      - uses: pnpm/action-setup@v4
+        if: steps.detect.outputs.present == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.detect.outputs.present == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: install
+        if: steps.detect.outputs.present == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: lint
+        if: steps.detect.outputs.present == 'true'
+        run: pnpm lint
+      - name: test
+        if: steps.detect.outputs.present == 'true'
+        run: pnpm test

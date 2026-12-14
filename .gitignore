@@ -1,12 +1,13 @@
 # Rust / Soroban
 /target
 **/target
-Cargo.lock
 *.wasm.bak
 .stellar/
+**/test_snapshots/
 
 # Node / Next.js
 node_modules/
+.turbo/
 .next/
 out/
 dist/
@@ -14,6 +15,7 @@ dist/
 *.tsbuildinfo
 
 # Environment & Secrets (NEVER commit secrets!)
+.orbit/
 .env
 .env.local
 .env.*.local
