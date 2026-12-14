@@ -5,3 +5,6 @@ export * from "./signers.js";
 export * from "./venue.js";
 export * from "./programs.js";
 export * from "./events.js";
+export * from "./oracle.js";
+export * from "./pnl.js";
+export * from "./wallets.js";

@@ -14,7 +14,9 @@
       "default": "./dist/src/node.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "lint": "tsc -p tsconfig.json --noEmit",
@@ -23,7 +25,8 @@
   },
   "dependencies": {
     "@orbitprop/contracts": "workspace:*",
-    "@stellar/stellar-sdk": "17.5.0"
+    "@stellar/stellar-sdk": "17.5.0",
+    "@stellar/freighter-api": "6.0.1"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
