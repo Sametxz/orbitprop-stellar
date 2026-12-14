@@ -1,0 +1,16 @@
+# Challenge products, stored on-chain as data by the deploy scripts.
+# Amounts are whole tokens; scripts scale them to 7 decimals.
+# `markets` and `leverage` are parallel lists.
+
+[demo_sprint]
+name = "sprint"
+oracle = "demo_oracle"
+fee = 10
+start = 1000
+daily_bps = 300
+trail_bps = 200
+fee_ppm = 450
+max_positions = 5
+max_fill_delay_ticks = 3
+markets = ["BTC", "ETH", "XLM"]
+leverage = [5, 5, 2]

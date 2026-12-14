@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Deploy demo-oracle and venue to the local network, then run a smoke trade.
+// Deploy demo-oracle, venue and prop-challenge to the local network, add the
+// products from config/products.toml, then join one and run a smoke trade.
 //
 // Needs: `stellar container start local` running, stellar-cli 30.x on PATH.
 // Keys live in the gitignored .orbit/ folder. Writes deployments/local.json.
@@ -12,6 +13,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseToml } from "./lib/toml.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const network = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8")).local;
@@ -77,10 +79,10 @@ function sha256File(path) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  console.log("1/6 build contracts");
+  console.log("1/7 build contracts");
   stellar(["contract", "build"], { quiet: true });
 
-  console.log("2/6 deployer key (in .orbit/)");
+  console.log("2/7 deployer key (in .orbit/)");
   mkdirSync(configDir, { recursive: true });
   try {
     stellar(["keys", "address", DEPLOYER], { quiet: true });
@@ -91,7 +93,7 @@ async function main() {
   const fund = await fetch(`${network.friendbotUrl}?addr=${deployer}`);
   if (!fund.ok && fund.status !== 400) throw new Error(`friendbot: HTTP ${fund.status}`);
 
-  console.log("3/6 deploy demo-oracle and load a synthetic series");
+  console.log("3/7 deploy demo-oracle and load a synthetic series");
   const oracleWasm = join(wasmDir, "demo_oracle.wasm");
   const oracle = stellar(
     [
@@ -117,11 +119,53 @@ async function main() {
   invoke(oracle, "seal", {});
   const t0 = invoke(oracle, "t0", {}, { send: "no" });
 
-  console.log("4/6 deploy venue");
+  console.log("4/7 deploy venue");
   const venueWasm = join(wasmDir, "venue.wasm");
   const venue = stellar(["contract", "deploy", "--wasm", venueWasm, "--source", DEPLOYER], {
     quiet: true,
   });
+
+  console.log("5/7 native XLM token (SAC) and prop-challenge");
+  const xlm = stellar(["contract", "id", "asset", "--asset", "native"], { quiet: true });
+  try {
+    stellar(["contract", "asset", "deploy", "--asset", "native", "--source", DEPLOYER], { quiet: true });
+  } catch {
+    // Already deployed on this network.
+  }
+  const programWasm = join(wasmDir, "prop_challenge.wasm");
+  const program = stellar(
+    [
+      "contract", "deploy", "--wasm", programWasm, "--source", DEPLOYER, "--",
+      "--admin", deployer, "--venue", venue, "--token", xlm,
+    ],
+    { quiet: true },
+  );
+  const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
+  const oracles = { demo_oracle: oracle };
+  const productIds = {};
+  for (const [key, p] of Object.entries(products)) {
+    if (!oracles[p.oracle]) {
+      console.log(`   skip product ${key}: oracle ${p.oracle} is not deployed locally`);
+      continue;
+    }
+    productIds[key] = invoke(program, "add_product", {
+      product: {
+        name: p.name,
+        oracle: oracles[p.oracle],
+        markets: p.markets.map((sym, i) => ({ asset: { Other: sym }, leverage: p.leverage[i] })),
+        limits: {
+          start: (BigInt(p.start) * TOKEN).toString(),
+          daily_bps: p.daily_bps,
+          trail_bps: p.trail_bps,
+          fee_ppm: p.fee_ppm,
+          max_positions: p.max_positions,
+          max_fill_delay_ticks: p.max_fill_delay_ticks,
+        },
+        fee: (BigInt(Math.round(p.fee * 1e7))).toString(),
+      },
+      active: true,
+    });
+  }
 
   const deployment = {
     network: "local",
@@ -130,30 +174,14 @@ async function main() {
     contracts: {
       demo_oracle: { id: oracle, wasmSha256: sha256File(oracleWasm), t0, series: "local-synthetic" },
       venue: { id: venue, wasmSha256: sha256File(venueWasm) },
+      prop_challenge: { id: program, wasmSha256: sha256File(programWasm), token: xlm, products: productIds },
     },
   };
   mkdirSync(join(root, "deployments"), { recursive: true });
   writeFileSync(join(root, "deployments", "local.json"), JSON.stringify(deployment, null, 2) + "\n");
 
-  console.log("5/6 smoke: open an account and place a market order");
-  const account = invoke(venue, "open_account", {
-    manager: deployer,
-    owner: deployer,
-    oracle,
-    markets: [
-      { asset: { Other: "BTC" }, leverage: 5 },
-      { asset: { Other: "ETH" }, leverage: 5 },
-      { asset: { Other: "XLM" }, leverage: 2 },
-    ],
-    limits: {
-      start: (1_000n * TOKEN).toString(),
-      daily_bps: 300,
-      trail_bps: 200,
-      fee_ppm: 450,
-      max_positions: 5,
-      max_fill_delay_ticks: 3,
-    },
-  });
+  console.log("6/7 smoke: join demo_sprint (fee in XLM) and place a market order");
+  const account = invoke(program, "join", { trader: deployer, product: productIds.demo_sprint });
   const [order, activeFrom] = invoke(venue, "place", {
     owner: deployer,
     account,
@@ -161,7 +189,7 @@ async function main() {
   });
   console.log(`   account ${account}, order ${order} active from ${activeFrom}`);
 
-  console.log("6/6 wait for the next tick, advance, view");
+  console.log("7/7 wait for the next tick, advance, view");
   let report;
   for (let i = 0; i < 30; i++) {
     await sleep(2_000);
@@ -171,8 +199,11 @@ async function main() {
   const view = invoke(venue, "view", { account }, { send: "no" });
   const pos = view.state.positions[0];
   if (!pos) throw new Error(`smoke failed: no position (report ${JSON.stringify(report)})`);
-  console.log(`   filled: position ${pos.id} entry ${pos.entry}; equity ${view.equity}`);
-  console.log(`\nDone. Wrote deployments/local.json\n  demo_oracle ${oracle}\n  venue       ${venue}`);
+  const vault = invoke(program, "vault", {}, { send: "no" });
+  console.log(`   filled: position ${pos.id} entry ${pos.entry}; equity ${view.equity}; vault ${JSON.stringify(vault)}`);
+  console.log(
+    `\nDone. Wrote deployments/local.json\n  demo_oracle    ${oracle}\n  venue          ${venue}\n  prop_challenge ${program}\n  xlm (SAC)      ${xlm}`,
+  );
 }
 
 main().catch((e) => {

@@ -14,6 +14,7 @@ source are on-chain and verifiable.
 | `crates/orbit-core` | Pure `no_std` Rust (no soroban): checked fixed-point helpers, PnL, equity, fill fee, initial margin, risk floor (trailing lock, daily roll, breach test), and the per-tick account engine (market orders, tick cursor, halt on breach). Rounding always goes against the trader. Property tests check path independence (keeper timing never changes outcomes), idempotency, balance conservation and that intents only affect future ticks. |
 | `contracts/venue` | Trading core contract, no admin and no upgrade: `open_account`, `place`, `cancel`, permissionless `advance` (bounded per call), `view`. Market orders only for now. Integration tests run against the real demo oracle. |
 | `contracts/demo-oracle` | Sealed SEP-40 replay oracle: `base`, `assets`, `decimals`, `resolution`, `price`, `prices`, `lastprice`, `last_timestamp`, plus `prices_range`. The admin loads the series in chunks into a running hash chain; `seal()` removes the admin for good. |
+| `contracts/prop-challenge` | First program, v0: challenge products stored as data (markets, risk limits, fee; frozen once sold) and `join`, which takes the fee into the vault and opens a venue account for the trader. Fee token: the native XLM SAC. |
 | CI | GitHub Actions: Rust fmt, clippy (`-D warnings`), tests, wasm builds with a 128 KiB size gate; TypeScript lint and test once packages exist. |
 
 ## NOT BUILT
@@ -21,7 +22,7 @@ source are on-chain and verifiable.
 | Part | Planned |
 |---|---|
 | `venue` order types | Limit, stop, SL/TP brackets; `set_delegate`; `preview_*`; `advance_many`; recent-fills ring. |
-| `prop-challenge` contract | First program: products, phases, vault, claim. |
+| `prop-challenge` v1 | Phases, evaluation metrics, payout reserve and claim. |
 | `mock-program` contract | Test-only second program. |
 | SDK, keeper, web, MCP server, CLI | `packages/*`, `apps/*`. |
 | Deployments | Testnet deployment, `pnpm demo`, real replay series (`data/replay-series.json`). Local deploys use a synthetic series. |
@@ -39,7 +40,7 @@ stellar contract build
 
 # Local network (Docker) and a deploy with a smoke trade
 stellar container start local
-pnpm deploy:local   # writes deployments/local.json
+pnpm deploy:local   # deploys all contracts, adds config/products.toml, joins and trades; writes deployments/local.json
 ```
 
 The v1 design is kept for history in `legacy/`.
