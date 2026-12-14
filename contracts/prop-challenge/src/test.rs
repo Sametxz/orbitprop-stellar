@@ -135,6 +135,12 @@ fn add_product_is_admin_only_and_validated() {
         Err(Ok(Error::InvalidProduct))
     );
     let mut bad = s.demo_sprint();
+    bad.limits.start = orbit_core::engine::MAX_START + 1;
+    assert_eq!(
+        c.try_add_product(&bad, &true),
+        Err(Ok(Error::InvalidProduct))
+    );
+    let mut bad = s.demo_sprint();
     bad.finality_lag = 86_401;
     assert_eq!(
         c.try_add_product(&bad, &true),
@@ -183,6 +189,14 @@ fn join_takes_the_fee_and_opens_a_venue_account() {
     assert_eq!(info.limits.start, 1_000 * TOKEN);
     assert_eq!(info.finality_lag, 0);
     assert_eq!(v.state(&account).status, VenueStatus::Active);
+
+    // The program indexes accounts by trader.
+    let second = c.join(&s.trader, &0);
+    assert_eq!(
+        c.challenges_of(&s.trader),
+        soroban_sdk::vec![&s.env, account, second]
+    );
+    assert_eq!(c.challenges_of(&s.program).len(), 0);
 }
 
 #[test]

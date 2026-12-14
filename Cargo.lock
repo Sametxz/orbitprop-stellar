@@ -1478,6 +1478,7 @@ name = "prop-challenge"
 version = "0.1.0"
 dependencies = [
  "demo-oracle",
+ "orbit-core",
  "soroban-sdk",
  "venue",
 ]

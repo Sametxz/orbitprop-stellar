@@ -12,6 +12,8 @@
 
 #![no_std]
 
+use orbit_core::engine::MAX_START;
+use orbit_core::margin::MAX_LEVERAGE;
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
     Address, Env, Symbol, Vec,
@@ -153,6 +155,7 @@ pub struct Joined {
 #[contractevent(topics = ["vault_withdrawn"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VaultWithdrawn {
+    #[topic]
     pub to: Address,
     pub amount: i128,
 }
@@ -169,6 +172,8 @@ enum DataKey {
     ProductCount,
     Product(u32),
     Challenge(u64),
+    /// Accounts a trader has joined, oldest first.
+    Trader(Address),
 }
 
 const DAY_LEDGERS: u32 = 17_280;
@@ -290,6 +295,15 @@ impl PropChallenge {
         let key = DataKey::Challenge(account);
         env.storage().persistent().set(&key, &challenge);
         bump_persistent(&env, &key);
+        let key = DataKey::Trader(trader.clone());
+        let mut mine: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(&env));
+        mine.push_back(account);
+        env.storage().persistent().set(&key, &mine);
+        bump_persistent(&env, &key);
         bump_instance(&env);
 
         Joined {
@@ -312,7 +326,7 @@ impl PropChallenge {
         if amount > v.free {
             return Err(Error::InsufficientFree);
         }
-        v.free -= amount;
+        v.free = v.free.checked_sub(amount).ok_or(Error::InsufficientFree)?;
         env.storage().instance().set(&DataKey::Vault, &v);
         token::Client::new(&env, &token_address(&env)).transfer(
             &env.current_contract_address(),
@@ -327,6 +341,14 @@ impl PropChallenge {
 
     pub fn product(env: Env, id: u32) -> Result<ProductEntry, Error> {
         load_product(&env, id)
+    }
+
+    /// Venue accounts `trader` has joined, oldest first.
+    pub fn challenges_of(env: Env, trader: Address) -> Vec<u64> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Trader(trader))
+            .unwrap_or_else(|| Vec::new(&env))
     }
 
     pub fn products(env: Env) -> Vec<ProductEntry> {
@@ -368,13 +390,17 @@ impl PropChallenge {
     }
 }
 
+/// The venue's own checks, so a product that cannot open accounts is refused
+/// when it is added rather than at the first join.
 fn validate(p: &Product) -> Result<(), Error> {
     let l = &p.limits;
     let ok = p.fee > 0
         && !p.markets.is_empty()
         && p.markets.len() <= 4
-        && p.markets.iter().all(|m| (1..=100).contains(&m.leverage))
-        && l.start > 0
+        && p.markets
+            .iter()
+            .all(|m| (1..=MAX_LEVERAGE).contains(&m.leverage))
+        && (1..=MAX_START).contains(&l.start)
         && (1..=10_000).contains(&l.daily_bps)
         && (1..10_000).contains(&l.trail_bps)
         && l.fee_ppm < 1_000_000
