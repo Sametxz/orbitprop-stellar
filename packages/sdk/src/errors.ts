@@ -5,8 +5,10 @@ export class OrbitError extends Error {
   constructor(
     readonly contract: string,
     readonly code: string,
+    /** Extra context, such as why the network refused a transaction. */
+    readonly detail?: string,
   ) {
-    super(`${contract}: ${code}`);
+    super(`${contract}: ${code}${detail ? ` (${detail})` : ""}`);
     this.name = "OrbitError";
   }
 }

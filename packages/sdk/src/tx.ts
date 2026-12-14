@@ -41,6 +41,29 @@ export async function readPlain<T>(tx: Tx<T>): Promise<T> {
 export const SEND_ATTEMPTS = 3;
 
 /**
+ * Why the network refused a transaction, from the message of the stellar
+ * SDK's `SendFailed` (which embeds the RPC reply as JSON): the reply status
+ * and, for `ERROR`, the transaction result code, e.g. "ERROR tx_bad_seq".
+ */
+export function refusal(message: string): string {
+  const status = message.match(/"status":\s*"([A-Z_]+)"/)?.[1] ?? "unknown";
+  const at = message.indexOf('"errorResult"');
+  const code = at < 0 ? undefined : message.slice(at).match(/"(tx_[a-z_]+)"/)?.[1];
+  return code ? `${status} ${code}` : status;
+}
+
+/**
+ * Refusals where nothing was applied and the same call can simply be built
+ * and sent again: the RPC asked to retry later, or the sequence number was
+ * stale.
+ */
+function retryable(reason: string): boolean {
+  return reason.startsWith("TRY_AGAIN_LATER") || reason.endsWith("tx_bad_seq");
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
  * Simulate, stop on a contract error before signing anything, then sign,
  * send and wait for the result.
  *
@@ -50,8 +73,9 @@ export const SEND_ATTEMPTS = 3;
  * not have, so it fails as a whole (nothing is applied). Such a transaction is
  * simulated again and resent, up to {@link SEND_ATTEMPTS} times.
  *
- * If the network refuses the transaction outright nothing was applied and an
- * `OrbitError(name, "SendFailed")` is thrown. If it was accepted but its
+ * If the network refuses the transaction outright nothing was applied; a
+ * refusal worth retrying (busy RPC, stale sequence number) is retried the
+ * same way, otherwise an `OrbitError(name, "SendFailed", reason)` is thrown. If it was accepted but its
  * outcome is unknown, a {@link TxPendingError} with its hash is thrown: it may
  * still land, so callers must not blindly send it again.
  */
@@ -66,7 +90,15 @@ export async function write<T>(c: ContractRef, build: () => Tx<contract.Result<T
     try {
       sent = await assembled.send();
     } catch (e) {
-      if (e instanceof contract.SentTransaction.Errors.SendFailed) throw new OrbitError(name, "SendFailed");
+      if (e instanceof contract.SentTransaction.Errors.SendFailed) {
+        const reason = refusal(e.message);
+        if (retryable(reason) && attempt < SEND_ATTEMPTS) {
+          // The queue frees up with the next ledger (a few seconds).
+          await pause(2_500 * attempt);
+          continue;
+        }
+        throw new OrbitError(name, "SendFailed", reason);
+      }
       if (hash) throw new TxPendingError(name, hash);
       throw e;
     }
