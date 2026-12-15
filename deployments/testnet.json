@@ -1,25 +1,31 @@
 {
   "network": "testnet",
-  "startLedger": 6261021,
+  "startLedger": 6262088,
   "networkPassphrase": "Test SDF Network ; September 2015",
-  "deployedAt": "2026-12-15T10:02:46.144Z",
+  "deployedAt": "2026-12-15T11:31:16.318Z",
   "contracts": {
     "demo_oracle": {
-      "id": "CBIIXMJXPPVWKU6RD57DYIMQBUQJQESK3CTBSXF5JMO5UXSX35QMYYEB",
+      "id": "CBL7U5NYHUKKX6O2NUCRPKIRYAPY7FXRU46HZ6SNR2JPJ5M7SLJ5XTW4",
       "wasmSha256": "419981b2b598e695f9abdf259ca276a8c8a7c24dfb0f7a60bedd5bd1b3beb2f1",
-      "t0": 1797328850,
+      "t0": 1797334170,
       "series": "synthetic"
     },
+    "reflector_adapter": {
+      "id": "CCQKGIEIOTFYZ5MILYCLQTALIEQOMIC3BCRTNKHWAUWF53UI4OPHZP3J",
+      "wasmSha256": "9eaa90a36c0a1a3809624624cf7b3154050fb245e06b8a9e69b5bce4c0099a38",
+      "source": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63"
+    },
     "venue": {
-      "id": "CBMGWZXH5FJXRZWLRNZH7FSFJDP2OVNTXU5DF5ZQPKQCTUOEG2I2OIIY",
-      "wasmSha256": "fccde06e0b75b34bb475537c22d19ffcf2e3bc7477da95409a84dd989d275e81"
+      "id": "CDWH56SIRCA3GPQ7EO5NIT6FHI3CPFVZEQTW4ZUACTMCMOFHJ3OFJR6H",
+      "wasmSha256": "bdc884da7ba638b7d1dc76e2289fbb76a771eb4080b8e877e4f3e26118d7b4b5"
     },
     "prop_challenge": {
-      "id": "CCUVA62CRCKDJSZFVNBXP5JZTHY6ROOGGX4XU3CJR3WYLTQVJ3KOKHWH",
+      "id": "CA3XR7UPYTBM4QC3KWJGS563RQFPWMYAWHQCQDGFP2NBJOUENNVJVNBA",
       "wasmSha256": "0af2c1fdf2bf6ccb2da78f05b4770fcd124b3a4ffba84f7be8b4a95abab3df13",
       "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
       "products": {
-        "demo_sprint": 0
+        "demo_sprint": 0,
+        "standard": 1
       }
     }
   }

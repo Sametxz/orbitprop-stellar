@@ -21,3 +21,27 @@ split_bps = 8000          # trader's share of funded profit
 cap_bps = 1000            # payout cap = start * 10 % * split, reserved at join
 buffer_bps = 100          # only profit above start + 1 % is paid
 claim_gap_secs = 0        # seconds between payouts
+
+# Real prices: Reflector's public CEX/DEX feed (5-minute ticks) through the
+# reflector-adapter contract. Deployed only where config/networks.json names a
+# Reflector feed (testnet). A tick is published ~30 s after its timestamp; the
+# lag leaves a wide margin.
+[standard]
+name = "standard"
+oracle = "reflector"
+finality_lag = 120
+fee = 25
+start = 5000
+daily_bps = 500
+trail_bps = 800
+fee_ppm = 450
+max_positions = 5
+max_fill_delay_ticks = 3
+markets = ["BTC", "ETH", "XLM"]
+leverage = [5, 5, 2]
+p1_bps = 500              # phase 1 target (+5 %)
+p2_bps = 1000             # phase 2 target, cumulative (+10 %)
+split_bps = 8000
+cap_bps = 500             # payout cap = start * 5 % * split, reserved at join
+buffer_bps = 100
+claim_gap_secs = 86400    # one day between payouts

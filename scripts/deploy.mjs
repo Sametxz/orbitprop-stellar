@@ -171,6 +171,7 @@ async function main() {
 
   console.log("3/7 deploy demo-oracle and load a synthetic series");
   const oracleWasm = join(wasmDir, "demo_oracle.wasm");
+  const adapterWasm = join(wasmDir, "reflector_adapter.wasm");
   const oracle = stellar(
     [
       "contract", "deploy", "--wasm", oracleWasm, "--source", DEPLOYER, "--",
@@ -195,6 +196,15 @@ async function main() {
   invoke(oracle, "seal", {});
   const t0 = invoke(oracle, "t0", {}, { send: "no" });
 
+  let adapter;
+  if (network.reflector) {
+    console.log(`   wrap the Reflector feed ${network.reflector} with reflector-adapter`);
+    adapter = stellar(
+      ["contract", "deploy", "--wasm", adapterWasm, "--source", DEPLOYER, "--", "--source", network.reflector],
+      { quiet: true },
+    );
+  }
+
   console.log("4/7 deploy venue");
   const venueWasm = join(wasmDir, "venue.wasm");
   const venue = stellar(["contract", "deploy", "--wasm", venueWasm, "--source", DEPLOYER], {
@@ -218,7 +228,7 @@ async function main() {
     { quiet: true },
   );
   const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
-  const oracles = { demo_oracle: oracle };
+  const oracles = { demo_oracle: oracle, ...(adapter ? { reflector: adapter } : {}) };
   const productIds = {};
   for (const [key, p] of Object.entries(products)) checkProduct(key, p);
   for (const [key, p] of Object.entries(products)) {
@@ -270,6 +280,9 @@ async function main() {
     deployedAt: new Date().toISOString(),
     contracts: {
       demo_oracle: { id: oracle, wasmSha256: sha256File(oracleWasm), t0, series: "synthetic" },
+      ...(adapter
+        ? { reflector_adapter: { id: adapter, wasmSha256: sha256File(adapterWasm), source: network.reflector } }
+        : {}),
       venue: { id: venue, wasmSha256: sha256File(venueWasm) },
       prop_challenge: { id: program, wasmSha256: sha256File(programWasm), token: xlm, products: productIds },
     },
@@ -311,7 +324,7 @@ async function main() {
   const vault = invoke(program, "vault", {}, { send: "no" });
   console.log(`   filled: position ${pos.id} entry ${pos.entry}; equity ${view.equity}; vault ${JSON.stringify(vault)}`);
   console.log(
-    `\nDone. Wrote deployments/${NETWORK}.json\n  demo_oracle    ${oracle}\n  venue          ${venue}\n  prop_challenge ${program}\n  xlm (SAC)      ${xlm}`,
+    `\nDone. Wrote deployments/${NETWORK}.json\n  demo_oracle    ${oracle}\n${adapter ? `  reflector_adapter ${adapter}\n` : ""}  venue          ${venue}\n  prop_challenge ${program}\n  xlm (SAC)      ${xlm}`,
   );
 }
 
