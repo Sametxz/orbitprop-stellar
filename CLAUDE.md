@@ -9,10 +9,12 @@ OrbitProp is a transparent prop-trading-challenge platform on Stellar/Soroban (t
 
 ## Architecture (short)
 - `crates/orbit-core`: pure `no_std` Rust; no soroban dependency. All math and the per-tick state machine: PnL, equity, margin, risk floor, order predicates, fill price, rounding. Rounding always goes against the trader.
-- `contracts/venue`: product-agnostic trading core. Immutable, no admin. Owns accounts, orders, triggering (`advance` tick cursor), positions, `view`, `preview_*`, `set_delegate`. It never calls programs.
-- `contracts/prop-challenge`: first program (products, phases, vault, claim). It opens venue accounts as manager.
-- `contracts/demo-oracle`: sealed SEP-40 replay series plus `prices_range`. `contracts/mock-program`: test-only.
-- `packages/sdk` is the only package that imports the generated clients (`packages/contracts`). `apps/web`, `apps/keeper`, `apps/mcp` and `apps/cli` depend only on the SDK.
+- `contracts/venue`: product-agnostic trading core. Immutable, no admin. Owns accounts, orders (`place`, including brackets; `cancel`; queued intents), triggering (`advance`/`advance_many` tick cursor), positions, `view`/`summary`, `set_delegate`. It never calls programs.
+- `contracts/prop-challenge`: first program (products, phases, vault, lifetime payout cap, claim). It opens venue accounts as manager.
+- `contracts/reflector-adapter`: admin-less SEP-40 view of a Reflector feed served only from its append-only archive; `record` is permissionless.
+- `contracts/demo-oracle`: sealed SEP-40 replay series plus `prices_range`. Its series is public, so demo-oracle products keep their payout cap below their fee.
+- Not built yet: a second (mock) program, `apps/cli`.
+- `packages/sdk` is the only package that imports the generated clients (`packages/contracts`). `apps/web`, `apps/keeper` and `apps/mcp` depend only on the SDK.
 - Core invariant: an account's state is a pure function of (trader intents with their ledger times) + (oracle series). Callers and keepers affect timing only, never outcomes. Property-test it.
 
 ## Pinned toolchain
@@ -30,8 +32,8 @@ soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/
 ## Commands (keep this list current as they are added)
 - `cargo test --workspace`, `cargo clippy --workspace -- -D warnings`
 - `stellar contract build`, then `cargo test -p venue -p reflector-adapter -- --ignored` (CPU budgets with the release WASMs: one full advance, a full batch, the Reflector adapter path)
-- `stellar container start local`, `pnpm deploy:local` (deploys demo-oracle, venue and prop-challenge locally, adds `config/products.toml`, funds the vault, joins and trades, writes `deployments/local.json`); `pnpm deploy:testnet` does the same on testnet and writes the tracked `deployments/testnet.json`
-- Web on testnet locally: `ORBIT_NETWORK=testnet` with the web dev server. Hosting: web on Vercel, project `orbitprop` (root `apps/web`, env `ORBIT_NETWORK=testnet`, build in `apps/web/vercel.json`), deploy with `vercel deploy --prod` from the repository root (`.vercelignore` keeps keys and `planning/` out of the upload); keeper on Fly.io with `fly deploy . --config apps/keeper/fly.toml --dockerfile apps/keeper/Dockerfile` (secret `ORBIT_KEEPER_SECRET`)
+- `stellar container start local`, `pnpm deploy:local` (deploys demo-oracle, venue and prop-challenge locally, adds `config/products.toml`, funds the vault, joins and trades, writes `deployments/local.json`); `pnpm deploy:testnet` does the same on testnet and writes the tracked `deployments/testnet.json`; `-- --wasm-from-ci <run id>` deploys a CI run's release WASMs; `-- --program-only` replaces only prop-challenge (venue and oracles stay)
+- `pnpm demo` (testnet loop with a fresh friendbot key; prints Stellar Expert links). Web, keeper and MCP use `ORBIT_NETWORK`; without it, `local` if `deployments/local.json` exists, else `testnet` (MCP: testnet). Hosting: web on Vercel, project `orbitprop` (root `apps/web`, env `ORBIT_NETWORK=testnet`, build in `apps/web/vercel.json`), deploy with `vercel deploy --prod` from the repository root (`.vercelignore` keeps keys and `planning/` out of the upload); keeper on Fly.io with `fly deploy . --config apps/keeper/fly.toml --dockerfile apps/keeper/Dockerfile` (secret `ORBIT_KEEPER_SECRET`)
 - `pnpm gen:clients` (regenerates `packages/contracts/src` from the release WASM; commit the result, CI checks it)
 - `pnpm e2e` (SDK, MCP and keeper end-to-end on the local network, one at a time; needs `pnpm deploy:local`)
 - `pnpm keeper` (keeper loop; env `ORBIT_NETWORK`, `ORBIT_KEEPER_SECRET`, `ORBIT_POLL_MS`, `ORBIT_SWEEP_SECS`, `ORBIT_MAX_SWEEPS`; `--once` for one pass)

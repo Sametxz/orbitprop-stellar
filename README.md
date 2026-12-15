@@ -9,10 +9,68 @@ source are on-chain and verifiable.
 
 **Try it on testnet:** https://orbitprop.vercel.app. Choose "Connect Guest key":
 the browser makes a testnet key, the friendbot funds it, and nothing asks you
-to sign. Two products: "sprint" runs on the demo oracle's synthetic series
-(10 s ticks); "standard" trades BTC, ETH and XLM at real prices from
+to sign. Two products: "sprint" is fast practice on the demo oracle's synthetic
+series (10 s ticks; the series is public, so its payouts stay below its fee); "standard" trades BTC, ETH and XLM at real prices from
 Reflector's public feed (5-minute ticks, so an order fills a few minutes
 later). A keeper runs on Fly.io.
+
+## How to run
+
+Nothing to install for the hosted app above. To run it yourself you need
+Node 22 and pnpm (`corepack enable`); no Docker, stellar-cli or keys: the
+contracts are already on testnet.
+
+```sh
+pnpm i
+pnpm demo                 # ~1.5 min: a fresh friendbot key buys a sprint challenge and trades a full loop on testnet
+pnpm demo -- --standard   # adds the Reflector-priced product (5-minute ticks, about 10 more minutes)
+```
+
+`pnpm demo` buys a challenge, opens a market order, sets a stop loss and
+take profit, rests a limit order and cancels it, closes, and evaluates the
+challenge. It prints a Stellar Expert link for every transaction. The
+hosted keeper writes the fills; if it is late, the script advances the
+account itself (anyone may).
+
+```sh
+pnpm build
+pnpm --filter @orbitprop/web dev   # the web app on http://localhost:3100, against testnet
+pnpm keeper                        # be a keeper: advances due accounts and extends the price archive
+pnpm mcp                           # MCP server for AI agents (see apps/mcp/README.md)
+```
+
+These use `ORBIT_NETWORK` when it is set. Without it they use the local
+network if `deployments/local.json` exists, and testnet otherwise. Keys
+the scripts create stay in the gitignored `.orbit/` folder. Running the
+contracts on a local network needs Docker; see Develop below.
+
+## Deployed on testnet
+
+From `deployments/testnet.json`. The venue and the oracles are immutable
+(no admin, no upgrade); the `/verify` page checks each contract's WASM
+hash on chain against this file and against the build.
+
+| Contract | Address | Role | WASM sha256 |
+|---|---|---|---|
+| `venue` | [`CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7`](https://stellar.expert/explorer/testnet/contract/CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7) | Trading core: accounts, orders, ticks | `5537aa2f9a96…` |
+| `prop_challenge` | [`CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT`](https://stellar.expert/explorer/testnet/contract/CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT) | Challenge program and payout vault (XLM) | `f8b6abc13507…` |
+| `reflector_adapter` | [`CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY`](https://stellar.expert/explorer/testnet/contract/CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY) | Archive of Reflector's feed for the standard product | `c3269e756476…` |
+| `demo_oracle` | [`CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA`](https://stellar.expert/explorer/testnet/contract/CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA) | Sealed synthetic series for the sprint product | `419981b2b598…` |
+
+`prop_challenge` was built by [CI run 49555639565](https://github.com/Sametxz/orbitprop-stellar/actions/runs/49555639565);
+`venue` and `demo_oracle` have the same hashes as that run's build. The
+deployed `reflector_adapter` was built from the source before commit
+5829955 (which adds a constructor check for an empty feed and checked
+arithmetic in an event), so a build of the current source differs from it.
+
+One `pnpm demo` run (15 Dec 2026):
+- join (fee 10 XLM, 8 XLM reserved for payouts): [`d371aa7fae…`](https://stellar.expert/explorer/testnet/tx/d371aa7fae529c6fd5169649a7087fd381910263df52ccf0bb53e98b4ee79179)
+- market order: [`a6b924ec60…`](https://stellar.expert/explorer/testnet/tx/a6b924ec60ddde16c98642c9807785169298f319793441fdfe9d81a1b8233eb2), filled by the keeper at the next tick: [`64900a2527…`](https://stellar.expert/explorer/testnet/tx/64900a2527e86472a79763a1a0177f19fcbe6a8bff29df59fcc4a3af55ec31a6)
+- stop loss and take profit: [`3ba5ec817f…`](https://stellar.expert/explorer/testnet/tx/3ba5ec817fef347c37f3f8a44dc6d57812eba7738f0bfcc7f9084b63ac540e86)
+- limit order, then its cancel: [`eccdd1bf41…`](https://stellar.expert/explorer/testnet/tx/eccdd1bf415cbec231e85d156350cbff757eeae28726860993643a87083149fc), [`2a1510c168…`](https://stellar.expert/explorer/testnet/tx/2a1510c168b536ab367bb248b09571e196afd46c691505b9a779d9b8962d9426)
+- close: [`fa4072c256…`](https://stellar.expert/explorer/testnet/tx/fa4072c256af6e42304bf277130a199aa3946855e94feb2b638102d9c91b39a5), filled by the keeper: [`e838f8a766…`](https://stellar.expert/explorer/testnet/tx/e838f8a76618477fae01ca61db95a4dac0e43ec9d3eb8656ebd8ab4ae47afd1a)
+
+Security model and known limits: [SECURITY.md](SECURITY.md).
 
 ## Built
 
@@ -39,7 +97,6 @@ later). A keeper runs on Fly.io.
 | Live price source | A real historical replay series for the demo product. |
 | `mock-program` contract | Test-only second program. |
 | Web beyond the slice | Price chart with fills, tested Freighter flow. |
-| Deployments | `pnpm demo`. |
 | Reproducible builds | Build verification by others from source (for example SEP-55 tooling). |
 | Full replay check | Replaying an account with the real engine (orbit-core compiled to WASM) in the browser, so margin and halts are checked too. |
 
@@ -59,6 +116,7 @@ stellar container start local
 pnpm deploy:local   # deploys all contracts, adds config/products.toml, joins and trades; writes deployments/local.json
 pnpm deploy:testnet # the same on testnet (friendbot-funded keys in .orbit/); writes deployments/testnet.json
 pnpm deploy:testnet -- --wasm-from-ci <run id>   # deploy the release WASMs a CI run built, after checking their hashes
+pnpm deploy:testnet -- --program-only            # replace only prop-challenge (venue and oracles stay)
 
 # TypeScript
 pnpm i
@@ -66,7 +124,7 @@ pnpm gen:clients    # regenerate packages/contracts from the WASM
 pnpm lint && pnpm test
 pnpm e2e            # SDK, MCP and keeper end-to-end; needs the local network and pnpm deploy:local
 pnpm mcp            # MCP server over stdio (see apps/mcp/README.md)
-pnpm keeper         # run the keeper against deployments/local.json
+pnpm keeper         # the keeper (local when deployments/local.json exists, else testnet)
 pnpm --filter @orbitprop/web dev   # web app on http://localhost:3100
 ```
 
@@ -74,4 +132,4 @@ The v1 design is kept for history in `legacy/`.
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
