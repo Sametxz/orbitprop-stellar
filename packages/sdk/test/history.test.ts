@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, Stage, balanceCurve, challengeTotals, topTraders, tradeStats, tradesOf, type Challenge, type TimedFill } from "../src/index.js";
-import type { OrderReq } from "@orbitprop/contracts/venue";
+import { Side, Stage, balanceCurve, challengeTotals, topTraders, tradeStats, tradesOf, unfilledOf, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
+import { CancelReason, type OrderReq } from "@orbitprop/contracts/venue";
 
 const fill = (f: Partial<TimedFill>): TimedFill => ({
   order: 1,
@@ -92,4 +92,18 @@ test("totals over challenges", () => {
   assert.deepEqual([t.fees, t.paid, t.reserved], [40n, 6n, 11n]);
   assert.deepEqual(t.stages, { [Stage.Phase1]: 1, [Stage.Phase2]: 0, [Stage.Funded]: 1, [Stage.Failed]: 2 });
   assert.deepEqual(topTraders(all), [{ trader: "GB", paid: 6n, challenges: 2 }]);
+});
+
+test("entries that never filled say why; the trader's own cancels are left out", () => {
+  const open: OrderReq = { tag: "Open", values: [{ market: 0, side: Side.Long, notional: 1_000n }] };
+  const orders = new Map([[4, open]]);
+  const event = (name: string, data: object) =>
+    ({ source: "venue", event: { name, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt: 1, txHash: "cc" } }) as OrbitEvent;
+  const cancelled = (reason: CancelReason) => unfilledOf(event("OrderCancelled", { order: 4, reason, tick: 900n }), orders);
+  assert.deepEqual(cancelled(CancelReason.Margin), { order: 4, req: open, reason: "margin", at: 900n, txHash: "cc" });
+  assert.equal(cancelled(CancelReason.NoPrice)!.reason, "no-price");
+  assert.equal(cancelled(CancelReason.User), undefined);
+  assert.equal(cancelled(CancelReason.PositionGone), undefined);
+  assert.equal(unfilledOf(event("IntentRejected", { at: 700n, error: 16 }), orders)!.reason, "InvalidPrice");
+  assert.equal(unfilledOf(event("OrderPlaced", { order: 5 }), orders), undefined);
 });

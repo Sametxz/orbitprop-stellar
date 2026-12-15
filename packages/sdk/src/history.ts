@@ -1,8 +1,8 @@
 // An account's trades, from its events (the RPC keeps about 7 days), and the
 // oracle prices behind them.
 
-import { Side, type OrderReq } from "@orbitprop/contracts/venue";
-import type { EventMeta } from "./events.js";
+import { CancelReason, Error as VenueError, Side, type OrderReq } from "@orbitprop/contracts/venue";
+import type { EventMeta, OrbitEvent } from "./events.js";
 import type { Deployment, Network } from "./net.js";
 import { accountEvents, fillOf, rangeReader, readMarks, type Fill, type Marks } from "./verify.js";
 import type { Asset } from "./oracle.js";
@@ -36,11 +36,29 @@ export interface Trade {
   txHash: string;
 }
 
+/** An entry that never opened a position, or a queued request the venue refused. */
+export interface Unfilled {
+  /** Missing for a refused request, which never became an order. */
+  order?: number;
+  req?: OrderReq;
+  /**
+   * "no-price": a market order found no price in time. "margin": there was
+   * not enough free margin, or no free slot, when it would have filled.
+   * Anything else is the venue's error for a refused request.
+   */
+  reason: "no-price" | "margin" | (string & {});
+  /** Tick it was cancelled at, or the ledger time the request was made. */
+  at: bigint;
+  txHash: string;
+}
+
 export interface AccountHistory {
   /** Every fill read, oldest first. */
   fills: TimedFill[];
   /** Closed positions, oldest first. */
   trades: Trade[];
+  /** Entries the account lost without a fill, oldest first; the trader's own cancels are not listed. */
+  unfilled: Unfilled[];
   /** The account's opening was read too, so nothing is missing. */
   complete: boolean;
 }
@@ -49,6 +67,7 @@ export async function accountHistory(network: Network, deployment: Deployment, a
   const { events } = await accountEvents(network, deployment, account);
   const orders = new Map<number, OrderReq>();
   const fills: TimedFill[] = [];
+  const unfilled: Unfilled[] = [];
   let complete = false;
   for (const e of events) {
     if (e.source !== "venue") continue;
@@ -56,10 +75,27 @@ export async function accountHistory(network: Network, deployment: Deployment, a
     if (e.event.name === "OrderPlaced" && e.event.data.order !== undefined && e.event.data.req) {
       orders.set(e.event.data.order, e.event.data.req);
     }
+    const u = unfilledOf(e, orders);
+    if (u) unfilled.push(u);
     const f = fillOf(e);
     if (f) fills.push({ ...f, ...timing(e.meta) });
   }
-  return { fills, trades: tradesOf(fills, orders), complete };
+  return { fills, trades: tradesOf(fills, orders), unfilled, complete };
+}
+
+/** What an event says about an entry that will not fill. */
+export function unfilledOf(e: OrbitEvent, orders: Map<number, OrderReq>): Unfilled | undefined {
+  if (e.source !== "venue") return undefined;
+  const { txHash } = e.meta;
+  if (e.event.name === "IntentRejected") {
+    const { error, at } = e.event.data;
+    const known = VenueError[error as keyof typeof VenueError] as { message: string } | undefined;
+    return { reason: known?.message ?? `Error ${error}`, at: at ?? 0n, txHash };
+  }
+  if (e.event.name !== "OrderCancelled") return undefined;
+  const { order, reason, tick } = e.event.data;
+  if (reason !== CancelReason.NoPrice && reason !== CancelReason.Margin) return undefined;
+  return { order, req: order === undefined ? undefined : orders.get(order), reason: reason === CancelReason.Margin ? "margin" : "no-price", at: tick ?? 0n, txHash };
 }
 
 const timing = (m: EventMeta) => ({ closedAt: m.closedAt, txHash: m.txHash });

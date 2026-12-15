@@ -23,10 +23,21 @@ export interface EventPage {
   /** Chain time: close time of the latest ledger, unix seconds. */
   latestTime: number;
   oldestLedger: number;
-  /** Events the RPC returned, before decoding (0: nothing more to read). */
+  /** Events the RPC returned, before decoding. 0 is not yet the end: see `isLastPage`. */
   raw: number;
 }
 
+/**
+ * Whether a page is the end of what the RPC holds. One `getEvents` call
+ * scans a limited number of ledgers (10,000 on the public RPCs), so an empty
+ * page only means the end once its cursor has reached the latest ledger.
+ */
+export function isLastPage(page: Pick<EventPage, "raw" | "cursor" | "latestLedger">): boolean {
+  return page.raw === 0 && ledgerOf(page.cursor) >= page.latestLedger;
+}
+
+/** Ledger of an event cursor ("<position>-<index>"; the position's high half is the ledger). */
+const ledgerOf = (cursor: string) => Number(BigInt(cursor.split("-")[0] || 0) >> 32n);
 
 /** Reads and decodes venue and program events with the generated specs. */
 export class EventReader {

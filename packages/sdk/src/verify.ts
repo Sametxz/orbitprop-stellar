@@ -8,7 +8,7 @@ import * as demoGen from "@orbitprop/contracts/demo-oracle";
 import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
 import * as programGen from "@orbitprop/contracts/prop-challenge";
 import { CancelReason, Side, type AccountInfo, type OrderReq } from "@orbitprop/contracts/venue";
-import { EventReader, type OrbitEvent } from "./events.js";
+import { EventReader, isLastPage, type OrbitEvent } from "./events.js";
 import { clientOptions, rpcServer, type Deployment, type Network } from "./net.js";
 import { assetContract, paymentAsset } from "./payment.js";
 import { positionPnl } from "./pnl.js";
@@ -311,8 +311,9 @@ export async function accountEvents(
     }
     oldestLedger = page.oldestLedger;
     events.push(...page.events.filter((e) => e.source === "venue" && e.event.data.account === account));
+    const stuck = page.raw === 0 && page.cursor === cursor;
     cursor = page.cursor;
-    if (page.raw === 0) break;
+    if (stuck || isLastPage(page)) break;
   }
   return { events, cursor, oldestLedger };
 }

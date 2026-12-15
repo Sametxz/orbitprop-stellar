@@ -25,6 +25,7 @@ import {
   formatUnits,
   fund,
   holdings,
+  isLastPage,
   keypairSigner,
   paymentAsset,
   quoteWithXlm,
@@ -158,7 +159,7 @@ async function main() {
   let page = await reader.read({ startLedger: deployment.startLedger ?? 1 });
   for (;;) {
     mine.push(...page.events.filter((e) => (e.event.data as { account?: bigint }).account === account));
-    if (page.events.length === 0) break;
+    if (isLastPage(page)) break;
     page = await reader.read({ cursor: page.cursor });
   }
   const names = mine.map((e) => e.event.name);
