@@ -42,7 +42,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 button.small { padding: 4px 10px; font-size: 13px; background: #2d333b; }
 button.small:hover:not(:disabled) { background: #3d444d; }
 
-.notice, .error { border-radius: 6px; padding: 10px 12px; margin: 12px 0; }
+.notice, .error, .warning { border-radius: 6px; padding: 10px 12px; margin: 12px 0; }
+.warning { background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
 .notice { background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .error { background: color-mix(in srgb, var(--bad) 12%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent); }
 

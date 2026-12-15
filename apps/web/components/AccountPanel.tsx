@@ -10,6 +10,7 @@ import {
   Venue,
   dailyFloor,
   formatUnits,
+  freshness,
   positionPnl,
   rpcServer,
   sessionSigner,
@@ -33,6 +34,10 @@ const POLL_MS = 2_000;
 const PENDING_MAX_MS = 6 * 60_000;
 /** How long one-click trading lasts once turned on (one day of ~5 s ledgers). */
 const SESSION_LEDGERS = 17_280;
+/** Least time between two advances this page sends on its own. */
+const SELF_ADVANCE_MS = 30_000;
+/** Most advance calls one self-advance makes for an account far behind. */
+const SELF_ADVANCE_CALLS = 5;
 
 type Kind = "market" | "limit" | "stop";
 
@@ -179,6 +184,42 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
 
   const locked = !!busy || !!pendingTx;
 
+  // When the keeper falls behind, this page writes the account's ticks itself
+  // with a key that signs without prompts (a guest key, or the one-click
+  // session key). The outcome is the same whoever advances; only timing changes.
+  const fresh = live && info ? freshness(live.view, live.stored, info.resolution) : undefined;
+  const helper = useMemo(
+    () => (signer.silent ? venue : session ? new Venue(network, deployment.contracts.venue.id, session) : undefined),
+    [signer, venue, session, network, deployment],
+  );
+  const lastSelfAdvance = useRef(0);
+  const selfAdvancing = useRef(false);
+  const advanceNow = useCallback(
+    async (by: Venue) => {
+      let ticks = 0;
+      for (let i = 0; i < SELF_ADVANCE_CALLS; i++) {
+        const r = await by.advance(account);
+        if (!r) break;
+        ticks += r.ticks;
+        if (!r.more) break;
+      }
+      await refresh();
+      return ticks;
+    },
+    [account, refresh],
+  );
+  useEffect(() => {
+    if (!helper || !fresh || fresh.level === "ok" || locked) return;
+    if (selfAdvancing.current || Date.now() - lastSelfAdvance.current < SELF_ADVANCE_MS) return;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    selfAdvancing.current = true;
+    lastSelfAdvance.current = Date.now();
+    advanceNow(helper)
+      .then((ticks) => ticks > 0 && setNotice(`The keeper was behind, so this page wrote ${ticks} tick(s) on chain.`))
+      .catch((e) => setLoadError(errorText(e)))
+      .finally(() => (selfAdvancing.current = false));
+  }, [helper, fresh?.level, locked, advanceNow]);
+
   if (!info || !oracle || !live) {
     return (
       <div className="panel">
@@ -245,6 +286,24 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
         </span>
       </div>
 
+      {fresh && fresh.level !== "ok" && (
+        <p className="warning" role="status">
+          {fresh.level === "stale"
+            ? "This account is too far behind to show in one call: what you see stops short of the latest prices, and new orders queue until it is advanced."
+            : `Nobody has written this account's ticks on chain for ${fresh.chainBehind.toString()}s (the keeper may be down). What you see is still exact.`}{" "}
+          {helper ? (
+            "This page advances it for you."
+          ) : (
+            <button
+              className="link"
+              disabled={locked}
+              onClick={() => act("Advancing…", async () => `Advanced ${await advanceNow(venue)} tick(s).`)}
+            >
+              Advance now
+            </button>
+          )}
+        </p>
+      )}
       {notice && <p className="notice">{notice}</p>}
       {busy && <p className="notice">{busy}</p>}
       {error && <p className="error" role="alert">{error}</p>}
