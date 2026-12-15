@@ -1004,6 +1004,8 @@ fn the_heaviest_calls_stay_under_the_event_size_limit() {
         "advance into the crash: {n} events, {bytes} bytes; halted {}",
         r.halted
     );
+    // The scenario must reach the halt, the call that emits the most.
+    assert!(r.halted);
     assert!(n >= 10 && bytes < LIMIT / 2, "{n} events, {bytes} bytes");
 
     s.env.cost_estimate().budget().reset_unlimited();

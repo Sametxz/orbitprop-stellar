@@ -10,3 +10,4 @@ planning
 .git
 *.log
 deployments/local.json
+.env*
