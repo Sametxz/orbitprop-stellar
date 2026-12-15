@@ -1,0 +1,26 @@
+{
+  "network": "testnet",
+  "startLedger": 6261021,
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "deployedAt": "2026-12-15T10:02:46.144Z",
+  "contracts": {
+    "demo_oracle": {
+      "id": "CBIIXMJXPPVWKU6RD57DYIMQBUQJQESK3CTBSXF5JMO5UXSX35QMYYEB",
+      "wasmSha256": "419981b2b598e695f9abdf259ca276a8c8a7c24dfb0f7a60bedd5bd1b3beb2f1",
+      "t0": 1797328850,
+      "series": "synthetic"
+    },
+    "venue": {
+      "id": "CBMGWZXH5FJXRZWLRNZH7FSFJDP2OVNTXU5DF5ZQPKQCTUOEG2I2OIIY",
+      "wasmSha256": "fccde06e0b75b34bb475537c22d19ffcf2e3bc7477da95409a84dd989d275e81"
+    },
+    "prop_challenge": {
+      "id": "CCUVA62CRCKDJSZFVNBXP5JZTHY6ROOGGX4XU3CJR3WYLTQVJ3KOKHWH",
+      "wasmSha256": "0af2c1fdf2bf6ccb2da78f05b4770fcd124b3a4ffba84f7be8b4a95abab3df13",
+      "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "products": {
+        "demo_sprint": 0
+      }
+    }
+  }
+}

@@ -1,9 +1,14 @@
 #!/usr/bin/env node
-// Deploy demo-oracle, venue and prop-challenge to the local network, add the
-// products from config/products.toml, then join one and run a smoke trade.
+// Deploy demo-oracle, venue and prop-challenge to a network from
+// config/networks.json (`local` by default, or `testnet`), add the products
+// from config/products.toml, fund the payout vault, then join one product and
+// run a smoke trade.
 //
-// Needs: `stellar container start local` running, stellar-cli 30.x on PATH.
-// Keys live in the gitignored .orbit/ folder. Writes deployments/local.json.
+//   node scripts/deploy.mjs [local|testnet]
+//
+// Needs stellar-cli 30.x on PATH; for `local`, `stellar container start local`.
+// Keys live in the gitignored .orbit/ folder, one deployer per network.
+// Writes deployments/<network>.json.
 //
 // The oracle gets a SYNTHETIC series (seeded random walk), labelled as such.
 // It is for local testing only, not real market data.
@@ -16,10 +21,14 @@ import { fileURLToPath } from "node:url";
 import { parseToml } from "./lib/toml.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const network = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8")).local;
+const NETWORK = process.argv[2] ?? "local";
+const networks = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8"));
+const network = networks[NETWORK];
+if (!network) throw new Error(`unknown network "${NETWORK}"; config/networks.json has ${Object.keys(networks).join(", ")}`);
+if (!network.friendbotUrl) throw new Error(`network "${NETWORK}" has no friendbot; this script only deploys where keys can be funded`);
 const configDir = join(root, ".orbit");
 const wasmDir = join(root, "target", "wasm32v1-none", "release");
-const DEPLOYER = "orbit-local-deployer";
+const DEPLOYER = `orbit-${NETWORK}-deployer`;
 
 const RESOLUTION = 10;
 const DECIMALS = 14;
@@ -28,6 +37,13 @@ const CHUNK = 200;
 const TOKEN = 10n ** 7n;
 /** XLM the deployer puts in the program's vault (payout reserves come from it). */
 const VAULT_SEED = 3_000n;
+/**
+ * Extra friendbot-funded keys that each add FUNDER_AMOUNT to the vault. Every
+ * join reserves its product's payout cap, so a public deployment needs a deep
+ * vault (released reserves come back when a challenge fails).
+ */
+const VAULT_FUNDERS = { local: 0, testnet: 6 }[NETWORK] ?? 0;
+const FUNDER_AMOUNT = 9_900n;
 
 function stellar(args, { quiet = false } = {}) {
   const needsNetwork = !(args[0] === "keys" || (args[0] === "contract" && args[1] === "build"));
@@ -49,8 +65,8 @@ function stellar(args, { quiet = false } = {}) {
   }
 }
 
-function invoke(id, fn, params, { send = "yes" } = {}) {
-  const args = ["contract", "invoke", "--id", id, "--source", DEPLOYER, "--send", send, "--", fn];
+function invoke(id, fn, params, { send = "yes", source = DEPLOYER } = {}) {
+  const args = ["contract", "invoke", "--id", id, "--source", source, "--send", send, "--", fn];
   for (const [k, v] of Object.entries(params)) {
     args.push(`--${k}`, typeof v === "string" ? v : JSON.stringify(v));
   }
@@ -85,7 +101,7 @@ async function latestLedger() {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" }),
   });
-  if (!res.ok) throw new Error(`RPC ${network.rpcUrl}: ${res.status}; is the local network running?`);
+  if (!res.ok) throw new Error(`RPC ${network.rpcUrl}: ${res.status}${NETWORK === "local" ? "; is the local network running?" : ""}`);
   const body = await res.json();
   const seq = body?.result?.sequence;
   if (!Number.isInteger(seq)) throw new Error(`RPC getLatestLedger: unexpected reply ${JSON.stringify(body).slice(0, 200)}`);
@@ -125,6 +141,23 @@ function checkProduct(key, p) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Address of a key in .orbit/, created and friendbot-funded if needed. */
+async function fundedKey(name) {
+  try {
+    stellar(["keys", "address", name], { quiet: true });
+  } catch {
+    stellar(["keys", "generate", name], { quiet: true });
+  }
+  const address = stellar(["keys", "address", name], { quiet: true });
+  // 400 means the account already exists; retry server errors.
+  for (let i = 0; ; i++) {
+    const res = await fetch(`${network.friendbotUrl}?addr=${address}`);
+    if (res.ok || res.status === 400) return address;
+    if (i >= 3 || res.status < 500) throw new Error(`friendbot: HTTP ${res.status}`);
+    await sleep(3_000 * (i + 1));
+  }
+}
+
 async function main() {
   // Event readers (SDK, keeper) start scanning here.
   const startLedger = await latestLedger();
@@ -132,16 +165,9 @@ async function main() {
   console.log("1/7 build contracts");
   stellar(["contract", "build"], { quiet: true });
 
-  console.log("2/7 deployer key (in .orbit/)");
+  console.log(`2/7 deployer key on ${NETWORK} (in .orbit/)`);
   mkdirSync(configDir, { recursive: true });
-  try {
-    stellar(["keys", "address", DEPLOYER], { quiet: true });
-  } catch {
-    stellar(["keys", "generate", DEPLOYER], { quiet: true });
-  }
-  const deployer = stellar(["keys", "address", DEPLOYER], { quiet: true });
-  const fund = await fetch(`${network.friendbotUrl}?addr=${deployer}`);
-  if (!fund.ok && fund.status !== 400) throw new Error(`friendbot: HTTP ${fund.status}`);
+  const deployer = await fundedKey(DEPLOYER);
 
   console.log("3/7 deploy demo-oracle and load a synthetic series");
   const oracleWasm = join(wasmDir, "demo_oracle.wasm");
@@ -197,7 +223,7 @@ async function main() {
   for (const [key, p] of Object.entries(products)) checkProduct(key, p);
   for (const [key, p] of Object.entries(products)) {
     if (!oracles[p.oracle]) {
-      console.log(`   skip product ${key}: oracle ${p.oracle} is not deployed locally`);
+      console.log(`   skip product ${key}: oracle ${p.oracle} is not deployed by this script`);
       continue;
     }
     productIds[key] = invoke(program, "add_product", {
@@ -230,21 +256,26 @@ async function main() {
 
   // join reserves each product's payout cap, so the vault needs free funds.
   invoke(program, "fund_vault", { from: deployer, amount: (VAULT_SEED * TOKEN).toString() });
-  console.log(`   vault funded with ${VAULT_SEED} XLM`);
+  for (let i = 0; i < VAULT_FUNDERS; i++) {
+    const name = `orbit-${NETWORK}-funder-${i}`;
+    const from = await fundedKey(name);
+    invoke(program, "fund_vault", { from, amount: (FUNDER_AMOUNT * TOKEN).toString() }, { source: name });
+  }
+  console.log(`   vault funded with ${VAULT_SEED + BigInt(VAULT_FUNDERS) * FUNDER_AMOUNT} XLM`);
 
   const deployment = {
-    network: "local",
+    network: NETWORK,
     startLedger,
     networkPassphrase: network.networkPassphrase,
     deployedAt: new Date().toISOString(),
     contracts: {
-      demo_oracle: { id: oracle, wasmSha256: sha256File(oracleWasm), t0, series: "local-synthetic" },
+      demo_oracle: { id: oracle, wasmSha256: sha256File(oracleWasm), t0, series: "synthetic" },
       venue: { id: venue, wasmSha256: sha256File(venueWasm) },
       prop_challenge: { id: program, wasmSha256: sha256File(programWasm), token: xlm, products: productIds },
     },
   };
   mkdirSync(join(root, "deployments"), { recursive: true });
-  writeFileSync(join(root, "deployments", "local.json"), JSON.stringify(deployment, null, 2) + "\n");
+  writeFileSync(join(root, "deployments", `${NETWORK}.json`), JSON.stringify(deployment, null, 2) + "\n");
 
   console.log("6/7 smoke: join demo_sprint (fee in XLM) and place a market order");
   const account = invoke(program, "join", { trader: deployer, product: productIds.demo_sprint });
@@ -280,7 +311,7 @@ async function main() {
   const vault = invoke(program, "vault", {}, { send: "no" });
   console.log(`   filled: position ${pos.id} entry ${pos.entry}; equity ${view.equity}; vault ${JSON.stringify(vault)}`);
   console.log(
-    `\nDone. Wrote deployments/local.json\n  demo_oracle    ${oracle}\n  venue          ${venue}\n  prop_challenge ${program}\n  xlm (SAC)      ${xlm}`,
+    `\nDone. Wrote deployments/${NETWORK}.json\n  demo_oracle    ${oracle}\n  venue          ${venue}\n  prop_challenge ${program}\n  xlm (SAC)      ${xlm}`,
   );
 }
 
