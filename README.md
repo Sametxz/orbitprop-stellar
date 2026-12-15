@@ -262,7 +262,7 @@ pnpm deploy:testnet -- --retire                  # finish one that stopped: old 
 pnpm i
 pnpm gen:clients    # regenerate packages/contracts from the WASM
 pnpm lint && pnpm test
-pnpm e2e            # SDK, MCP and keeper end-to-end; needs the local network and pnpm deploy:local
+pnpm e2e            # SDK, MCP, keeper and web (in Edge or Chrome) end-to-end; needs the local network and pnpm deploy:local
 pnpm mcp            # MCP server over stdio (see apps/mcp/README.md)
 pnpm keeper         # the keeper (local when deployments/local.json exists, else testnet)
 pnpm --filter @orbitprop/web dev   # web app on http://localhost:3100

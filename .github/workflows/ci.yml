@@ -138,7 +138,7 @@ jobs:
         run: pnpm build
 
   e2e:
-    name: E2E on a local network (SDK, MCP, keeper)
+    name: E2E on a local network (SDK, MCP, keeper, web)
     needs: rust
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -177,7 +177,7 @@ jobs:
       - name: install
         run: pnpm install --frozen-lockfile
       - name: build
-        run: pnpm turbo run build --filter=@orbitprop/sdk... --filter=@orbitprop/keeper --filter=@orbitprop/mcp
+        run: pnpm turbo run build --filter=@orbitprop/sdk... --filter=@orbitprop/keeper --filter=@orbitprop/mcp --filter=@orbitprop/web
       - name: deploy to the local network
         run: node scripts/deploy.mjs local --prebuilt
       - name: e2e
