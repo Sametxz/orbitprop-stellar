@@ -57,7 +57,9 @@ anyone can check it. Here is who can affect what.
 the same venue (`deploy.mjs --program-only`). The old program's products are
 switched off and its free vault funds move to the new one; funds reserved
 for challenges already bought stay with the old program, and those
-challenges keep running under the old code. `deployments/<network>.json`
+challenges keep running under the old code. If the price adapter is
+replaced too, the keeper goes on archiving prices in the old one, so no
+price is lost for accounts opened on it. `deployments/<network>.json`
 lists every replaced program (`prop_challenge.replaces`).
 
 On testnet the program deployed before 15 Dec 2026

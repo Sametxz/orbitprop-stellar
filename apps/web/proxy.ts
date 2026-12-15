@@ -20,10 +20,8 @@ export const config = {
   matcher: [
     {
       source: "/((?!_next/static|_next/image|landing/|icon.svg|opengraph-image).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-      ],
+      // Data for a link, not a page.
+      missing: [{ type: "header", key: "next-router-prefetch" }],
     },
   ],
 };

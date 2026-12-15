@@ -122,12 +122,12 @@ function AgentForm({ a, onClose, prepare }: { a: Account; onClose: () => void; p
       </p>
       <label className="field">
         Agent’s public key
-        <input value={key} autoComplete="off" spellCheck={false} placeholder="G…" aria-invalid={!!problem || undefined} onChange={(e) => (setKey(e.target.value), setSecret(undefined))} />
+        <input value={key} autoComplete="off" spellCheck={false} placeholder="G…" disabled={a.locked} aria-invalid={!!problem || undefined} onChange={(e) => (setKey(e.target.value), setSecret(undefined))} />
       </label>
       <p className="problem" aria-live="polite">
         {problem}
       </p>
-      <button type="button" className="link" onClick={make}>
+      <button type="button" className="link" disabled={a.locked} onClick={make}>
         Make a new key for it
       </button>
       {shown}
@@ -138,7 +138,7 @@ function AgentForm({ a, onClose, prepare }: { a: Account; onClose: () => void; p
       <button type="submit" className="btn quiet" disabled={a.locked || !typed || !!problem}>
         Give it access
       </button>
-      <button type="button" className="link" onClick={onClose}>
+      <button type="button" className="link" disabled={a.locked} onClick={onClose}>
         Close
       </button>
       {network.friendbotUrl && <p className="small soft">The agent’s key also gets free test XLM for its network fees.</p>}

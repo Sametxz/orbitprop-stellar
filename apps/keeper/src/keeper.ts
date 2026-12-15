@@ -6,6 +6,7 @@ import {
   PropChallenge,
   Stage,
   Venue,
+  reflectorAdapters,
   type Deployment,
   type Network,
   type Signer,
@@ -56,12 +57,16 @@ export class Keeper {
   private readonly log: (entry: Record<string, unknown>) => void;
   private readonly programId: string;
   private readonly program: PropChallenge;
-  /** The Reflector archive, when the deployment has one. */
-  private readonly archive?: PriceArchive;
+  /**
+   * The Reflector archives: the current one, and those it replaced. Accounts
+   * opened on an old one still take their prices from it, and the feed forgets
+   * a price after about a day.
+   */
+  private readonly archives: PriceArchive[];
   /** Wall-clock ms of the last sign of progress: an account read, an event page or a transaction signed. */
   lastProgress = Date.now();
-  /** Ledger time of the last archive-behind alert (one every ARCHIVE_BEHIND_REPEAT_SECS). */
-  private behindAlertAt = -Infinity;
+  /** Ledger time of each archive's last archive-behind alert (one every ARCHIVE_BEHIND_REPEAT_SECS). */
+  private readonly behindAlertAt = new Map<string, number>();
 
   constructor(
     network: Network,
@@ -84,8 +89,7 @@ export class Keeper {
     this.venue = new Venue(network, deployment.contracts.venue.id, signer);
     this.programId = deployment.contracts.prop_challenge.id;
     this.program = new PropChallenge(network, this.programId, signer);
-    const adapter = deployment.contracts.reflector_adapter;
-    if (adapter) this.archive = new PriceArchive(network, adapter.id, signer);
+    this.archives = reflectorAdapters(deployment).map((id) => new PriceArchive(network, id, signer));
     this.log = opts.log ?? ((e) => console.log(JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
   }
 
@@ -250,38 +254,45 @@ export class Keeper {
   }
 
   /**
-   * Extend the Reflector archive to the feed's latest published tick. After
+   * Extend every Reflector archive to the feed's latest published tick. After
    * downtime it catches up 32 ticks per call; ticks the feed has
    * dropped by then become gaps, the same for every account.
    */
   async record(): Promise<number> {
-    if (!this.archive) return 0;
+    let n = 0;
+    for (const archive of this.archives) n += await this.recordOne(archive);
+    return n;
+  }
+
+  private async recordOne(archive: PriceArchive): Promise<number> {
+    const adapter = archive.contractId;
     try {
-      const before = await this.archive.lastTimestamp();
-      const n = await this.archive.catchUp();
-      const head = await this.archive.lastTimestamp();
+      const before = await archive.lastTimestamp();
+      const n = await archive.catchUp();
+      const head = await archive.lastTimestamp();
       if (n > 0) {
-        this.log({ at: this.now, archived: n, head });
+        this.log({ at: this.now, archived: n, head, adapter });
         // A gap is permanent; say so loudly, it is what a long outage costs.
         try {
-          const gaps = await this.archive.gaps(before, head);
+          const gaps = await archive.gaps(before, head);
           if (gaps.length > 0) {
-            this.log({ at: this.now, alert: "archive-gaps", gaps: gaps.map((g) => ({ tick: g.tick, assets: g.assets })) });
+            this.log({ at: this.now, alert: "archive-gaps", adapter, gaps: gaps.map((g) => ({ tick: g.tick, assets: g.assets })) });
           }
         } catch (e) {
-          this.log({ at: this.now, step: "gap-scan", from: before, to: head, error: message(e) });
+          this.log({ at: this.now, step: "gap-scan", adapter, from: before, to: head, error: message(e) });
         }
       }
       // The feed keeps about a day of history; a tick not archived by then
       // becomes a gap. Warn well before that, and again every so often.
       const behind = this.now - Number(head);
-      if (behind > ARCHIVE_BEHIND_ALERT_SECS && this.now - this.behindAlertAt >= ARCHIVE_BEHIND_REPEAT_SECS) {
-        this.behindAlertAt = this.now;
-        this.log({ at: this.now, alert: "archive-behind", seconds: behind });
+      const last = this.behindAlertAt.get(adapter) ?? -Infinity;
+      if (behind > ARCHIVE_BEHIND_ALERT_SECS && this.now - last >= ARCHIVE_BEHIND_REPEAT_SECS) {
+        this.behindAlertAt.set(adapter, this.now);
+        this.log({ at: this.now, alert: "archive-behind", adapter, seconds: behind });
       }
       return n;
     } catch (e) {
-      this.log({ at: this.now, step: "record", error: message(e) });
+      this.log({ at: this.now, step: "record", adapter, error: message(e) });
       return 0;
     }
   }

@@ -9,7 +9,7 @@ import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
 import * as programGen from "@orbitprop/contracts/prop-challenge";
 import { CancelReason, Side, type AccountInfo, type OrderReq } from "@orbitprop/contracts/venue";
 import { EventReader, isLastPage, type OrbitEvent } from "./events.js";
-import { clientOptions, rpcServer, type Deployment, type Network } from "./net.js";
+import { clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
 import { assetContract, paymentAsset } from "./payment.js";
 import { positionPnl } from "./pnl.js";
 import { readPlain } from "./tx.js";
@@ -323,7 +323,7 @@ export type RangeReader = (asset: Asset, from: bigint, n: number) => Promise<Arr
 
 export function rangeReader(network: Network, deployment: Deployment, oracle: string): RangeReader | undefined {
   const opts = { ...clientOptions(network), contractId: oracle };
-  if (oracle === deployment.contracts.reflector_adapter?.id) {
+  if (reflectorAdapters(deployment).includes(oracle)) {
     const c = new adapterGen.Client(opts);
     return async (asset, from, n) =>
       (await readPlain(c.prices_range({ asset: asset as adapterGen.Asset, from, n }))).map((p) => p ?? undefined);

@@ -116,7 +116,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     const program = new PropChallenge(network, deployment.contracts.prop_challenge.id);
     const [vault, { active }] = await Promise.all([program.vault(), program.product(plan.id)]);
     if (active && vault.free + plan.fee >= plan.cap) return;
-    setSoldOut(true);
+    if (active) setSoldOut(true);
     throw new OrbitError("prop_challenge", active ? "InsufficientLiquidity" : "ProductInactive");
   }
 

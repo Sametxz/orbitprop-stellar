@@ -47,6 +47,10 @@ export function Ticket(props: { a: Account; setup: AccountSetup; live: AccountLi
   const full = s.positions.length >= info.limits.max_positions;
   const tight = !c.problems.size && c.notional !== undefined && c.notional > most;
 
+  // Set meanwhile under Positions, filled and closed, or cancelled: nothing left to do.
+  const there = pending && [...s.orders, ...s.positions].some((o) => o.id === pending.order);
+  const unset = there && !s.orders.some((o) => o.req.tag === "Brackets" && o.req.values[0].position === pending.order) ? pending : undefined;
+
   const setExits = async (p: Pending) => {
     const r = await a.trader!.setBrackets(live.challenge.account, p.order, p.exits);
     setPending(undefined);
@@ -97,13 +101,13 @@ export function Ticket(props: { a: Account; setup: AccountSetup; live: AccountLi
       }}
     >
       <h2 className="sr">New order</h2>
-      {pending && (
+      {unset && (
         <div className="unset" role="status">
           <p>
-            Order #{pending.order} has no {pending.names} yet.
+            Order #{unset.order} has no {unset.names} yet.
           </p>
-          <button type="button" className="btn" disabled={a.locked} onClick={() => void a.act(`Setting the ${pending.names}…`, () => setExits(pending))}>
-            Set the {pending.names}
+          <button type="button" className="btn" disabled={a.locked} onClick={() => void a.act(`Setting the ${unset.names}…`, () => setExits(unset))}>
+            Set the {unset.names}
           </button>
           <button type="button" className="link" disabled={a.locked} onClick={() => setPending(undefined)}>
             Leave it without

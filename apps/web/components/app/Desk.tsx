@@ -101,7 +101,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
             </div>
             {a.mine && !failed && (
               <div className="side">
-                <Ticket a={a} setup={setup} live={live} market={market} last={last?.price} />
+                <Ticket key={c.account.toString()} a={a} setup={setup} live={live} market={market} last={last?.price} />
                 <Access a={a} live={live} />
               </div>
             )}
@@ -140,7 +140,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
           </div>
 
           <p className="soft small fine">
-            Prices come from {setup.info.oracle === deployment.contracts.reflector_adapter?.id ? "Reflector through the price adapter" : "a demo replay that is public in advance"}, one every{" "}
+            Prices come from {setup.info.oracle !== deployment.contracts.demo_oracle?.id ? "Reflector through the price adapter" : "a demo replay that is public in advance"}, one every{" "}
             {setup.info.resolution.toString()} seconds{setup.info.finality_lag > 0n && `, each final ${setup.info.finality_lag.toString()} seconds later`}.
             The account is computed up to {clock(view.state.cursor)}. <Link href={`/verify?account=${c.account}`}>Verify this account yourself</Link>
           </p>
@@ -148,8 +148,8 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
           <div aria-live="polite" className="messages">
             {a.dropped.length > 0 && (
               <p className="note bad">
-                {a.dropped.map((o) => entryName(o, setup)).join(", ")}: cancelled without a fill. There was not enough free margin, or no price came in
-                time. The history says which, once it is on chain.{" "}
+                {a.dropped.map((o) => entryName(o, setup)).join(", ")}: gone without a fill. It was cancelled: by the account’s other key, or by
+                the venue for want of free margin or of a price in time. The history says which, once it is on chain.{" "}
                 <button type="button" className="link inline" onClick={a.forgetDropped}>
                   Dismiss
                 </button>

@@ -11,6 +11,7 @@ import {
   freshness,
   rpcServer,
   sessionSigner,
+  reflectorAdapters,
   txStatus,
   Status,
   U64_MAX,
@@ -147,6 +148,8 @@ export function useAccount(challengeId: bigint): Account {
     const held = [...new Set(view.state.positions.map((p) => p.market))];
     const prices = await Promise.all(held.map((m) => oracle.priceAt(s.info.markets[m]!.asset, view.state.cursor)));
     const old = before.current?.account === id ? before.current.state : undefined;
+    // An RPC node that lags behind the last one answers with an older state.
+    if (old && (view.state.next_id < old.next_id || view.state.cursor < old.cursor)) return;
     const gone = old ? vanished(old, view.state).filter((o) => !cancelled.current.has(o.id)) : [];
     if (gone.length) setDropped((d) => [...d, ...gone]);
     if (before.current?.account !== id) cancelled.current.clear();
@@ -232,9 +235,14 @@ export function useAccount(challengeId: bigint): Account {
   const forgetDropped = useCallback(() => setDropped([]), []);
   const cancel = useCallback(
     async (order: number) => {
-      const queued = await trader!.cancel(account!, order);
+      // Before the answer: a poll may see the order gone first.
       cancelled.current.add(order);
-      return queued;
+      try {
+        return await trader!.cancel(account!, order);
+      } catch (e) {
+        if (!(e instanceof TxPendingError)) cancelled.current.delete(order);
+        throw e;
+      }
     },
     [trader, account],
   );
@@ -285,12 +293,11 @@ export function useAccount(challengeId: bigint): Account {
   // The outcome is the same whoever advances; only timing changes.
   const info = setup?.info;
   const fresh = live && info ? freshness(live.view, live.stored, info.resolution, info.finality_lag) : undefined;
-  const archive = contracts.reflector_adapter?.id;
-  const archived = !!archive && info?.oracle === archive;
+  const archive = info && reflectorAdapters(deployment).includes(info.oracle) ? info.oracle : undefined;
   const level = fresh?.level;
   const advance = useCallback(
     async (by: Signer, calls: number) => {
-      if (archived && level === "feed") await new PriceArchive(network, archive!, by).catchUp(calls);
+      if (archive && level === "feed") await new PriceArchive(network, archive, by).catchUp(calls);
       const venue = new Venue(network, contracts.venue.id, by);
       let ticks = 0;
       for (let i = 0; i < calls; i++) {
@@ -301,7 +308,7 @@ export function useAccount(challengeId: bigint): Account {
       }
       return ticks;
     },
-    [account, archived, archive, network, contracts, level],
+    [account, archive, network, contracts, level],
   );
   const locked = !!busy || !!pendingTx;
   const helper = owner?.silent ? owner : session;

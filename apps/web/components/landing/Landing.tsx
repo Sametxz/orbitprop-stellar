@@ -190,7 +190,7 @@ function Sealed() {
       "Your prices",
       "Reflector, a public oracle, publishes a price every five minutes. Your order fills at the first one timed after it, never at one that is already out. Sprint uses a demo replay that is public in advance, so its maximum reward is below its fee.",
     ],
-    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can replay the fills and get the same balance."],
+    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can replay an account’s fills of the last week and compare."],
     ["Your reward", "The most you can earn moves into a reserve in the same transaction that sells you the challenge. The admin cannot withdraw it. Your claim pays it out, or it returns to the vault if the challenge ends."],
   ];
   return (

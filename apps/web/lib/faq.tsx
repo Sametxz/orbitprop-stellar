@@ -33,8 +33,9 @@ export function questions(links: { venue?: string; prices?: string; code: string
       a: (
         <>
           An account’s orders are in the {to(links.venue, "trading venue")} and its prices in the {to(links.prices, "price adapter")}. Both are
-          public. <a href="/verify">The verify page</a> replays every fill and the balance from them in your browser, and an agent can do the same with{" "}
-          <code>verify_account</code>. The replay does not yet re-check margin or the loss limits; the venue contract enforces those.
+          public. <a href="/verify">The verify page</a> replays an account’s fills from them in your browser, and an agent can do the same with{" "}
+          <code>verify_account</code>. It reads about the last week, which is how long public nodes keep events, and checks the balance if the
+          account was opened within it. It does not yet re-check margin or the loss limits; the venue contract enforces those.
         </>
       ),
     },
@@ -58,12 +59,12 @@ export function questions(links: { venue?: string; prices?: string; code: string
     {
       top: true,
       q: "Which wallets can I use?",
-      a: "Varial (formerly Freighter), xBull, Albedo, Hana and Rabet, set to testnet. Or use a guest key, which is made and kept in your browser and gets free test XLM. We have tested every step with the guest key; support for the other wallets is new.",
+      a: "Varial (formerly Freighter), xBull, Albedo, Hana and Rabet, set to testnet. Or use a guest key, which is made and kept in your browser and gets free test XLM. So far we have tested this site with the guest key only, not with the other wallets installed.",
     },
     {
       top: true,
       q: "What if OrbitProp’s servers stop?",
-      a: "Anyone can advance an account with the public prices, and the result is the same whoever does it. This site does it for you when our keeper is late. A price that nobody stores within about a day is skipped, the same for every account.",
+      a: "Anyone can advance an account with the public prices, and the result is the same whoever does it. When our keeper is late, this site does it with a guest or one-click key and offers a button with another wallet. A price that nobody stores within about a day is skipped, the same for every account.",
     },
     {
       q: "Why does my order not fill at once?",
@@ -79,7 +80,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     },
     {
       q: "What do I sign?",
-      a: "Buying, moving to the next phase and claiming each take one signature, and paying in XLM takes one more for the swap. An order takes one, and a stop loss or take profit on it can take a second. With one-click trading a key in your browser signs the orders on that one account for about a day; it can never move money. A guest key signs when you press the button, without asking again.",
+      a: "Buying, moving to the next phase and claiming each take one signature, and paying in XLM takes one more for the swap. An order takes one, and a stop loss or take profit on it can take a second. With one-click trading a key in your browser signs the orders on that one account for about a day; it can never move money. A guest key signs by itself: what you press, and price updates for your account when our keeper is late.",
     },
     {
       q: "What does it cost besides the fee?",

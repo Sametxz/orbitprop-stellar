@@ -85,6 +85,15 @@ async function journey() {
     await trade.waitFor();
     log("the trade is in the history, read from events");
 
+    await page.getByRole("button", { name: "Let an AI agent trade this account" }).click();
+    await page.getByRole("button", { name: "Make a new key for it" }).click();
+    await page.getByRole("button", { name: "Give it access" }).click();
+    await page.getByRole("button", { name: "I have saved its key" }).click();
+    await page.getByRole("button", { name: "Remove its access" }).click();
+    await messages.getByText("Only you can trade this account now.").waitFor();
+    await page.getByRole("button", { name: "Let an AI agent trade this account" }).waitFor();
+    log("an agent's key got access and lost it again");
+
     await page.getByRole("link", { name: "Verify this account yourself" }).click();
     await page.getByRole("button", { name: "Replay it" }).click();
     await page.getByText(/^Account \d+ follows the rules in all 2 fills\.$/).waitFor();
@@ -92,6 +101,7 @@ async function journey() {
 
     await page.goto(SITE);
     await page.getByRole("heading", { level: 1 }).waitFor();
+    assert.equal((await page.goto(`${SITE}/no-such-page`))?.status(), 404);
     await page.goto(`${SITE}/dashboard`);
     await page.locator(`a[href="${account}"]`).first().waitFor(); // the guest key is remembered
     assert.deepEqual(faults, [], "errors thrown on the pages");

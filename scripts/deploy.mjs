@@ -19,8 +19,10 @@
 // vault funds move to the new vault (bought into the new payment asset if it
 // differs). Challenges bought from the old program stay on it. The
 // deployment file is written as soon as the new program is live and lists
-// every replaced program; if a later step fails, --retire repeats the
-// switch-off and the move of free funds (both safe to repeat). --no-retire
+// every replaced program. If a later step fails, do not run --program-only
+// again (it would deploy one more program): --fund <n> finishes the vault,
+// and --retire the switch-off and the move of free funds of every replaced
+// program (safe to repeat). --no-retire
 // leaves the old program on sale, so that clients can be switched over first;
 // run --retire afterwards.
 //
@@ -488,17 +490,28 @@ async function smoke(pay, venue, program, productIds, deployer) {
 }
 
 /**
- * Switch off the replaced program's products and move its free vault funds
- * to the current program. Safe to run again: products already off stay off,
- * and only what is free is moved. Reserved funds stay with the old program's
+ * Retire every program this deployment has replaced, newest first. All of
+ * them: a --program-only run that failed half-way and was run again leaves
+ * two, and the older one would stay on sale.
+ */
+async function retire(pay, deployment, deployer) {
+  const { id: program, replaces } = deployment.contracts.prop_challenge;
+  const old = [replaces ?? []].flat();
+  if (old.length === 0) throw new Error("this deployment replaced no program");
+  for (const p of old) await retireOne(pay, program, p, deployer);
+}
+
+/**
+ * Switch off a replaced program's products and move its free vault funds to
+ * `program`. Safe to run again: only what is on is switched off, and only
+ * what is free is moved. Reserved funds stay with the old program's
  * challenges.
  */
-async function retire(pay, deployment, oldProducts, deployer) {
-  const program = deployment.contracts.prop_challenge.id;
-  const oldProgram = [deployment.contracts.prop_challenge.replaces ?? []].flat()[0];
-  if (!oldProgram) throw new Error("this deployment replaced no program");
-  for (const id of oldProducts) {
-    invoke(oldProgram, "set_active", { id, active: false });
+async function retireOne(pay, program, oldProgram, deployer) {
+  console.log(`   ${oldProgram}:`);
+  const products = invoke(oldProgram, "products", {}, { send: "no" });
+  for (const [id, p] of products.entries()) {
+    if (p.active) invoke(oldProgram, "set_active", { id, active: false });
   }
   const vault = () => invoke(oldProgram, "vault", {}, { send: "no" });
   const oldToken = invoke(oldProgram, "token", {}, { send: "no" });
@@ -532,10 +545,7 @@ async function retire(pay, deployment, oldProducts, deployer) {
 async function retireOnly() {
   const deployment = JSON.parse(readFileSync(join(root, "deployments", `${NETWORK}.json`), "utf8"));
   const deployer = await fundedKey(DEPLOYER);
-  const oldProgram = [deployment.contracts.prop_challenge.replaces ?? []].flat()[0];
-  if (!oldProgram) throw new Error("this deployment replaced no program");
-  const oldProducts = invoke(oldProgram, "products", {}, { send: "no" }).map((_, i) => i);
-  await retire(await paymentAsset(), deployment, oldProducts, deployer);
+  await retire(await paymentAsset(), deployment, deployer);
 }
 
 /** The price feed the adapter wraps: the network's, or the demo oracle locally. */
@@ -652,7 +662,7 @@ async function redeployProgram() {
     console.log("4/5 the old program stays on sale; run --retire once clients use the new one");
   } else {
     console.log("4/5 switch off the old program's products and move its free funds");
-    await retire(pay, deployment, Object.values(c.prop_challenge.products), deployer);
+    await retire(pay, deployment, deployer);
   }
 
   console.log("5/5 smoke trade");

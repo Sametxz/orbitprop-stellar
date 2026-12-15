@@ -54,7 +54,7 @@ export default async function HowItWorksPage() {
             one for good. The venue walks your account through every price in order: fills, stop losses, take profits, then the loss limits.
           </p>
           <p>
-            Anyone can send that step. Our keeper does it all day; your browser does it if the keeper is late. Who sends it, and when, cannot change
+            Anyone can send that step. Our keeper does it all day, and an open account page can do it if the keeper is late. Who sends it, and when, cannot change
             the result, because the account’s state depends only on your orders and the prices.
           </p>
         </Part>
@@ -97,7 +97,7 @@ export default async function HowItWorksPage() {
         </Part>
         <Part title="If something stops">
           <ul>
-            <li>Our keeper stops: anyone can write prices to accounts, and this site does it for you while you have it open. A price
+            <li>Our keeper stops: anyone can write prices to accounts, and an open account page does it with a guest or one-click key, or offers a button. A price
               that nobody stores within about a day is skipped, the same for every account.</li>
             <li>
               Reflector stops: accounts stay at the last price and continue when it returns.
@@ -109,7 +109,7 @@ export default async function HowItWorksPage() {
           <p>
             An agent can trade an account through our MCP server with its own key. You give that key access on your account’s page, until a date
             you set. It can place and cancel orders, so it can also lose the challenge. It cannot claim, move funds or extend its own access. It can
-            replay any account’s fills with <code>verify_account</code>.
+            replay any account’s recent fills with <code>verify_account</code>.
           </p>
         </Part>
         <div className="row after">

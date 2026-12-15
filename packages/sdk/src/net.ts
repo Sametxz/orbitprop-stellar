@@ -62,6 +62,12 @@ export interface Deployment {
   };
 }
 
+/** Every Reflector adapter of a deployment, the current one first. Accounts keep the one they were opened on. */
+export function reflectorAdapters(deployment: Deployment): string[] {
+  const a = deployment.contracts.reflector_adapter;
+  return a ? [a.id, ...(a.replaces ?? [])] : [];
+}
+
 /** Validate a parsed deployments/<network>.json against its network. */
 export function parseDeployment(json: unknown, network: Network): Deployment {
   const d = json as Deployment;

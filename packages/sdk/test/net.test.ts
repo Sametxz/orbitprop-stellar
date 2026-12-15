@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDeployment, rpcServer, type Network } from "../src/index.js";
+import { parseDeployment, reflectorAdapters, rpcServer, type Network } from "../src/index.js";
 
 const local: Network = {
   name: "local",
@@ -23,6 +23,14 @@ test("parseDeployment rejects another network or missing ids", () => {
   assert.throws(() => parseDeployment({ ...good, networkPassphrase: "Test SDF Network ; September 2015" }, local));
   assert.throws(() => parseDeployment({ ...good, contracts: { ...good.contracts, venue: { id: "nope" } } }, local));
   assert.throws(() => parseDeployment(null, local));
+});
+
+test("reflectorAdapters lists the current adapter, then those it replaced", () => {
+  const d = parseDeployment(good, local);
+  assert.deepEqual(reflectorAdapters(d), []);
+  const at = (a: object) => ({ ...d, contracts: { ...d.contracts, reflector_adapter: { id: "C1", source: "C0", ...a } } });
+  assert.deepEqual(reflectorAdapters(at({})), ["C1"]);
+  assert.deepEqual(reflectorAdapters(at({ replaces: ["C2", "C3"] })), ["C1", "C2", "C3"]);
 });
 
 test("rpcServer allows http only for http URLs", () => {
