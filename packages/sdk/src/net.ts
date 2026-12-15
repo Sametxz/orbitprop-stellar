@@ -17,10 +17,10 @@ export interface Deployment {
   /** First ledger worth scanning for events. */
   startLedger?: number;
   contracts: {
-    demo_oracle?: { id: string };
-    reflector_adapter?: { id: string; source: string };
-    venue: { id: string };
-    prop_challenge: { id: string; token: string; products: Record<string, number> };
+    demo_oracle?: { id: string; wasmSha256?: string };
+    reflector_adapter?: { id: string; source: string; wasmSha256?: string };
+    venue: { id: string; wasmSha256?: string };
+    prop_challenge: { id: string; token: string; products: Record<string, number>; wasmSha256?: string };
   };
 }
 

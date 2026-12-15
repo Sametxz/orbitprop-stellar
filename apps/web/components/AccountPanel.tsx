@@ -283,6 +283,8 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
           as of tick {clock(s.cursor)} · on-chain cursor {clock(stored.cursor)}
           {keeperBehind > 0n ? ` (keeper ${keeperBehind.toString()}s behind)` : ""}
           {stored.intents.length > 0 ? ` · ${stored.intents.length} queued intent(s)` : ""}
+          {" · "}
+          <a href={`/verify?account=${account.toString()}`}>verify</a>
         </span>
       </div>
 

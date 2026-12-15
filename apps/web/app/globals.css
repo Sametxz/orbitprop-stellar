@@ -90,3 +90,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
 .oneclick { gap: 12px; align-items: center; margin-bottom: 10px; }
 .seg button.on { background: color-mix(in srgb, var(--text) 12%, transparent); }
 button.link { background: transparent; border: none; padding: 0 4px; text-decoration: underline; color: var(--muted); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
+.verify-contract { border-top: 1px solid var(--line); padding: 12px 0; }
+.verify-contract:first-of-type { border-top: none; }
+.net a, .panel a { color: var(--accent); }

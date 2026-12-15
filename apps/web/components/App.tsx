@@ -79,6 +79,7 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
         </div>
         <div className="net">
           <span className="pill">{network.name}</span>
+          <a href="/verify">Verify</a>
           {signer ? (
             <span className="pill strong" title={signer.address}>{short(signer.address)}</span>
           ) : (
