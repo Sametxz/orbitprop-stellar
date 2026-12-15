@@ -35,6 +35,7 @@ const explorer = (network: Network, id: string) =>
 export function Verify({ network, deployment }: { network: Network; deployment: Deployment }) {
   const [contracts, setContracts] = useState<ContractCheck[]>();
   const [products, setProducts] = useState<ProductEntry[]>();
+  const [vault, setVault] = useState<Awaited<ReturnType<PropChallenge["vault"]>>>();
   const [links, setLinks] = useState<LinkCheck[]>();
   const [error, setError] = useState<string>();
   const [account, setAccount] = useState("");
@@ -45,7 +46,9 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
   useEffect(() => {
     verifyContracts(network, deployment).then(setContracts, (e) => setError(errorText(e)));
     verifyLinks(network, deployment).then(setLinks, (e) => setError(errorText(e)));
-    new PropChallenge(network, deployment.contracts.prop_challenge.id).products().then(setProducts, (e) => setError(errorText(e)));
+    const program = new PropChallenge(network, deployment.contracts.prop_challenge.id);
+    program.products().then(setProducts, (e) => setError(errorText(e)));
+    program.vault().then(setVault, (e) => setError(errorText(e)));
   }, [network, deployment]);
 
   // Prefill from ?account=N.
@@ -190,6 +193,48 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
             trails or gets a gap, and anyone can extend it.
           </p>
         )}
+      </section>
+
+      <section className="panel">
+        <h2>Payout vault</h2>
+        <p className="muted small">
+          Each challenge&apos;s fee goes into the vault, and its lifetime payout cap is reserved there when it is
+          bought: reserved funds cannot be withdrawn, and a challenge never gets more than its cap. A payout is the
+          product&apos;s share of the funded account&apos;s profit above a buffer, claimed by the trader.
+        </p>
+        {!vault && !error && <p className="muted">Reading the vault…</p>}
+        {vault && (
+          <p>
+            Free <strong>{tokens(vault.free)}</strong> · reserved <strong>{tokens(vault.reserved)}</strong> · fees in{" "}
+            <strong>{tokens(vault.total_fees)}</strong> · paid out <strong>{tokens(vault.total_paid)}</strong> XLM
+            {explorer(network, deployment.contracts.prop_challenge.id) && (
+              <>
+                {" "}
+                (
+                <a href={explorer(network, deployment.contracts.prop_challenge.id)} target="_blank" rel="noreferrer">
+                  every payout on Stellar Expert
+                </a>
+                )
+              </>
+            )}
+          </p>
+        )}
+        <ul>
+          {products?.map((p) => {
+            const cap =
+              (p.product.limits.start * BigInt(p.product.rules.cap_bps) * BigInt(p.product.rules.split_bps)) /
+              100_000_000n;
+            const practice = p.product.oracle === deployment.contracts.demo_oracle?.id;
+            return (
+              <li key={p.product.name}>
+                <strong>{p.product.name}</strong>: fee {tokens(p.product.fee)}, share {p.product.rules.split_bps / 100} %,
+                lifetime cap {tokens(cap)} XLM
+                {practice && (cap < p.product.fee ? " (below the fee: its prices are public, so it is practice)" : " (not below the fee, although its prices are public)")}
+                {p.active ? "" : ", switched off"}
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
       <section className="panel">
