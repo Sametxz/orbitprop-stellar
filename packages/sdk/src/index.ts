@@ -1,6 +1,7 @@
 export * from "./errors.js";
 export * from "./units.js";
 export * from "./net.js";
+export * from "./payment.js";
 export * from "./signers.js";
 export * from "./venue.js";
 export * from "./programs.js";
@@ -11,3 +12,5 @@ export * from "./wallets.js";
 export * from "./freshness.js";
 export * from "./verify.js";
 export * from "./uptodate.js";
+export * from "./profile.js";
+export * from "./history.js";
