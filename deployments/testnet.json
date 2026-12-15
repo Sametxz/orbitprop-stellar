@@ -2,7 +2,7 @@
   "network": "testnet",
   "startLedger": 6263344,
   "networkPassphrase": "Test SDF Network ; September 2015",
-  "deployedAt": "2026-12-15T13:16:04.147Z",
+  "deployedAt": "2026-12-15T13:55:11.188Z",
   "contracts": {
     "demo_oracle": {
       "id": "CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA",
@@ -20,13 +20,19 @@
       "wasmSha256": "5537aa2f9a9697e5a13002f6ced9e714851b323439d1aaa1486f96eb0c9e8840"
     },
     "prop_challenge": {
-      "id": "CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM",
-      "wasmSha256": "0af2c1fdf2bf6ccb2da78f05b4770fcd124b3a4ffba84f7be8b4a95abab3df13",
+      "id": "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT",
+      "wasmSha256": "f8b6abc135071c34b32f74ac8274a2c4182c736b59e3484395a35e80f9f65c80",
       "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
       "products": {
         "demo_sprint": 0,
         "standard": 1
-      }
+      },
+      "build": {
+        "ciRun": 49555639565,
+        "commit": "2e11bc244f10144b3af542f507249a0a49023888",
+        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49555639565"
+      },
+      "replaces": "CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM"
     }
   }
 }
