@@ -94,9 +94,15 @@ export class PropChallenge {
     return write(C, () => this.client.claim({ trader, challenge: id }));
   }
 
-  /** Record a halted account as failed and free its reserve. Anyone may. */
-  release(id: bigint): Promise<gen.Stage> {
+  /**
+   * Record a halted account as failed and free its reserve. Anyone may.
+   * Simulates first and sends nothing unless the challenge would fail now
+   * (its account has halted and it is not recorded as failed yet).
+   */
+  async release(id: bigint): Promise<gen.Stage> {
     requireSigner(C.name, this.signer);
+    const [before, after] = await Promise.all([this.challenge(id), read(C, this.reader.release({ challenge: id }))]);
+    if (after !== gen.Stage.Failed || before.stage === gen.Stage.Failed) return after;
     return write(C, () => this.client.release({ challenge: id }));
   }
 }

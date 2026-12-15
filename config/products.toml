@@ -45,3 +45,26 @@ split_bps = 8000
 cap_bps = 500             # payout cap = start * 5 % * split, reserved at join
 buffer_bps = 100
 claim_gap_secs = 86400    # one day between payouts
+
+# Local network only (end-to-end tests): any fill breaks its floor, so the
+# keeper's release of failed challenges can be tested deterministically.
+[e2e_halt]
+networks = ["local"]
+name = "e2e_halt"
+oracle = "demo_oracle"
+finality_lag = 0
+fee = 1
+start = 1000
+daily_bps = 300
+trail_bps = 1             # floor 0.01 % under the start
+fee_ppm = 5000            # 0.5 % per fill: the first fill halts the account
+max_positions = 5
+max_fill_delay_ticks = 3
+markets = ["BTC"]
+leverage = [5]
+p1_bps = 100
+p2_bps = 200
+split_bps = 8000
+cap_bps = 1000
+buffer_bps = 100
+claim_gap_secs = 0

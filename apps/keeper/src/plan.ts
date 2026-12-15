@@ -4,7 +4,7 @@
 // Every update is idempotent (sets, not counters), so seeding from contract
 // state and then replaying events that the state already reflects is safe.
 
-import { Status, type AccountState, type OrbitEvent, type OrderReq } from "@orbitprop/sdk";
+import { Stage, Status, type AccountState, type OrbitEvent, type OrderReq } from "@orbitprop/sdk";
 
 export interface Track {
   /** Market orders (opens, closes): order id -> active_from (unix seconds). */
@@ -28,6 +28,12 @@ export interface Track {
    * accounts; the keeper spends its fees only on the program's own.
    */
   foreign: boolean;
+  /** The program's challenge whose current account this is. */
+  challenge?: bigint;
+  /** The challenge is recorded as failed (its reserve is back in the vault). */
+  released: boolean;
+  /** Looked for this halted account's challenge in program state already. */
+  lookedUp: boolean;
   /** Chain time of the last advance we sent (unix seconds). */
   lastAdvance: number;
   /** Consecutive failed calls for this account, and when to try again. */
@@ -47,6 +53,8 @@ export function track(tracks: Tracks, account: bigint): Track {
       halted: false,
       behind: false,
       foreign: false,
+      released: false,
+      lookedUp: false,
       lastAdvance: 0,
       failures: 0,
       retryAt: 0,
@@ -61,8 +69,25 @@ function conditional(req: OrderReq | undefined): boolean {
   return req?.tag === "Limit" || req?.tag === "Stop" || req?.tag === "Brackets";
 }
 
-/** Apply one decoded event. Program events are ignored. */
+/**
+ * Apply one decoded event. Of the program's events, only those that tie a
+ * challenge to an account or record a failure matter. A challenge's id is
+ * the id of the account it joined with.
+ */
 export function apply(tracks: Tracks, e: OrbitEvent): void {
+  if (e.source === "prop_challenge") {
+    const pe = e.event;
+    if (pe.name === "Joined" && pe.data.account !== undefined) {
+      seedChallenge(tracks, pe.data.account, { account: pe.data.account, stage: Stage.Phase1 });
+    } else if (pe.name === "PhaseAdvanced" && pe.data.account !== undefined) {
+      const t = track(tracks, pe.data.account);
+      t.challenge = pe.data.challenge;
+      t.released = false;
+    } else if (pe.name === "ChallengeFailed") {
+      for (const t of tracks.values()) if (t.challenge === pe.data.challenge) t.released = true;
+    }
+    return;
+  }
   if (e.source !== "venue") return;
   const ev = e.event;
   const t = track(tracks, ev.data.account);
@@ -110,6 +135,36 @@ export function seed(tracks: Tracks, account: bigint, s: AccountState): void {
   t.positions = new Set(s.positions.map((p) => p.id));
   t.halted = s.status === Status.Halted;
   t.behind = !t.halted && s.intents.length > 0;
+}
+
+/** Tie a challenge to its current account, from stored program state. */
+export function seedChallenge(tracks: Tracks, challenge: bigint, ch: { account: bigint; stage: Stage }): void {
+  const t = track(tracks, ch.account);
+  t.challenge = challenge;
+  t.released = ch.stage === Stage.Failed;
+  t.lookedUp = true;
+}
+
+/**
+ * Halted accounts whose challenge is unknown (seeded from state rather than
+ * followed from its events): look it up once in program state.
+ */
+export function needsChallenge(tracks: Tracks, now: number): bigint[] {
+  return [...tracks]
+    .filter(([, t]) => t.halted && !t.foreign && t.challenge === undefined && !t.lookedUp && t.retryAt <= now)
+    .map(([a]) => a);
+}
+
+/**
+ * Challenges to record as failed: their current account has halted and the
+ * program has not freed their reserve yet (not while backing off).
+ */
+export function releasable(tracks: Tracks, now: number): Array<{ account: bigint; challenge: bigint }> {
+  const out: Array<{ account: bigint; challenge: bigint }> = [];
+  for (const [account, t] of tracks) {
+    if (t.halted && t.challenge !== undefined && !t.released && t.retryAt <= now) out.push({ account, challenge: t.challenge });
+  }
+  return out;
 }
 
 /** Record the outcome of an advance call (`undefined`: nothing to do). */

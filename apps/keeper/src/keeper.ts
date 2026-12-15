@@ -4,13 +4,28 @@ import {
   OrbitError,
   PriceArchive,
   PropChallenge,
+  Stage,
   Venue,
   type Asset,
   type Deployment,
   type Network,
   type Signer,
 } from "@orbitprop/sdk";
-import { advanced, apply, batches, due, failed, needsInfo, seed, ticksToRecord, type Reason, type Tracks } from "./plan.js";
+import {
+  advanced,
+  apply,
+  batches,
+  due,
+  failed,
+  needsChallenge,
+  needsInfo,
+  releasable,
+  seed,
+  seedChallenge,
+  ticksToRecord,
+  type Reason,
+  type Tracks,
+} from "./plan.js";
 
 export interface KeeperOptions {
   sweepSecs: number;
@@ -60,7 +75,7 @@ export class Keeper {
     this.reader = new EventReader(network, deployment);
     this.venue = new Venue(network, deployment.contracts.venue.id, signer);
     this.programId = deployment.contracts.prop_challenge.id;
-    this.program = new PropChallenge(network, this.programId);
+    this.program = new PropChallenge(network, this.programId, signer);
     const adapter = deployment.contracts.reflector_adapter;
     if (adapter) this.archive = new PriceArchive(network, adapter.id, signer);
     this.log = opts.log ?? ((e) => console.log(JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
@@ -119,7 +134,7 @@ export class Keeper {
     }
   }
 
-  /** One pass: catch up, read missing lags, advance what is due. */
+  /** One pass: catch up, read missing lags, advance what is due, free failed reserves. */
   async tick(): Promise<{ events: number; advanced: number }> {
     const events = await this.catchUp();
     const backoff = this.opts.backoffSecs ?? 4;
@@ -165,8 +180,43 @@ export class Keeper {
       }
       for (const { account, reason } of batch) count += await this.advanceOne(account, reason, backoff);
     }
+    await this.releaseFailed(backoff);
     await this.record();
     return { events, advanced: count };
+  }
+
+  /** Record halted challenges as failed so their reserve returns to the vault. */
+  private async releaseFailed(backoff: number): Promise<void> {
+    for (const account of needsChallenge(this.tracks, this.now)) {
+      const t = this.tracks.get(account)!;
+      try {
+        const info = await this.venue.info(account);
+        t.foreign = info.manager !== this.programId;
+        if (!t.foreign) {
+          for (const id of await this.program.challengesOf(info.owner)) {
+            const ch = await this.program.challenge(id);
+            seedChallenge(this.tracks, id, ch);
+          }
+        }
+        t.lookedUp = true;
+      } catch (e) {
+        failed(t, this.now, backoff);
+        this.log({ at: this.now, account, step: "challenge", error: message(e), retryAt: t.retryAt });
+      }
+    }
+    for (const { account, challenge } of releasable(this.tracks, this.now)) {
+      const t = this.tracks.get(account)!;
+      try {
+        const stage = await this.program.release(challenge);
+        t.released = stage === Stage.Failed;
+        // Not failed although the account halted: unexpected, so back off.
+        if (!t.released) failed(t, this.now, backoff);
+        this.log({ at: this.now, account, challenge, released: t.released });
+      } catch (e) {
+        failed(t, this.now, backoff);
+        this.log({ at: this.now, account, challenge, step: "release", error: message(e), retryAt: t.retryAt });
+      }
+    }
   }
 
   private async advanceOne(account: bigint, reason: Reason, backoff: number): Promise<number> {

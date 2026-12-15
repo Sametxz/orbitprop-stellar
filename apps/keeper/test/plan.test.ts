@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Status, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
+import { Stage, Status, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
 import {
   advanced,
   apply,
@@ -8,8 +8,11 @@ import {
   due,
   failed,
   MAX_BACKOFF_SECS,
+  needsChallenge,
   needsInfo,
+  releasable,
   seed,
+  seedChallenge,
   ticksToRecord,
   track,
   type Tracks,
@@ -205,4 +208,53 @@ test("ticks to record: backfill on start, then each new published tick", () => {
   assert.deepEqual(ticksToRecord(1_245n, 300n, 1_200n, 3n), []);
   // Long downtime: only the last `backfill` ticks are tried.
   assert.deepEqual(ticksToRecord(3_045n, 300n, 300n, 2n), [2_700n, 3_000n]);
+});
+
+const program = (name: string, data: Record<string, unknown>) =>
+  ({ source: "prop_challenge", event: { name, data }, meta }) as unknown as OrbitEvent;
+
+test("a halted challenge account is releasable once, until the failure is recorded", () => {
+  const tracks = setup();
+  seedChallenge(tracks, 7n, { account: 1n, stage: Stage.Phase1 });
+  assert.deepEqual(releasable(tracks, 0), []);
+  apply(tracks, venue("AccountHalted", { account: 1n }));
+  assert.deepEqual(releasable(tracks, 0), [{ account: 1n, challenge: 7n }]);
+  // Backing off after a failed call.
+  failed(tracks.get(1n)!, 0, 4);
+  assert.deepEqual(releasable(tracks, 3), []);
+  assert.deepEqual(releasable(tracks, 4), [{ account: 1n, challenge: 7n }]);
+  apply(tracks, program("ChallengeFailed", { challenge: 7n }));
+  assert.deepEqual(releasable(tracks, 4), []);
+});
+
+test("challenges seeded as failed, or accounts without a challenge, are never released", () => {
+  const tracks = setup();
+  apply(tracks, venue("AccountHalted", { account: 1n }));
+  assert.deepEqual(releasable(tracks, 0), []); // not a challenge account
+  seedChallenge(tracks, 3n, { account: 1n, stage: Stage.Failed });
+  assert.deepEqual(releasable(tracks, 0), []);
+});
+
+test("a funded stage moves the challenge to its new account", () => {
+  const tracks = setup();
+  seedChallenge(tracks, 2n, { account: 1n, stage: Stage.Phase2 });
+  apply(tracks, program("PhaseAdvanced", { challenge: 2n, stage: Stage.Funded, account: 5n }));
+  apply(tracks, venue("AccountHalted", { account: 5n }));
+  assert.deepEqual(
+    releasable(tracks, 0).filter((r) => r.account === 5n),
+    [{ account: 5n, challenge: 2n }],
+  );
+});
+
+test("joining ties the challenge to its account; unknown halted accounts are looked up once", () => {
+  const tracks: Tracks = new Map();
+  apply(tracks, program("Joined", { trader: "G", product: 0, account: 4n }));
+  apply(tracks, venue("AccountHalted", { account: 4n }));
+  assert.deepEqual(releasable(tracks, 0), [{ account: 4n, challenge: 4n }]);
+  assert.deepEqual(needsChallenge(tracks, 0), []);
+  // Seeded from state (no events): halted, challenge unknown.
+  apply(tracks, venue("AccountHalted", { account: 9n }));
+  assert.deepEqual(needsChallenge(tracks, 0), [9n]);
+  tracks.get(9n)!.lookedUp = true;
+  assert.deepEqual(needsChallenge(tracks, 0), []);
 });

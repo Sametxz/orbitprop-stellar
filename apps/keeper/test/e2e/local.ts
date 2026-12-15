@@ -3,7 +3,7 @@
 // `pnpm deploy:local`.
 
 import assert from "node:assert/strict";
-import { Keypair, PropChallenge, Side, Venue, fund, keypairSigner, toUnits } from "@orbitprop/sdk";
+import { Keypair, PropChallenge, Side, Stage, Venue, fund, keypairSigner, toUnits } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { Keeper } from "../../src/keeper.js";
 
@@ -46,6 +46,26 @@ async function main() {
   assert.equal(t.pending.size, 0);
   assert.equal(t.positions.size, 1);
   console.log(`keeper filled order ${order}: entry ${view.state.positions[0]!.entry}`);
+
+  // A challenge whose account halts is recorded as failed by the keeper, and
+  // its reserve returns to the vault's free funds.
+  const haltProduct = deployment.contracts.prop_challenge.products.e2e_halt;
+  assert.ok(haltProduct !== undefined, "redeploy locally: the e2e_halt product is missing");
+  const doomed = await program.join(haltProduct);
+  const reservedBefore = (await program.vault()).reserved;
+  await venue.openMarket(doomed, { market: 0, side: Side.Long, notional: toUnits("100") });
+  for (let i = 0; i < 30 && !log.some((e) => e.challenge === doomed && e.released === true); i++) {
+    await keeper.tick();
+    await sleep(2_000);
+  }
+  assert.ok(
+    log.some((e) => e.challenge === doomed && e.released === true),
+    `keeper did not release: ${JSON.stringify(log.filter((e) => e.account === doomed || e.challenge === doomed), (_, v) => (typeof v === "bigint" ? `${v}` : v))}`,
+  );
+  assert.equal((await program.challenge(doomed)).stage, Stage.Failed);
+  assert.ok((await program.vault()).reserved < reservedBefore, "reserve was not freed");
+  assert.ok(!log.some((e) => e.error), `keeper logged an error: ${JSON.stringify(log.filter((e) => e.error))}`);
+  console.log(`keeper released failed challenge ${doomed}`);
   console.log("keeper e2e ok");
 }
 

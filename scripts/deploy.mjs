@@ -117,8 +117,11 @@ function checkProduct(key, p) {
     const v = p[name];
     if (!Number.isInteger(v) || v < min || v > max) fail(`${name} must be a whole number in ${min}..${max}`);
   };
-  if (typeof p.name !== "string" || !p.name) fail("name must be a non-empty string");
+  if (typeof p.name !== "string" || !/^[A-Za-z0-9_]{1,32}$/.test(p.name)) fail("name must be a symbol: letters, digits and _, at most 32");
   if (typeof p.oracle !== "string") fail("oracle must name a deployed oracle");
+  if (p.networks !== undefined && !(Array.isArray(p.networks) && p.networks.every((n) => typeof n === "string"))) {
+    fail("networks must list network names");
+  }
   if (!Array.isArray(p.markets) || p.markets.length < 1 || p.markets.length > 4) fail("markets must list 1 to 4 symbols");
   if (!p.markets.every((m) => typeof m === "string" && /^[A-Z0-9]{1,12}$/.test(m))) fail("markets must be symbols like BTC");
   if (!Array.isArray(p.leverage) || p.leverage.length !== p.markets.length) fail("leverage needs one entry per market");
@@ -232,6 +235,10 @@ async function main() {
   const productIds = {};
   for (const [key, p] of Object.entries(products)) checkProduct(key, p);
   for (const [key, p] of Object.entries(products)) {
+    if (p.networks && !p.networks.includes(NETWORK)) {
+      console.log(`   skip product ${key}: only for ${p.networks.join(", ")}`);
+      continue;
+    }
     if (!oracles[p.oracle]) {
       console.log(`   skip product ${key}: oracle ${p.oracle} is not deployed by this script`);
       continue;
