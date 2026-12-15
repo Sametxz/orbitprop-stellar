@@ -16,6 +16,8 @@ export interface Deployment {
   networkPassphrase: string;
   /** First ledger worth scanning for events. */
   startLedger?: number;
+  /** The CI run whose release WASMs were deployed, when they were. */
+  build?: { ciRun: number; commit: string; url: string };
   contracts: {
     demo_oracle?: { id: string; wasmSha256?: string };
     reflector_adapter?: { id: string; source: string; wasmSha256?: string };

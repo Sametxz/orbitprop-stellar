@@ -40,7 +40,8 @@ later). A keeper runs on Fly.io.
 | `mock-program` contract | Test-only second program. |
 | Web beyond the slice | Price chart with fills, tested Freighter flow. |
 | Deployments | `pnpm demo`. |
-| Verification | Release WASMs built and attested in CI, deployed from the same files; `SECURITY.md`. |
+| Reproducible builds | Build verification by others from source (for example SEP-55 tooling). |
+| Full replay check | Replaying an account with the real engine (orbit-core compiled to WASM) in the browser, so margin and halts are checked too. |
 
 ## Develop
 
@@ -57,6 +58,7 @@ stellar contract build
 stellar container start local
 pnpm deploy:local   # deploys all contracts, adds config/products.toml, joins and trades; writes deployments/local.json
 pnpm deploy:testnet # the same on testnet (friendbot-funded keys in .orbit/); writes deployments/testnet.json
+pnpm deploy:testnet -- --wasm-from-ci <run id>   # deploy the release WASMs a CI run built, after checking their hashes
 
 # TypeScript
 pnpm i

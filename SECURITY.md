@@ -1,0 +1,66 @@
+# Security
+
+OrbitProp runs on the Stellar **testnet** only. Its tokens have no value,
+and the code has not had an external audit. Do not reuse its keys or
+contracts with real funds.
+
+## Reporting a problem
+
+Use GitHub's private vulnerability reporting on this repository
+(Security → Report a vulnerability). Please do not open a public issue for
+a security problem.
+
+## What you trust, and what you do not
+
+The goal is that an account's outcome depends only on the trader's orders
+(with the ledger times they were placed) and the oracle's prices, and that
+anyone can check it. Here is who can affect what.
+
+| Party | Can | Cannot | Check it with |
+|---|---|---|---|
+| `venue` contract | Run accounts by fixed rules | Be changed: it has no admin and no upgrade function | `/verify` (WASM hash, exported functions) |
+| `prop_challenge` admin | Add products; change a product (including its oracle) until the first is sold; switch products on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a sold product; touch reserved payout funds; change any account's rules or outcome | `/verify` (hash, wiring), product list |
+| Anyone | Fund the vault; advance any account; extend the Reflector archive | Change an outcome: advancing and archiving only choose when final ticks are written | Core property tests; `verify_account` |
+| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead | The account page advances by itself when the keeper falls behind |
+| Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke | `get_account` shows the delegate and its last ledger |
+| Reflector's operators | Publish the prices of the `standard` product | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
+| `demo_oracle` (sprint product) | Serve a synthetic series loaded before sealing | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
+| Web app server | Choose which contract ids the page reads and serve the page's code | Sign anything for you | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
+| RPC provider | Answer reads and simulations, possibly wrongly | Forge a signed transaction | Run the SDK checks against another RPC |
+
+## Prices and time
+
+- A tick counts once it is final: `tick + finality_lag <= now` (120 s for
+  `standard`), **and** the oracle has published it (its SEP-40
+  `last_timestamp`). A late feed delays processing; it never lets a tick be
+  skipped. Trader calls made meanwhile queue (at most 4) and apply with the
+  same result.
+- The Reflector adapter archives the feed in order and only what the feed
+  has published. A tick the feed never had is a gap for everyone; a
+  missing price never fills a market order beyond its wait.
+- Archived prices live in persistent storage extended to the network's
+  maximum TTL on each write. If an entry expires, reads fail until someone
+  restores it; an expired price is never read as missing.
+
+## Keys
+
+- Deployer and keeper keys are never in the repository: locally they live
+  in the gitignored `.orbit/`, the hosted keeper's key is a Fly.io secret,
+  and the web app has no server-side secrets.
+- The guest key and one-click session keys are made in the browser and kept
+  in its `localStorage`, unencrypted. That is acceptable on testnet only.
+  A session key is a delegate for about a day (17,280 ledgers).
+- The MCP server trades only for accounts whose live delegate is its key;
+  use a key made for the agent, never the owner's.
+
+## Verification and its limits
+
+- `/verify` and `verifyAccount` replay every fill against the oracle and
+  the engine's fill rules, check that no pending, cancelled or bracket
+  order met its trigger without filling, and reconcile the balance.
+- They do not re-check margin, the daily and trailing floors or halts.
+- They can only read events the RPC still keeps (about 7 days on testnet);
+  older accounts are reported as not fully verified rather than as clean.
+- The contracts' WASM hashes on chain are compared with those recorded at
+  deployment. Builds are not yet reproducible across machines; see the
+  README for how CI builds and records them.

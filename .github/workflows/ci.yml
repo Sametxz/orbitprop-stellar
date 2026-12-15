@@ -20,6 +20,10 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test, wasm size)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       # rust-toolchain.toml pins the channel, components and wasm target.
@@ -83,6 +87,36 @@ jobs:
               exit 1
             fi
           done
+      # Deployments use these files (pnpm deploy:* --wasm-from-ci <run id>),
+      # so the hashes on chain are the hashes this run recorded.
+      - name: release WASM hashes
+        run: |
+          set -euo pipefail
+          (cd target/wasm32v1-none/release && sha256sum venue.wasm prop_challenge.wasm demo_oracle.wasm reflector_adapter.wasm) | tee wasm-sha256.txt
+          { echo '### Release WASMs'; echo '```'; cat wasm-sha256.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # Signed build provenance (Sigstore). GitHub offers it for public repositories.
+      - name: attest build provenance
+        if: github.event_name == 'push' && github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            target/wasm32v1-none/release/venue.wasm
+            target/wasm32v1-none/release/prop_challenge.wasm
+            target/wasm32v1-none/release/demo_oracle.wasm
+            target/wasm32v1-none/release/reflector_adapter.wasm
+      - name: upload release WASMs
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-wasm
+          path: |
+            target/wasm32v1-none/release/venue.wasm
+            target/wasm32v1-none/release/prop_challenge.wasm
+            target/wasm32v1-none/release/demo_oracle.wasm
+            target/wasm32v1-none/release/reflector_adapter.wasm
+            wasm-sha256.txt
+          if-no-files-found: error
+          retention-days: 90
 
   ts:
     name: TypeScript (typecheck, test, build)

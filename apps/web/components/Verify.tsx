@@ -103,6 +103,18 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
           The SHA-256 of the WASM each contract runs, read from the chain, against the hash recorded when it was
           deployed. Check one yourself: <code>stellar contract fetch --id &lt;id&gt; --network {network.name} | sha256sum</code>.
         </p>
+        {deployment.build ? (
+          <p className="muted small">
+            These WASMs were built by CI run{" "}
+            <a href={deployment.build.url} target="_blank" rel="noreferrer">
+              {deployment.build.ciRun}
+            </a>{" "}
+            from commit <span className="mono">{deployment.build.commit.slice(0, 7)}</span>, which records their hashes
+            (and, for a public repository, signs their build provenance).
+          </p>
+        ) : (
+          <p className="muted small">These WASMs were built on the deployer&apos;s machine, not by CI.</p>
+        )}
         {!contracts && !error && <p className="muted">Reading contract code from the chain…</p>}
         {contracts?.map((c) => (
           <div key={c.id} className="verify-contract">

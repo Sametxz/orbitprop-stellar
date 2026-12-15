@@ -4,7 +4,12 @@
 // from config/products.toml, fund the payout vault, then join one product and
 // run a smoke trade.
 //
-//   node scripts/deploy.mjs [local|testnet]
+//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>]
+//
+// --wasm-from-ci deploys the release WASMs a CI run built (its
+// `release-wasm` artifact, fetched with the GitHub CLI) instead of building
+// here. The run must be for the commit checked out, and every file must
+// match the hash the run recorded; the deployment file names the run.
 //
 // Needs stellar-cli 30.x on PATH; for `local`, `stellar container start local`.
 // Keys live in the gitignored .orbit/ folder, one deployer per network.
@@ -21,13 +26,39 @@ import { fileURLToPath } from "node:url";
 import { parseToml } from "./lib/toml.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const NETWORK = process.argv[2] ?? "local";
+const args = process.argv.slice(2);
+const ciFlag = args.indexOf("--wasm-from-ci");
+const CI_RUN = ciFlag >= 0 ? args[ciFlag + 1] : undefined;
+if (ciFlag >= 0 && !/^\d+$/.test(CI_RUN ?? "")) throw new Error("--wasm-from-ci needs a GitHub Actions run id");
+const NETWORK = args.find((a, i) => !a.startsWith("--") && (ciFlag < 0 || i !== ciFlag + 1)) ?? "local";
 const networks = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8"));
 const network = networks[NETWORK];
 if (!network) throw new Error(`unknown network "${NETWORK}"; config/networks.json has ${Object.keys(networks).join(", ")}`);
 if (!network.friendbotUrl) throw new Error(`network "${NETWORK}" has no friendbot; this script only deploys where keys can be funded`);
 const configDir = join(root, ".orbit");
-const wasmDir = join(root, "target", "wasm32v1-none", "release");
+let wasmDir = join(root, "target", "wasm32v1-none", "release");
+/** The CI run the WASMs come from, recorded in the deployment. */
+let build;
+
+/** Fetch a CI run's release WASMs and check them against its recorded hashes. */
+function wasmFromCi(runId) {
+  const gh = (a) => execFileSync("gh", a, { cwd: root, encoding: "utf8" }).trim();
+  const run = JSON.parse(gh(["run", "view", runId, "--json", "headSha,conclusion,workflowName,url"]));
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  if (run.conclusion !== "success") throw new Error(`CI run ${runId} did not succeed (${run.conclusion})`);
+  if (run.headSha !== head) throw new Error(`CI run ${runId} built ${run.headSha}, but ${head} is checked out`);
+  const dir = join(configDir, "ci-wasm", runId);
+  mkdirSync(dir, { recursive: true });
+  gh(["run", "download", runId, "--name", "release-wasm", "--dir", dir]);
+  const lines = readFileSync(join(dir, "wasm-sha256.txt"), "utf8").trim().split("\n");
+  for (const line of lines) {
+    const [hash, name] = line.trim().split(/\s+\*?/);
+    if (sha256File(join(dir, name)) !== hash) throw new Error(`${name} does not match the hash CI recorded`);
+  }
+  console.log(`   using the release WASMs of CI run ${runId} (${run.headSha.slice(0, 7)}), hashes checked`);
+  wasmDir = dir;
+  build = { ciRun: Number(runId), commit: run.headSha, url: run.url };
+}
 const DEPLOYER = `orbit-${NETWORK}-deployer`;
 
 const RESOLUTION = 10;
@@ -165,8 +196,13 @@ async function main() {
   // Event readers (SDK, keeper) start scanning here.
   const startLedger = await latestLedger();
 
-  console.log("1/7 build contracts");
-  stellar(["contract", "build"], { quiet: true });
+  if (CI_RUN) {
+    console.log("1/7 fetch the contracts CI built");
+    wasmFromCi(CI_RUN);
+  } else {
+    console.log("1/7 build contracts");
+    stellar(["contract", "build"], { quiet: true });
+  }
 
   console.log(`2/7 deployer key on ${NETWORK} (in .orbit/)`);
   mkdirSync(configDir, { recursive: true });
@@ -299,6 +335,7 @@ async function main() {
     startLedger,
     networkPassphrase: network.networkPassphrase,
     deployedAt: new Date().toISOString(),
+    ...(build ? { build } : {}),
     contracts: {
       demo_oracle: { id: oracle, wasmSha256: sha256File(oracleWasm), t0, series: "synthetic" },
       ...(adapter
