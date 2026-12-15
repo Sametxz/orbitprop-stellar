@@ -949,3 +949,76 @@ fn wasm_advance_many_fits_the_cpu_budget() {
     assert!(ticks <= MAX_TICKS, "{ticks}");
     assert!(cpu < 200_000_000, "{cpu}");
 }
+
+/// Bytes of the contract events recorded by the last call (XDR, as the
+/// network counts them against its per-transaction limit).
+fn event_bytes(s: &Setup) -> (usize, usize) {
+    use soroban_sdk::xdr::{Limits as XdrLimits, WriteXdr};
+    let all = s.env.events().all();
+    let evs = all.events();
+    let bytes = evs
+        .iter()
+        .map(|e| e.to_xdr(XdrLimits::none()).unwrap().len())
+        .sum();
+    (evs.len(), bytes)
+}
+
+/// The network refuses a transaction whose events exceed 16 KiB. The
+/// heaviest calls we can build: full accounts (5 positions, each with a stop
+/// loss and take profit and a close order) that reach a crash tick where
+/// every close fills, every bracket is cancelled and the account halts.
+/// One account per `advance`, then eight in one `advance_many`, which
+/// share one call's event budget.
+#[test]
+fn the_heaviest_calls_stay_under_the_event_size_limit() {
+    const LIMIT: usize = 16_384;
+    let mut btc = flat(40);
+    let mut eth = flat(40);
+    // A 40 % move against every position from tick 8 on.
+    for k in 8..40 {
+        btc[k] = 60 * P;
+        eth[k] = 160 * P;
+    }
+    let s = Setup::new(&btc, &eth);
+    let c = s.client();
+    let full = || {
+        s.at(START_TIME);
+        let id = s.open();
+        load_account(&s, id);
+        s.at(START_TIME + RES);
+        bracket_account(&s, id);
+        // Closes active from the crash tick.
+        s.at(START_TIME + 7 * RES + 1);
+        for position in 1..=5u32 {
+            c.place(&s.owner, &id, &OrderReq::Close(position));
+        }
+        let st = c.state(&id);
+        assert_eq!((st.positions.len(), st.orders.len()), (5, 10));
+        id
+    };
+    let a = full();
+    s.at(START_TIME + 9 * RES);
+    let r = c.advance(&a, &u64::MAX);
+    let (n, bytes) = event_bytes(&s);
+    std::println!(
+        "advance into the crash: {n} events, {bytes} bytes; halted {}",
+        r.halted
+    );
+    assert!(n >= 10 && bytes < LIMIT / 2, "{n} events, {bytes} bytes");
+
+    s.env.cost_estimate().budget().reset_unlimited();
+    let ids: std::vec::Vec<u64> = (0..MAX_BATCH).map(|_| full()).collect();
+    s.at(START_TIME + 9 * RES);
+    let mut batch = Vec::new(&s.env);
+    for id in &ids {
+        batch.push_back(*id);
+    }
+    c.advance_many(&batch, &u64::MAX);
+    let (n, bytes) = event_bytes(&s);
+    std::println!("advance_many of {MAX_BATCH} into the crash: {n} events, {bytes} bytes");
+    assert!(
+        n as u32 <= MAX_EVENTS + 2 * MAX_INTENTS as u32,
+        "{n} events"
+    );
+    assert!(bytes < LIMIT * 3 / 4, "{bytes} bytes");
+}
