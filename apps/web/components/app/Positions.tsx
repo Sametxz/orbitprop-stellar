@@ -1,8 +1,10 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { Side, Status, U64_MAX, formatUnits, positionPnl, toUnits, type OrderData } from "@orbitprop/sdk";
+import { Side, Status, U64_MAX, formatUnits, positionPnl, type OrderData } from "@orbitprop/sdk";
 import { assetLabel, clock, price, signed, tokens } from "@/lib/format";
+import { checkExits, readNumber } from "@/lib/order";
+import { NumberField } from "./Ticket";
 import type { Account, AccountLive, AccountSetup } from "./useAccount";
 
 interface Props {
@@ -112,6 +114,8 @@ export function Positions({ a, setup, live }: Props) {
                         key={b?.id ?? 0}
                         sl={b?.stop_loss ?? undefined}
                         tp={b?.take_profit ?? undefined}
+                        side={p.side}
+                        mark={mark}
                         decimals={decimals}
                         disabled={a.locked}
                         onSave={(stopLoss, takeProfit) =>
@@ -125,7 +129,7 @@ export function Positions({ a, setup, live }: Props) {
                           b &&
                           (() =>
                             a.act("Removing stop loss and take profit…", async () => {
-                              await a.trader!.cancel(account, b.id);
+                              await a.cancel(b.id);
                               setEditing(undefined);
                               return "Removed, from the next price on.";
                             }))
@@ -146,6 +150,8 @@ export function Positions({ a, setup, live }: Props) {
 function BracketsForm(props: {
   sl?: bigint;
   tp?: bigint;
+  side: Side;
+  mark?: bigint;
   decimals: number;
   disabled: boolean;
   onSave: (sl: bigint | undefined, tp: bigint | undefined) => void;
@@ -154,32 +160,21 @@ function BracketsForm(props: {
   const { decimals, disabled } = props;
   const [sl, setSl] = useState(props.sl === undefined ? "" : formatUnits(props.sl, decimals));
   const [tp, setTp] = useState(props.tp === undefined ? "" : formatUnits(props.tp, decimals));
-  const [error, setError] = useState<string>();
+  const a = readNumber(sl, decimals);
+  const b = readNumber(tp, decimals);
+  const problems = checkExits(props.side, a, b, props.mark, "the last price", decimals);
+  const problem = problems.stopLoss ?? problems.takeProfit;
   return (
     <form
       className="brackets"
       onSubmit={(e) => {
         e.preventDefault();
-        try {
-          const read = (t: string) => (t.trim() ? toUnits(t.trim().replaceAll(",", ""), decimals) : undefined);
-          const [a, b] = [read(sl), read(tp)];
-          if (a === undefined && b === undefined) return setError("Enter at least one price.");
-          setError(undefined);
-          props.onSave(a, b);
-        } catch {
-          setError("Enter plain prices, such as 103500.25.");
-        }
+        if (!problem) props.onSave(a.value, b.value);
       }}
     >
-      <label className="field">
-        Stop loss
-        <input inputMode="decimal" value={sl} placeholder="none" onChange={(e) => setSl(e.target.value)} />
-      </label>
-      <label className="field">
-        Take profit
-        <input inputMode="decimal" value={tp} placeholder="none" onChange={(e) => setTp(e.target.value)} />
-      </label>
-      <button type="submit" className="btn quiet" disabled={disabled}>
+      <NumberField label="Stop loss" value={sl} placeholder="none" onChange={setSl} invalid={!!problems.stopLoss} />
+      <NumberField label="Take profit" value={tp} placeholder="none" onChange={setTp} invalid={!!problems.takeProfit} />
+      <button type="submit" className="btn quiet" disabled={disabled || !!problem || (a.value ?? b.value) === undefined}>
         Save
       </button>
       {props.onRemove && (
@@ -187,7 +182,7 @@ function BracketsForm(props: {
           Remove both
         </button>
       )}
-      {error && <p className="note bad">{error}</p>}
+      {problem && <p className="problem">{problem}</p>}
     </form>
   );
 }
@@ -257,7 +252,7 @@ export function Orders({ a, setup, live }: Props) {
                       disabled={a.locked || ending}
                       onClick={() =>
                         a.act("Cancelling the order…", async () => {
-                          const queued = await a.trader!.cancel(account, o.id);
+                          const queued = await a.cancel(o.id);
                           return queued ? "The cancel is queued while the account catches up." : `Order #${o.id} is cancelled from the next price on.`;
                         })
                       }

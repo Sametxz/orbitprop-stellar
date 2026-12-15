@@ -669,6 +669,16 @@ dialog .wallets li {
   font-stretch: 80%;
   margin-right: 10px;
 }
+.market .last .next {
+  display: block;
+}
+.unfilled {
+  margin-top: 32px;
+}
+.unfilled li {
+  padding: 8px 0;
+  max-width: 90ch;
+}
 .price-chart {
   height: clamp(300px, 46vh, 460px);
   margin-top: 16px;
@@ -721,6 +731,37 @@ dialog .wallets li {
 }
 .ticket .field {
   margin-top: 16px;
+}
+.field input[aria-invalid] {
+  border-color: var(--floor);
+}
+.on-light .field input[aria-invalid] {
+  border-color: var(--rust);
+}
+.problem {
+  margin-top: 8px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--floor);
+}
+.problem:empty {
+  margin: 0;
+}
+.pair-fields .problem:empty,
+.brackets .problem:empty {
+  display: none;
+}
+.brackets .problem {
+  flex-basis: 100%;
+  margin: 0;
+}
+.unset {
+  margin-bottom: 24px;
+  padding-left: 14px;
+  border-left: 3px solid var(--floor);
+}
+.unset .btn {
+  margin-top: 10px;
 }
 .ticket .btn {
   width: 100%;

@@ -11,6 +11,9 @@ import type { AccountLive, AccountSetup } from "./useAccount";
 /** Prices loaded at first: a day of 5-minute prices, or an hour of 10-second ones. */
 const ticksShown = (resolution: bigint) => (resolution >= 60n ? 288 : 360);
 
+/** Least time between two reads of one market. */
+const RETRY_MS = 5_000;
+
 export interface Point {
   tick: bigint;
   price: bigint;
@@ -24,32 +27,38 @@ export function usePrices(setup: AccountSetup | undefined, market: number, asOf:
   const info = setup?.info;
   const asset = info?.markets[market]?.asset;
   const newest = info && asOf !== undefined ? (asOf / info.resolution) * info.resolution : undefined;
-  const loaded = useRef<{ key: string; upTo: bigint } | undefined>(undefined);
+  const key = info && `${info.oracle}:${market}`;
+  // What each market has loaded, kept while the reader looks at another one.
+  const books = useRef(new Map<string, { points: Point[]; asking: boolean; asked: number }>());
+  const shown = useRef(key);
+  shown.current = key;
 
+  useEffect(() => setPoints((key && books.current.get(key)?.points) || []), [key]);
+
+  // Runs at every poll: a price is published and archived some time after its
+  // tick, so the newest one is asked for again until it is there.
   useEffect(() => {
-    if (!info || !asset || newest === undefined) return;
-    const key = `${info.oracle}:${market}`;
-    const known = loaded.current?.key === key ? loaded.current.upTo : undefined;
-    if (known === undefined) setPoints([]);
-    if (known !== undefined && known >= newest) return;
-    let on = true;
+    if (!info || !asset || !key || newest === undefined) return;
+    const book = books.current.get(key) ?? { points: [], asking: false, asked: 0 };
+    books.current.set(key, book);
+    const known = book.points.at(-1)?.tick;
+    if (book.asking || (known !== undefined && known >= newest) || Date.now() - book.asked < RETRY_MS) return;
+    book.asking = true;
+    book.asked = Date.now();
     const from = known === undefined ? newest - info.resolution * BigInt(ticksShown(info.resolution) - 1) : known + info.resolution;
-    priceHistory(network, deployment, info.oracle, asset, from > 0n ? from : 0n, newest, info.resolution).then(
-      (m) => {
-        if (!on) return;
-        const found = m.marks.flatMap((p, i) => (p === undefined ? [] : [{ tick: m.from + BigInt(i) * m.resolution, price: p }]));
-        // Ask again from the newest price there is: later ones may still come.
-        loaded.current = { key, upTo: found.at(-1)?.tick ?? known ?? from - info.resolution };
-        if (known === undefined) setPoints(found);
-        else if (found.length) setPoints((old) => [...old, ...found.filter((p) => p.tick > (old.at(-1)?.tick ?? 0n))]);
-        setError(undefined);
-      },
-      (e) => on && setError(errorText(e)),
-    );
-    return () => {
-      on = false;
-    };
-  }, [network, deployment, info, asset, market, newest]);
+    priceHistory(network, deployment, info.oracle, asset, from > 0n ? from : 0n, newest, info.resolution)
+      .then(
+        (m) => {
+          const found = m.marks.flatMap((p, i) => (p === undefined ? [] : [{ tick: m.from + BigInt(i) * m.resolution, price: p }]));
+          if (found.length) book.points = [...book.points, ...found];
+          if (shown.current !== key) return;
+          setError(undefined);
+          if (found.length) setPoints(book.points);
+        },
+        (e) => shown.current === key && setError(errorText(e)),
+      )
+      .finally(() => (book.asking = false));
+  }, [network, deployment, info, asset, key, newest, asOf]);
   return { points, error };
 }
 

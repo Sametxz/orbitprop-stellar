@@ -127,7 +127,7 @@ async function connectKit(network: Network, id: string): Promise<Connection> {
   }
   let address: string;
   try {
-    ({ address } = await kit.getAddress());
+    ({ address } = await (wallet.popup ? watchingWindow(() => kit.getAddress()) : kit.getAddress()));
   } catch (e) {
     throw walletError(wallet.name, e);
   }
@@ -148,7 +148,9 @@ function kitSigner(wallet: WalletOption, kit: Promise<ModuleInterface>, address:
     address,
     async signTransaction(xdr, opts) {
       try {
-        const r = await (await kit).signTransaction(xdr, { networkPassphrase: opts?.networkPassphrase, address });
+        const k = await kit;
+        const sign = () => k.signTransaction(xdr, { networkPassphrase: opts?.networkPassphrase, address });
+        const r = await (wallet.popup ? watchingWindow(sign) : sign());
         if (!r.signedTxXdr) throw new Error("nothing was signed");
         return { signedTxXdr: r.signedTxXdr, signerAddress: r.signerAddress ?? address };
       } catch (e) {
@@ -165,6 +167,38 @@ function kitSigner(wallet: WalletOption, kit: Promise<ModuleInterface>, address:
     },
   };
 }
+
+/** How long a wallet's window may take to answer; a signed transaction is too old after that. */
+const WINDOW_MS = 4 * 60_000;
+
+/**
+ * Run a request of a wallet that opens its own window. Their libraries wait
+ * forever when the browser blocks that window or the reader closes it; this
+ * ends the request instead, so that the page is never stuck.
+ */
+export async function watchingWindow<T>(request: () => Promise<T>, host: Pick<Window, "open"> = window, every = 500): Promise<T> {
+  const open = host.open;
+  let opened: Window | null | undefined;
+  host.open = (...args) => (opened = open.apply(host, args));
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const given = Date.now();
+  const gone = new Promise<never>((_, reject) => {
+    let closedFor = 0;
+    timer = setInterval(() => {
+      if (opened === null) reject(new Error(BLOCKED));
+      // The answer arrives as the window closes: allow it a moment.
+      else if (opened?.closed && ++closedFor * every >= 1_500) reject({ code: -4, message: "window closed" });
+      else if (Date.now() - given > WINDOW_MS) reject(new Error("no answer from its window"));
+    }, every);
+  });
+  try {
+    return await Promise.race([request(), gone]);
+  } finally {
+    clearInterval(timer);
+    host.open = open;
+  }
+}
+const BLOCKED = "the browser blocked its window. Allow pop-ups for this site and try again, or trade with one-click trading on";
 
 /** Wallets throw `{ code, message }`; -4 is SEP-43's code for a user's "no". */
 export function walletError(name: string, e: unknown): Error {

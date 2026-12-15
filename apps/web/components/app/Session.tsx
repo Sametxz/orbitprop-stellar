@@ -193,15 +193,21 @@ export function useHoldings(): { value?: Holdings; error?: string; reload: () =>
   const address = connection?.signer.address;
   const [value, setValue] = useState<Holdings>();
   const [error, setError] = useState<string>();
+  const current = useRef(address);
+  current.current = address;
   const reload = useCallback(async () => {
     if (!address) return undefined;
+    // A slow answer about the last wallet must not show under the next one.
+    const still = () => current.current === address;
     try {
       const h = await holdings(network, paymentAsset(deployment), address);
-      setValue(h);
-      setError(undefined);
+      if (still()) {
+        setValue(h);
+        setError(undefined);
+      }
       return h;
     } catch (e) {
-      setError(errorText(e));
+      if (still()) setError(errorText(e));
       return undefined;
     }
   }, [network, deployment, address]);

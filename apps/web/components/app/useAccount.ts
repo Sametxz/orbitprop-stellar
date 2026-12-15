@@ -12,6 +12,8 @@ import {
   rpcServer,
   sessionSigner,
   txStatus,
+  Status,
+  U64_MAX,
   type AccountInfo,
   type AccountState,
   type AccountView,
@@ -20,6 +22,7 @@ import {
   type Evaluation,
   type Freshness,
   type Signer,
+  type OrderData,
 } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { useSession } from "./Session";
@@ -63,6 +66,13 @@ export interface Account {
   trader?: Venue;
   program: PropChallenge;
   oneClick: boolean;
+  /** Orders are signed in the wallet's own window, which a browser opens once per click. */
+  separate: boolean;
+  /** Entries that left the book without a fill while this page was open. */
+  dropped: OrderData[];
+  forgetDropped(): void;
+  /** Cancel an order; true if the cancel waits for the account to catch up. */
+  cancel(order: number): Promise<boolean>;
   /** This page catches the account up by itself, with a key that signs without asking. */
   helps: boolean;
   /** An action is running or its outcome is still unknown: wait. */
@@ -90,6 +100,7 @@ export function useAccount(challengeId: bigint): Account {
   const [busy, setBusy] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [lastTx, setLastTx] = useState<string>();
+  const [dropped, setDropped] = useState<OrderData[]>([]);
   const [pendingTx, setPendingTx] = useState<{ hash: string; since: number }>();
   /** This browser's one-click key for the account. */
   const [session, setSession] = useState<Signer>();
@@ -109,6 +120,9 @@ export function useAccount(challengeId: bigint): Account {
   const account = live?.challenge.account;
 
   // ---------- reading ----------
+  /** Orders this page cancelled: their end is no news. */
+  const cancelled = useRef(new Set<number>());
+  const before = useRef<{ account: bigint; state: AccountState } | undefined>(undefined);
   const setupRef = useRef<(AccountSetup & { account: bigint }) | undefined>(undefined);
   const refresh = useCallback(async () => {
     const challenge = await program.challenge(challengeId);
@@ -129,6 +143,11 @@ export function useAccount(challengeId: bigint): Account {
     const oracle = new Oracle(network, s.info.oracle);
     const held = [...new Set(view.state.positions.map((p) => p.market))];
     const prices = await Promise.all(held.map((m) => oracle.priceAt(s.info.markets[m]!.asset, view.state.cursor)));
+    const old = before.current?.account === id ? before.current.state : undefined;
+    const gone = old ? vanished(old, view.state).filter((o) => !cancelled.current.has(o.id)) : [];
+    if (gone.length) setDropped((d) => [...d, ...gone]);
+    if (before.current?.account !== id) cancelled.current.clear();
+    before.current = { account: id, state: view.state };
     setLive({ view, stored, delegate, evaluation, challenge, marks: new Map(held.map((m, i) => [m, prices[i]])) });
   }, [program, reader, network, challengeId]);
 
@@ -206,6 +225,17 @@ export function useAccount(challengeId: bigint): Account {
     return new Venue(network, contracts.venue.id, by);
   }, [mine, oneClick, session, signer, network, contracts]);
 
+  const separate = !!connection?.wallet.popup && !oneClick;
+  const forgetDropped = useCallback(() => setDropped([]), []);
+  const cancel = useCallback(
+    async (order: number) => {
+      const queued = await trader!.cancel(account!, order);
+      cancelled.current.add(order);
+      return queued;
+    },
+    [trader, account],
+  );
+
   const setOneClick = useCallback(
     (on: boolean) =>
       act(on ? "Turning one-click trading on…" : "Turning one-click trading off…", async () => {
@@ -270,5 +300,16 @@ export function useAccount(challengeId: bigint): Account {
     [act, advance, signer, owner],
   );
 
-  return { id: challengeId, setup, live, fresh, mine, trader, program, oneClick, helps: !!helper, locked, busy, notice, error, loadError, lastTx, act, setOneClick, catchUp };
+  return { id: challengeId, setup, live, fresh, mine, trader, program, oneClick, separate, dropped, forgetDropped, cancel, helps: !!helper, locked, busy, notice, error, loadError, lastTx, act, setOneClick, catchUp };
+}
+
+/**
+ * Entries in `old` that neither wait nor opened a position in `now`. When a
+ * position closed in between, a fill may have come and gone: then nothing is
+ * claimed.
+ */
+function vanished(old: AccountState, now: AccountState): OrderData[] {
+  if (now.status === Status.Halted || now.balance !== old.balance) return [];
+  const here = new Set([...now.orders.map((o) => o.id), ...now.positions.map((p) => p.id)]);
+  return old.orders.filter((o) => o.req.tag !== "Close" && o.req.tag !== "Brackets" && o.cancel_from === U64_MAX && !here.has(o.id));
 }

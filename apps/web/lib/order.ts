@@ -1,0 +1,156 @@
+// What the order form checks before anything is signed. The engine fills a
+// limit at exactly its price and accepts a stop loss on the wrong side of the
+// market, so mistakes here would cost the account money.
+
+import { Side, U64_MAX, toUnits, type AccountInfo, type AccountState } from "@orbitprop/sdk";
+import { price, tokens } from "./format.ts";
+
+export type Kind = "market" | "limit" | "stop";
+
+export interface Read {
+  value?: bigint;
+  problem?: string;
+}
+
+/**
+ * A number as a person types it: "1250.5" or "1,250.50". A comma counts only
+ * between thousands, so that "0,23" is never read as 23. Empty text has
+ * neither a value nor a problem.
+ */
+export function readNumber(text: string, decimals: number): Read {
+  const t = text.trim();
+  if (!t) return {};
+  const plain = /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t) ? t.replaceAll(",", "") : t;
+  if (!/^\d+(\.\d+)?$/.test(plain)) return { problem: "Use a point for decimals, and commas only between thousands: 1,250.50." };
+  if ((plain.split(".")[1]?.length ?? 0) > decimals) return { problem: `Use at most ${decimals} decimals.` };
+  const value = toUnits(plain, decimals);
+  return value > 0n ? { value } : { problem: "Enter a number above zero." };
+}
+
+/** Exit prices that make sense for a position that is (or will be) worth `at`. */
+export function checkExits(side: Side, sl: Read, tp: Read, at: bigint | undefined, atName: string, decimals: number) {
+  const long = side === Side.Long;
+  const name = long ? "long" : "short";
+  const out: { stopLoss?: string; takeProfit?: string } = { stopLoss: sl.problem, takeProfit: tp.problem };
+  if (at !== undefined) {
+    const shown = price(at, decimals);
+    if (sl.value !== undefined && (long ? sl.value >= at : sl.value <= at)) {
+      out.stopLoss = `A ${name}’s stop loss goes ${long ? "below" : "above"} ${atName}, ${shown}.`;
+    }
+    if (tp.value !== undefined && (long ? tp.value <= at : tp.value >= at)) {
+      out.takeProfit = `A ${name}’s take profit goes ${long ? "above" : "below"} ${atName}, ${shown}.`;
+    }
+  } else if (sl.value !== undefined && tp.value !== undefined && (long ? sl.value >= tp.value : sl.value <= tp.value)) {
+    out.stopLoss = `A ${name}’s stop loss goes ${long ? "below" : "above"} its take profit.`;
+  }
+  return out;
+}
+
+export interface Draft {
+  side: Side;
+  kind: Kind;
+  size: string;
+  trigger: string;
+  stopLoss: string;
+  takeProfit: string;
+}
+
+export interface Market {
+  decimals: number;
+  leverage: number;
+  feePpm: number;
+  /** Newest price on screen. */
+  last?: bigint;
+  /** Margin not used by open positions. */
+  free: bigint;
+}
+
+export interface Checked {
+  notional?: bigint;
+  level?: bigint;
+  stopLoss?: bigint;
+  takeProfit?: bigint;
+  margin: bigint;
+  fee: bigint;
+  /** Loss if the stop loss fills at its price, before fees. */
+  risk?: bigint;
+  /** Per field, why the order cannot be sent. */
+  problems: { size?: string; trigger?: string; stopLoss?: string; takeProfit?: string };
+  /** Everything needed is there and nothing is wrong. */
+  ok: boolean;
+}
+
+export function checkOrder(d: Draft, m: Market): Checked {
+  const size = readNumber(d.size, 7);
+  const trigger: Read = d.kind === "market" ? {} : readNumber(d.trigger, m.decimals);
+  const sl = readNumber(d.stopLoss, m.decimals);
+  const tp = readNumber(d.takeProfit, m.decimals);
+  const long = d.side === Side.Long;
+  const level = trigger.value;
+  const problems: Checked["problems"] = { size: size.problem, trigger: trigger.problem };
+
+  if (level !== undefined && m.last !== undefined) {
+    const last = price(m.last, m.decimals);
+    if (d.kind === "limit" && (long ? level > m.last : level < m.last)) {
+      problems.trigger = `A limit fills at exactly its price, and yours is worse than the last one, ${last}. Use a market order.`;
+    }
+    if (d.kind === "stop" && (long ? level <= m.last : level >= m.last)) {
+      problems.trigger = `A stop to ${long ? "buy" : "sell"} goes ${long ? "above" : "below"} the last price, ${last}.`;
+    }
+  }
+  const at = d.kind === "market" ? m.last : level;
+  Object.assign(problems, checkExits(d.side, sl, tp, at, d.kind === "market" ? "the last price" : `your ${d.kind} price`, m.decimals));
+
+  const lev = BigInt(m.leverage);
+  const notional = size.value;
+  const margin = notional === undefined ? 0n : (notional + lev - 1n) / lev;
+  const fee = notional === undefined ? 0n : feeOf(notional, m.feePpm);
+  if (notional !== undefined && margin + fee > m.free) problems.size = `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`;
+
+  const move = at !== undefined && sl.value !== undefined && !problems.stopLoss ? (long ? at - sl.value : sl.value - at) : undefined;
+  const clean = !problems.size && !problems.trigger && !problems.stopLoss && !problems.takeProfit;
+  return {
+    notional,
+    level,
+    stopLoss: sl.value,
+    takeProfit: tp.value,
+    margin,
+    fee,
+    risk: move !== undefined && notional !== undefined && at ? (notional * move) / at : undefined,
+    problems,
+    ok: clean && notional !== undefined && (d.kind === "market" || level !== undefined),
+  };
+}
+
+const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) + 999_999n) / 1_000_000n;
+
+/** A price move against the open positions that the largest size leaves room for: 0.5 %. */
+const CUSHION_BPS = 50n;
+
+/**
+ * Margin free now, and the largest size that should still fit at the next
+ * price: it leaves room for the entries already waiting and for a small move
+ * against the open positions. The engine cancels an entry it has no margin for.
+ */
+export function roomFor(
+  market: number,
+  info: Pick<AccountInfo, "markets" | "limits">,
+  state: Pick<AccountState, "orders" | "positions">,
+  equity: bigint,
+  usedMargin: bigint,
+): { free: bigint; most: bigint } {
+  const ppm = info.limits.fee_ppm;
+  const free = equity > usedMargin ? equity - usedMargin : 0n;
+  let kept = 0n;
+  for (const p of state.positions) kept += (p.notional * CUSHION_BPS) / 10_000n;
+  for (const o of state.orders) {
+    if (o.cancel_from !== U64_MAX) continue;
+    if (o.req.tag !== "Open" && o.req.tag !== "Limit" && o.req.tag !== "Stop") continue;
+    const { market: m, notional } = o.req.values[0];
+    const lev = BigInt(info.markets[m]!.leverage);
+    kept += (notional + lev - 1n) / lev + feeOf(notional, ppm);
+  }
+  const spare = free > kept ? free - kept : 0n;
+  const lev = BigInt(info.markets[market]!.leverage);
+  return { free, most: (spare * lev * 1_000_000n) / (1_000_000n + BigInt(ppm) * lev) };
+}

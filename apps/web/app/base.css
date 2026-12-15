@@ -332,6 +332,12 @@ h2 {
   font-stretch: 85%;
   color: var(--soft);
 }
+.seg input:disabled {
+  cursor: default;
+}
+.seg input:disabled + span {
+  opacity: 0.45;
+}
 .seg label:hover span {
   color: var(--text);
 }

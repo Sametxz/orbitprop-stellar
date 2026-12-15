@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { Stage, type Product } from "@orbitprop/sdk";
+import { useEffect, useState } from "react";
+import { Side, Stage, type OrderData, type Product } from "@orbitprop/sdk";
 import { assetName, displayName, percent } from "@/lib/catalog";
 import { assetLabel, clock, dateTime, price, short, signed, tokens } from "@/lib/format";
 import { STAGES, standing } from "@/lib/standing";
@@ -13,7 +13,7 @@ import { useSession } from "./Session";
 import { Ticket } from "./Ticket";
 import { Track } from "./Track";
 import { Figure, TxLink } from "./ui";
-import { useAccount, type Account, type AccountLive } from "./useAccount";
+import { useAccount, type Account, type AccountLive, type AccountSetup } from "./useAccount";
 
 const TABS = ["Positions", "Orders", "History"] as const;
 
@@ -93,6 +93,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
                 <p className="last">
                   <b>{last ? price(last.price, setup.decimals) : "–"}</b>
                   <span className="soft small">{last ? `at ${clock(last.tick)}` : (priceError ?? "reading prices…")}</span>
+                  {last && !failed && <NextPrice last={last.tick} resolution={setup.info.resolution} lag={setup.info.finality_lag} asOf={view.as_of} />}
                 </p>
               </div>
               <PriceChart setup={setup} live={live} market={market} points={points} />
@@ -144,6 +145,15 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
           </p>
 
           <div aria-live="polite" className="messages">
+            {a.dropped.length > 0 && (
+              <p className="note bad">
+                {a.dropped.map((o) => entryName(o, setup)).join(", ")}: cancelled without a fill. There was not enough free margin, or no price came in
+                time. The history says which, once it is on chain.{" "}
+                <button type="button" className="link inline" onClick={a.forgetDropped}>
+                  Dismiss
+                </button>
+              </p>
+            )}
             {a.busy && <p className="note">{a.busy}</p>}
             {a.notice && (
               <p className="note">
@@ -257,10 +267,12 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
           </Link>
           {!actions.includes("claim") && (
             <p className="soft">
-              {waits.length > 0
+              {c.reserved === 0n
+                ? `${a.mine ? "You have" : "The trader has"} received the most this challenge can pay.`
+                : waits.length > 0
                 ? `${a.mine ? "You" : "The trader"} can claim once ${list(waits)}.`
                 : owed === 0n
-                  ? `${a.mine ? "You earn" : "The trader earns"} ${percent(product.rules.split_bps)} of profit above ${tokens(s.start + (s.start * BigInt(product.rules.buffer_bps)) / 10_000n)}.`
+                  ? `${a.mine ? "You earn" : "The trader earns"} ${percent(product.rules.split_bps)} of simulated profit above a balance of ${tokens(s.start + (s.start * BigInt(product.rules.buffer_bps)) / 10_000n)}, up to the ${tokens(c.reserved)} ${asset} still reserved.`
                   : "The account is catching up with the latest prices."}
             </p>
           )}
@@ -302,6 +314,31 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
         </p>
       )}
     </div>
+  );
+}
+
+function entryName(o: OrderData, setup: AccountSetup): string {
+  if (o.req.tag === "Close" || o.req.tag === "Brackets") return `Order #${o.id}`;
+  const r = o.req.values[0];
+  return `${assetLabel(setup.info.markets[r.market]!.asset)} ${r.side === Side.Long ? "long" : "short"} #${o.id}`;
+}
+
+/** Time until the venue can use the next price: its tick, plus the wait until it is final. */
+function NextPrice({ last, resolution, lag, asOf }: { last: bigint; resolution: bigint; lag: bigint; asOf: bigint }) {
+  const [now, setNow] = useState(Number(asOf));
+  useEffect(() => {
+    // Chain time now: the last reading, plus what this clock says has passed since.
+    const at = Date.now();
+    const tick = () => setNow(Number(asOf) + Math.floor((Date.now() - at) / 1000));
+    tick();
+    const t = setInterval(tick, 1000);
+    return () => clearInterval(t);
+  }, [asOf]);
+  const left = Number(last + resolution + lag) - now;
+  return (
+    <span className="soft small next">
+      {left > 0 ? `next counts in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "next one due"}
+    </span>
   );
 }
 

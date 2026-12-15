@@ -1,16 +1,23 @@
 "use client";
 
-import { useState } from "react";
-import { Side, toUnits, type Brackets, type Placed } from "@orbitprop/sdk";
+import { useEffect, useState, type ReactNode } from "react";
+import { Side, type Brackets, type Placed } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { assetLabel, clock, price, tokens } from "@/lib/format";
+import { checkOrder, roomFor, type Kind } from "@/lib/order";
 import type { Account, AccountLive, AccountSetup } from "./useAccount";
 
-type Kind = "market" | "limit" | "stop";
 const KINDS: Record<Kind, string> = { market: "Market", limit: "Limit", stop: "Stop" };
 const FRACTIONS = [10, 25, 50, 100];
 
-/** The order form. `last` is the newest price on the chart, for estimates. */
+/** Exits chosen with an entry that still need a signature of their own. */
+interface Pending {
+  order: number;
+  exits: Brackets;
+  names: string;
+}
+
+/** The order form. `last` is the newest price on the chart. */
 export function Ticket(props: { a: Account; setup: AccountSetup; live: AccountLive; market: number; last?: bigint }) {
   const { a, setup, live, market, last } = props;
   const { info, decimals } = setup;
@@ -19,53 +26,65 @@ export function Ticket(props: { a: Account; setup: AccountSetup; live: AccountLi
   const [kind, setKind] = useState<Kind>("market");
   const [size, setSize] = useState("");
   const [trigger, setTrigger] = useState("");
-  const [sl, setSl] = useState("");
-  const [tp, setTp] = useState("");
+  const [stopLoss, setStopLoss] = useState("");
+  const [takeProfit, setTakeProfit] = useState("");
+  const [pending, setPending] = useState<Pending>();
+
+  // One market's prices mean nothing on another.
+  useEffect(() => {
+    setTrigger("");
+    setStopLoss("");
+    setTakeProfit("");
+  }, [market]);
 
   const spec = info.markets[market]!;
   const name = assetLabel(spec.asset);
-  const equity = live.view.equity ?? s.balance;
-  const freeMargin = equity > live.view.used_margin ? equity - live.view.used_margin : 0n;
-  const fee = BigInt(info.limits.fee_ppm);
-  const lev = BigInt(spec.leverage);
-  // Size whose margin and fee use all the free margin.
-  const most = (freeMargin * lev * 1_000_000n) / (1_000_000n + fee * lev);
-  const notional = read(size, 7);
-  const margin = notional === undefined ? undefined : (notional + lev - 1n) / lev;
-  const cost = notional === undefined ? undefined : (notional * fee + 999_999n) / 1_000_000n;
+  const { free, most } = roomFor(market, info, s, live.view.equity ?? s.balance, live.view.used_margin);
+  const c = checkOrder(
+    { side, kind, size, trigger, stopLoss, takeProfit },
+    { decimals, leverage: spec.leverage, feePpm: info.limits.fee_ppm, last, free },
+  );
   const full = s.positions.length >= info.limits.max_positions;
-  const level = read(trigger, decimals);
-  const ref = kind === "market" ? last : level;
+  const tight = !c.problems.size && c.notional !== undefined && c.notional > most;
+
+  const setExits = async (p: Pending) => {
+    const r = await a.trader!.setBrackets(live.challenge.account, p.order, p.exits);
+    setPending(undefined);
+    return r.queued ? "Queued while the account catches up." : `Order #${p.order} has its ${p.names}, from the ${clock(r.activeFrom)} price on.`;
+  };
 
   async function place(): Promise<string> {
     const venue = a.trader!;
     const account = live.challenge.account;
-    if (!notional) throw new Error("Enter a size.");
-    if (kind !== "market" && !level) throw new Error(`Enter the ${kind} price.`);
-    const b: Brackets = { stopLoss: sl.trim() ? toUnits(sl.trim(), decimals) : undefined, takeProfit: tp.trim() ? toUnits(tp.trim(), decimals) : undefined };
-    const o = { market, side, notional };
+    if (!c.ok) throw new Error("Check the order first.");
+    const o = { market, side, notional: c.notional! };
+    const exits: Brackets = { stopLoss: c.stopLoss, takeProfit: c.takeProfit };
+    const names = [c.stopLoss && "stop loss", c.takeProfit && "take profit"].filter(Boolean).join(" and ");
     const placed: Placed =
       kind === "market"
         ? await venue.openMarket(account, o)
         : kind === "limit"
-          ? await venue.openLimit(account, { ...o, price: level! })
-          : await venue.openStop(account, { ...o, price: level! });
+          ? await venue.openLimit(account, { ...o, price: c.level! })
+          : await venue.openStop(account, { ...o, price: c.level! });
     const from = clock(placed.activeFrom);
     const when =
-      kind === "market"
-        ? `It fills at the ${from} price, as soon as that is final.`
-        : `It waits for ${price(level!, decimals)}, starting with the ${from} price.`;
-    const exits = [b.stopLoss !== undefined && "stop loss", b.takeProfit !== undefined && "take profit"].filter(Boolean).join(" and ");
+      kind === "market" ? `It fills at the ${from} price, as soon as that is final.` : `It waits for ${price(c.level!, decimals)}, starting with the ${from} price.`;
     setSize("");
-    setSl("");
-    setTp("");
-    if (placed.queued) return `Order queued while the account catches up. ${when}${exits ? ` Set its ${exits} once it shows.` : ""}`;
-    if (!exits) return `Order #${placed.order} placed. ${when}`;
+    setStopLoss("");
+    setTakeProfit("");
+    if (placed.queued) return `Order queued while the account catches up. ${when}${names ? ` It has no ${names} yet: set it under Positions once it fills.` : ""}`;
+    if (!names) return `Order #${placed.order} placed. ${when}`;
+    const next = { order: placed.order, exits, names };
+    if (a.separate) {
+      setPending(next);
+      return `Order #${placed.order} placed. ${when} It still needs its ${names}.`;
+    }
     try {
-      await venue.setBrackets(account, placed.order, b);
-      return `Order #${placed.order} placed with its ${exits}. ${when}`;
+      await setExits(next);
+      return `Order #${placed.order} placed with its ${names}. ${when}`;
     } catch (e) {
-      return `Order #${placed.order} placed, but its ${exits} could not be set: ${errorText(e)} ${when}`;
+      setPending(next);
+      return `Order #${placed.order} placed, but not its ${names}: ${errorText(e)} ${when}`;
     }
   }
 
@@ -78,6 +97,19 @@ export function Ticket(props: { a: Account; setup: AccountSetup; live: AccountLi
       }}
     >
       <h2 className="sr">New order</h2>
+      {pending && (
+        <div className="unset" role="status">
+          <p>
+            Order #{pending.order} has no {pending.names} yet.
+          </p>
+          <button type="button" className="btn" disabled={a.locked} onClick={() => void a.act(`Setting the ${pending.names}…`, () => setExits(pending))}>
+            Set the {pending.names}
+          </button>
+          <button type="button" className="link" disabled={a.locked} onClick={() => setPending(undefined)}>
+            Leave it without
+          </button>
+        </div>
+      )}
       <fieldset className="sides">
         <legend className="sr">Direction</legend>
         {([Side.Long, Side.Short] as const).map((v) => (
@@ -98,10 +130,7 @@ export function Ticket(props: { a: Account; setup: AccountSetup; live: AccountLi
           ))}
         </div>
       </fieldset>
-      <label className="field">
-        Size, {name} exposure
-        <input inputMode="decimal" autoComplete="off" value={size} placeholder="0" onChange={(e) => setSize(e.target.value)} />
-      </label>
+      <NumberField label={`Size, ${name} exposure`} value={size} placeholder="0" problem={c.problems.size} onChange={setSize} />
       <div className="quick" role="group" aria-label="Share of the largest size">
         {FRACTIONS.map((f) => (
           <button key={f} type="button" onClick={() => setSize(tokens((most * BigInt(f)) / 100n, f === 100 ? 0 : 2).replaceAll(",", ""))}>
@@ -110,77 +139,92 @@ export function Ticket(props: { a: Account; setup: AccountSetup; live: AccountLi
         ))}
       </div>
       {kind !== "market" && (
-        <label className="field">
-          {KINDS[kind]} price
-          <input
-            inputMode="decimal"
-            autoComplete="off"
-            value={trigger}
-            placeholder={last === undefined ? "" : price(last, decimals)}
-            onChange={(e) => setTrigger(e.target.value)}
-          />
-        </label>
+        <NumberField
+          label={`${KINDS[kind]} price`}
+          value={trigger}
+          placeholder={last === undefined ? "" : price(last, decimals)}
+          problem={c.problems.trigger}
+          onChange={setTrigger}
+        />
       )}
       <div className="pair-fields">
-        <label className="field">
-          Stop loss
-          <input inputMode="decimal" autoComplete="off" value={sl} placeholder="none" onChange={(e) => setSl(e.target.value)} />
-        </label>
-        <label className="field">
-          Take profit
-          <input inputMode="decimal" autoComplete="off" value={tp} placeholder="none" onChange={(e) => setTp(e.target.value)} />
-        </label>
+        <NumberField label="Stop loss" value={stopLoss} placeholder="none" onChange={setStopLoss} invalid={!!c.problems.stopLoss} />
+        <NumberField label="Take profit" value={takeProfit} placeholder="none" onChange={setTakeProfit} invalid={!!c.problems.takeProfit} />
       </div>
+      <Problem>{c.problems.stopLoss ?? c.problems.takeProfit}</Problem>
       <dl className="estimate">
         <div>
           <dt>Margin, 1:{spec.leverage}</dt>
           <dd>
-            {margin === undefined ? "0" : tokens(margin)} of {tokens(freeMargin)}
+            {tokens(c.margin)} of {tokens(free)}
           </dd>
         </div>
         <div>
           <dt>Fee per fill</dt>
-          <dd>{cost === undefined ? "0" : tokens(cost)}</dd>
+          <dd>{tokens(c.fee)}</dd>
         </div>
-        {notional !== undefined && ref !== undefined && sl.trim() && (
+        {c.risk !== undefined && (
           <div>
             <dt>Loss at the stop</dt>
-            <dd>{lossAt(side, notional, ref, read(sl, decimals))}</dd>
+            <dd>about {tokens(c.risk)}</dd>
           </div>
         )}
       </dl>
-      <button type="submit" className="btn" disabled={a.locked || full || !notional || (margin ?? 0n) + (cost ?? 0n) > freeMargin}>
+      <button type="submit" className="btn" disabled={a.locked || full || !c.ok}>
         {side === Side.Long ? "Buy" : "Sell"} {name}
         {kind === "market" ? "" : ` at ${kind}`}
       </button>
       <p className="small soft">
         {full
           ? `All ${info.limits.max_positions} positions are in use.`
-          : notional && (margin ?? 0n) + (cost ?? 0n) > freeMargin
-            ? `The largest size right now is ${tokens(most, 0)}.`
+          : tight
+            ? `Above ${tokens(most, 0)} it may be cancelled: prices can move before it fills, and waiting orders need margin too.`
             : kind === "market"
-              ? `Fills at the next price, not at the one on screen.`
-              : kind === "limit"
-                ? "Fills at exactly your price, once the market reaches it."
-                : "Fills at the first price past yours."}
+              ? "Fills at the next price, not at the one on screen."
+              : c.level !== undefined && !c.problems.trigger
+                ? kind === "limit"
+                  ? `Fills at exactly ${price(c.level, decimals)}, once the market reaches it.`
+                  : `Fills at the first price at or past ${price(c.level, decimals)}.`
+                : kind === "limit"
+                  ? "Fills at exactly your price, once the market reaches it."
+                  : "Fills at the first price past yours."}
       </p>
+      {a.separate && (stopLoss || takeProfit) && (
+        <p className="small soft">Your wallet signs in its own window, so the stop loss and take profit take a second click.</p>
+      )}
     </form>
   );
 }
 
-function read(text: string, decimals: number): bigint | undefined {
-  const t = text.trim().replaceAll(",", "");
-  if (!t) return undefined;
-  try {
-    const v = toUnits(t, decimals);
-    return v > 0n ? v : undefined;
-  } catch {
-    return undefined;
-  }
+export function NumberField(props: {
+  label: string;
+  value: string;
+  placeholder: string;
+  problem?: string;
+  /** Marks the field when its problem is shown elsewhere. */
+  invalid?: boolean;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <>
+      <label className="field">
+        {props.label}
+        <input
+          inputMode="decimal"
+          autoComplete="off"
+          value={props.value}
+          placeholder={props.placeholder}
+          aria-invalid={!!props.problem || props.invalid || undefined}
+          onChange={(e) => props.onChange(e.target.value)}
+        />
+      </label>
+      <Problem>{props.problem}</Problem>
+    </>
+  );
 }
 
-function lossAt(side: Side, notional: bigint, entry: bigint, stop: bigint | undefined): string {
-  if (!stop) return "–";
-  const move = side === Side.Long ? entry - stop : stop - entry;
-  return move <= 0n ? "on the wrong side" : `about ${tokens((notional * move) / entry)}`;
-}
+const Problem = ({ children }: { children?: ReactNode }) => (
+  <p className="problem" aria-live="polite">
+    {children}
+  </p>
+);

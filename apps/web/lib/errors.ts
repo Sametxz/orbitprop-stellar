@@ -28,7 +28,8 @@ const TEXT: Record<string, string> = {
   "payment:PriceMoved": "The price moved past your limit, so nothing was spent. Try again at the new price.",
   "payment:NotEnoughXlm": "Not enough XLM for this purchase.",
   "payment:Unfunded": "This address has no XLM yet.",
-  "payment:Expired": "It was signed too late, so nothing was sent. Try again.",
+  "payment:Expired": "It did not reach the network in time, so nothing was spent. Try again.",
+  "prop_challenge:Expired": "The purchase did not reach the network in time, so nothing was bought. Try again.",
   "payment:StaleAccount": "Another transaction from your address went first. Try again.",
   "wallet:WrongSignature": "The wallet signed with another account or for another network. Check both in the wallet and try again.",
 };

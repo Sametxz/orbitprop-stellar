@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Side, accountHistory, balanceCurve, tradeStats, type AccountHistory, type Trade } from "@orbitprop/sdk";
+import { OrbitError, Side, accountHistory, balanceCurve, tradeStats, type AccountHistory, type Trade, type Unfilled } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { assetLabel, dateTime, price, signed, tokens } from "@/lib/format";
 import { useSession } from "./Session";
@@ -40,10 +40,12 @@ export function History({ account, setup, version }: { account: bigint; setup: A
   const partial = !h.complete && (
     <p className="soft small nothing">The public RPC keeps about a week of events, so older trades are not listed here. The balance is always complete.</p>
   );
+  const unfilled = h.unfilled.length > 0 && <UnfilledOrders h={h} setup={setup} />;
   if (h.trades.length === 0) {
     return (
       <>
         <p className="soft nothing">No closed trade{h.complete ? "" : " in the last week"}.</p>
+        {unfilled}
         {partial}
       </>
     );
@@ -112,8 +114,37 @@ export function History({ account, setup, version }: { account: bigint; setup: A
           </tbody>
         </table>
       </div>
+      {unfilled}
       {partial}
     </>
+  );
+}
+
+/** Entries that were cancelled without a fill, and why. */
+function UnfilledOrders({ h, setup }: { h: AccountHistory; setup: AccountSetup }) {
+  const { network } = useSession();
+  const name = (u: Unfilled) => {
+    if (u.req?.tag !== "Open" && u.req?.tag !== "Limit" && u.req?.tag !== "Stop") return u.order ? `Order #${u.order}` : "Queued request";
+    const r = u.req.values[0];
+    return `${assetLabel(setup.info.markets[r.market]!.asset)} ${r.side === Side.Long ? "long" : "short"}, ${tokens(r.notional)}`;
+  };
+  return (
+    <div className="unfilled">
+      <h3>Orders that did not fill</h3>
+      <ul>
+        {[...h.unfilled].reverse().map((u, i) => (
+          <li key={i}>
+            <b>{name(u)}</b>{" "}
+            {u.reason === "margin"
+              ? "was cancelled: not enough free margin, or no free position, when it would have filled."
+              : u.reason === "no-price"
+                ? "was cancelled: no price arrived in time."
+                : `was refused. ${errorText(new OrbitError("venue", u.reason))}`}{" "}
+            <span className="soft">{dateTime(u.at)}</span> <TxLink network={network} hash={u.txHash} />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
