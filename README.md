@@ -25,6 +25,7 @@ pnpm i
 pnpm demo                 # ~1.5 min: a fresh friendbot key buys a sprint challenge and trades a full loop on testnet
 pnpm demo -- --standard   # adds the Reflector-priced product (5-minute ticks, about 10 more minutes)
 pnpm showcase             # ~15 min: a sprint challenge from purchase to an on-chain payout
+pnpm proofs               # ~2 min: cheat attempts put on chain (see below)
 ```
 
 `pnpm showcase` takes a fresh key through phase 1, phase 2 and a funded
@@ -90,6 +91,18 @@ One `pnpm showcase` run (15 Dec 2026, 13 minutes), the first payout:
 - progress to phase 2: [`8957e8ec80…`](https://stellar.expert/explorer/testnet/tx/8957e8ec80250e7aa5acf415aa4bbc482578fb46a1b31fd8303414ffde9daab5); to funded: [`c178ec7224…`](https://stellar.expert/explorer/testnet/tx/c178ec72244ef8fa83be87ca0b5b7676302d8e77a8a23fba6fa14abf6f0438f1)
 - claim, 8 XLM paid from the vault: [`8e3833125a…`](https://stellar.expert/explorer/testnet/tx/8e3833125af16503382ca73d891627a0a3bfeeca244cf85c6c12563d54b13fa3)
 - The SDK verifier finds both accounts (7 and 8) clean: 4 fills each, every one at its rule's price.
+
+`pnpm proofs` (15 Dec 2026) tries what should not work, with fresh keys,
+and puts each refusal on chain as a failed transaction; `/verify` lists them
+and re-checks their status:
+- an order placed at 15:25:18 could not use the 15:25:10 price; it filled at
+  the next tick's price: [`231dd1c6b0…`](https://stellar.expert/explorer/testnet/tx/231dd1c6b0664c721029fa5ad57b42d88ac7d4f0aa7354e6e7703a482a423370)
+- a stranger may advance the account ([`9eedc6d1aa…`](https://stellar.expert/explorer/testnet/tx/9eedc6d1aa2eb5dd399db95c7b568f8037397f0b327a0abc64faa6dbcec16f77)) but not cancel
+  its order: refused with `NotOwner`, [`14ecfc6c36…`](https://stellar.expert/explorer/testnet/tx/14ecfc6c36ca876fbfdfdc71e4a815a69daaf1f418118d3b190962403f0b436b)
+- an AI agent's delegate key places orders ([`278f34c49c…`](https://stellar.expert/explorer/testnet/tx/278f34c49cc92be5a9fd3341d23980763e573056a414d812efae9dc8fc5bcd78)) but cannot
+  extend its own access: refused for want of the trader's signature, [`8df9a8b7ea…`](https://stellar.expert/explorer/testnet/tx/8df9a8b7ea82965d25dd069aad56786fb718b319ac277667fc722afe1c5a8785)
+- the program's admin cannot withdraw funds reserved for payouts: refused
+  with `InsufficientFree`, [`045c6ccf21…`](https://stellar.expert/explorer/testnet/tx/045c6ccf2117ce479267137cddd5f196f74255897665d28a6870c647fdd29a06)
 
 Security model and known limits: [SECURITY.md](SECURITY.md).
 

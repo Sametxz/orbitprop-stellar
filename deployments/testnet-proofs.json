@@ -1,0 +1,68 @@
+{
+  "network": "testnet",
+  "ranAt": "2026-12-15T15:27:01.389Z",
+  "venue": "CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7",
+  "program": "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT",
+  "challenge": "9",
+  "account": "9",
+  "trader": "GCSFAPPLUNGX5Y2IQSSKT7M2DFSK2LNVASA2WTNX2ZOJ5FMQLR7PNHIA",
+  "verified": "verifyAccount: 2 fills, 0 problems, 0 unverified",
+  "attempts": [
+    {
+      "id": "no-known-price",
+      "allowed": true,
+      "who": "The trader",
+      "tried": "placed a market order",
+      "outcome": "placed in the ledger closed at 2026-12-15T15:25:18Z, when the newest price was the 2026-12-15T15:25:10Z tick; it was active only from the next tick, 2026-12-15T15:25:20Z, and filled at that tick's price (entry = tick price)",
+      "tx": "231dd1c6b0664c721029fa5ad57b42d88ac7d4f0aa7354e6e7703a482a423370"
+    },
+    {
+      "id": "stranger-advance",
+      "allowed": true,
+      "who": "A stranger",
+      "tried": "advanced the trader's account",
+      "outcome": "succeeded: 1 tick(s) processed, cursor 2026-12-15T15:25:40Z; anyone may advance, and the outcome is the same whoever does (path_independence)",
+      "tx": "9eedc6d1aa2eb5dd399db95c7b568f8037397f0b327a0abc64faa6dbcec16f77"
+    },
+    {
+      "id": "stranger-cancel",
+      "allowed": false,
+      "who": "A stranger",
+      "tried": "tried to cancel the trader's order",
+      "outcome": "refused on chain: Error(Contract, #3) (venue error NotOwner)",
+      "tx": "14ecfc6c36ca876fbfdfdc71e4a815a69daaf1f418118d3b190962403f0b436b"
+    },
+    {
+      "id": "delegate-set",
+      "allowed": true,
+      "who": "The trader",
+      "tried": "gave an agent's key access until ledger 6266940 (about 3 hours)",
+      "outcome": "succeeded",
+      "tx": "8a87490c28fc940694a1b374b970405225fdd8aaf09ffde79a5fb9802783a7fb"
+    },
+    {
+      "id": "delegate-order",
+      "allowed": true,
+      "who": "The agent's key",
+      "tried": "placed a limit order on the trader's account",
+      "outcome": "succeeded (order 3)",
+      "tx": "278f34c49cc92be5a9fd3341d23980763e573056a414d812efae9dc8fc5bcd78"
+    },
+    {
+      "id": "delegate-takeover",
+      "allowed": false,
+      "who": "The agent's key",
+      "tried": "tried to extend its own access by calling set_delegate in the trader's name",
+      "outcome": "refused on chain: Error(Auth, InvalidAction) (the trader's signature is required)",
+      "tx": "8df9a8b7ea82965d25dd069aad56786fb718b319ac277667fc722afe1c5a8785"
+    },
+    {
+      "id": "admin-reserved",
+      "allowed": false,
+      "who": "The program's admin",
+      "tried": "tried to withdraw 1 XLM more than the vault's free funds (61990 XLM free, 32 XLM reserved for payouts)",
+      "outcome": "refused on chain: Error(Contract, #6) (prop_challenge error InsufficientFree)",
+      "tx": "045c6ccf2117ce479267137cddd5f196f74255897665d28a6870c647fdd29a06"
+    }
+  ]
+}

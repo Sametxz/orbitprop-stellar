@@ -62,6 +62,31 @@ export function parseDeployment(json: unknown, network: Network): Deployment {
 /** Longest one RPC request may take; without it a hung connection waits forever. */
 export const RPC_TIMEOUT_MS = 20_000;
 
+/** One attempt recorded by scripts/proofs.mjs. */
+export interface ProofAttempt {
+  id: string;
+  /** Whether the contracts are meant to let it through. */
+  allowed: boolean;
+  who: string;
+  tried: string;
+  outcome: string;
+  /** Transaction hash. */
+  tx: string;
+}
+
+/** deployments/<network>-proofs.json: cheat attempts put on chain by scripts/proofs.mjs. */
+export interface Proofs {
+  network: string;
+  ranAt: string;
+  venue: string;
+  program: string;
+  challenge: string;
+  account: string;
+  trader: string;
+  verified: string;
+  attempts: ProofAttempt[];
+}
+
 /** Ledgers an RPC may trail the most advanced one answering and still be chosen. */
 export const RPC_MAX_LAG_LEDGERS = 5;
 

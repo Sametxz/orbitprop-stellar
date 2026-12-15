@@ -1,4 +1,5 @@
 import { Verify } from "@/components/Verify";
+import { loadProofs } from "@orbitprop/sdk/node";
 import { liveConfig } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
@@ -15,5 +16,5 @@ export default async function VerifyPage() {
       </main>
     );
   }
-  return <Verify network={config.network} deployment={config.deployment} />;
+  return <Verify network={config.network} deployment={config.deployment} proofs={loadProofs(config.network)} />;
 }

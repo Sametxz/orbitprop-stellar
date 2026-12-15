@@ -11,6 +11,7 @@
     "test": "turbo run test && node --test scripts/lib/toml.test.mjs scripts/lib/series.test.mjs",
     "demo": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/demo.mjs",
     "showcase": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/showcase.mjs",
+    "proofs": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/proofs.mjs",
     "deploy:local": "node scripts/deploy.mjs local",
     "deploy:testnet": "node scripts/deploy.mjs testnet",
     "gen:clients": "node scripts/gen-clients.mjs",

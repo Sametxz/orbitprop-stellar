@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
-import { ensureFunded, fund, parseDeployment, type Deployment, type Network } from "./net.js";
+import { ensureFunded, fund, parseDeployment, type Deployment, type Network, type Proofs } from "./net.js";
 
 /** Walk up from `start` to the folder that holds config/networks.json. */
 export function findRoot(start: string = process.cwd()): string {
@@ -50,6 +50,12 @@ export function loadDeployment(network: Network, root: string = findRoot()): Dep
  * use; funded by the friendbot whenever its account does not exist (first
  * use, or after a network reset).
  */
+/** deployments/<network>-proofs.json, if scripts/proofs.mjs has been run there. */
+export function loadProofs(network: Network, root: string = findRoot()): Proofs | undefined {
+  const file = join(root, "deployments", `${network.name}-proofs.json`);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Proofs) : undefined;
+}
+
 export async function localKey(name: string, network: Network, root: string = findRoot()): Promise<Keypair> {
   const dir = join(root, ".orbit");
   const file = join(dir, `${name}-${network.name}.json`);

@@ -6,6 +6,7 @@ import {
   Side,
   isTestNetwork,
   lifetimeCap,
+  rpcServer,
   verifyAccount,
   verifyContracts,
   verifyLinks,
@@ -15,6 +16,7 @@ import {
   type Deployment,
   type Network,
   type ProductEntry,
+  type Proofs,
 } from "@orbitprop/sdk";
 import { clock, errorText, price, signed, tokens } from "@/lib/format";
 
@@ -33,7 +35,11 @@ const ROLES: Record<string, string> = {
 const explorer = (network: Network, id: string) =>
   network.name === "testnet" ? `https://stellar.expert/explorer/testnet/contract/${id}` : undefined;
 
-export function Verify({ network, deployment }: { network: Network; deployment: Deployment }) {
+/** Status of a proof transaction as the RPC reports it now (it keeps about 7 days). */
+type TxStatus = "SUCCESS" | "FAILED" | "NOT_FOUND" | "unreadable";
+
+export function Verify({ network, deployment, proofs }: { network: Network; deployment: Deployment; proofs?: Proofs }) {
+  const [txStatus, setTxStatus] = useState<Record<string, TxStatus>>({});
   const [contracts, setContracts] = useState<ContractCheck[]>();
   const [products, setProducts] = useState<ProductEntry[]>();
   const [vault, setVault] = useState<Awaited<ReturnType<PropChallenge["vault"]>>>();
@@ -51,6 +57,18 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
     program.products().then(setProducts, (e) => setError(errorText(e)));
     program.vault().then(setVault, (e) => setError(errorText(e)));
   }, [network, deployment]);
+
+  // Re-check each recorded attempt on chain.
+  useEffect(() => {
+    if (!proofs) return;
+    const server = rpcServer(network);
+    for (const a of proofs.attempts) {
+      server.getTransaction(a.tx).then(
+        (t) => setTxStatus((s) => ({ ...s, [a.tx]: t.status as TxStatus })),
+        () => setTxStatus((s) => ({ ...s, [a.tx]: "unreadable" })),
+      );
+    }
+  }, [network, proofs]);
 
   // Prefill from ?account=N.
   useEffect(() => {
@@ -235,6 +253,47 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
           })}
         </ul>
       </section>
+
+      {proofs && (
+        <section className="panel">
+          <h2>Cheat attempts on {proofs.network}</h2>
+          <p className="muted small">
+            Put on chain by <code>pnpm proofs</code> on {proofs.ranAt.slice(0, 10)} with fresh keys, on challenge{" "}
+            {proofs.challenge} (<a href={`?account=${proofs.account}`}>account {proofs.account}</a>; {proofs.verified}).
+            What anyone may do succeeded and changed no outcome; what is not theirs to do was refused by the
+            contracts, as a failed transaction. The status next to each is read from the RPC now.
+          </p>
+          <ul className="proofs">
+            {proofs.attempts.map((a) => {
+              const st = txStatus[a.tx];
+              const asMeant = st === (a.allowed ? "SUCCESS" : "FAILED");
+              const href = network.name === "testnet" ? `https://stellar.expert/explorer/testnet/tx/${a.tx}` : undefined;
+              return (
+                <li key={a.id}>
+                  <span className={a.allowed ? "pill good" : "pill bad"}>{a.allowed ? "allowed" : "refused"}</span>{" "}
+                  <strong>{a.who}</strong> {a.tried}: {a.outcome}.{" "}
+                  {href ? (
+                    <a href={href} target="_blank" rel="noreferrer" className="mono small">
+                      {a.tx.slice(0, 10)}…
+                    </a>
+                  ) : (
+                    <span className="mono small">{a.tx.slice(0, 10)}…</span>
+                  )}{" "}
+                  <span className="muted small">
+                    {st === undefined
+                      ? "checking…"
+                      : st === "NOT_FOUND"
+                        ? "older than the RPC keeps; see the explorer"
+                        : st === "unreadable"
+                          ? "could not read it now"
+                          : `on chain: ${st === "SUCCESS" ? "succeeded" : "failed"}${asMeant ? "" : " (not as recorded!)"}`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <section className="panel">
         <h2>Check an account</h2>
