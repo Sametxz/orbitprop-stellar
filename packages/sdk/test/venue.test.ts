@@ -12,6 +12,12 @@ test("a write waits only when a tick becomes final within the landing time", () 
   assert.equal(quietWait(700n, 300n, 120n, 7n), 0n); // 20 s away
   assert.equal(quietWait(715n, 300n, 120n, 7n), 5n);
   assert.equal(quietWait(720n, 300n, 120n, 7n), 0n); // just became final
+  // The default covers a write landing two ledgers after its simulation:
+  // on 10 s ticks it always simulates just after a tick becomes final.
+  assert.equal(quietWait(101n, 10n, 0n), 9n);
+  assert.equal(quietWait(109n, 10n, 0n), 1n);
+  assert.equal(quietWait(709n, 300n, 120n), 0n); // 11 s away on 300 s ticks: no wait
+  assert.equal(quietWait(710n, 300n, 120n), 10n);
   // Degenerate inputs never wait.
   assert.equal(quietWait(5n, 10n, 60n), 0n);
   assert.equal(quietWait(5n, 0n, 0n), 0n);

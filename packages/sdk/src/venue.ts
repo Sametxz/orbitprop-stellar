@@ -24,10 +24,18 @@ export type {
 
 /**
  * Seconds a trader write may take from its simulation to the ledger that
- * includes it (a ledger closes about every 5 s; it usually lands in the
- * first or second).
+ * includes it: "now" is the last closed ledger's time, and a write lands in
+ * the next ledger or the one after (about 5 s each). On 10 s ticks every
+ * moment is this close to a boundary, so writes there are simulated just
+ * after a tick becomes final; a write that still lands two ledgers later
+ * straddles the next one, fails, and is resent. On Reflector's 300 s ticks
+ * a write waits only in the last seconds before a tick becomes final.
+ *
+ * On an archive-backed product a tick also becomes final only once it is
+ * archived; the keeper archives each tick as Reflector publishes it, well
+ * before its finality lag ends, so the lag is the boundary that counts.
  */
-export const LANDING_SECS = 7;
+export const LANDING_SECS = 10;
 
 /**
  * How long to wait before simulating a trader write at ledger time `now`,

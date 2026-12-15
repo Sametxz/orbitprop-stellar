@@ -573,6 +573,11 @@ export interface LinkCheck {
  * the program's venue and token, each product's oracle, the adapter's feed,
  * and whether the demo oracle is sealed (no admin left).
  */
+/** A challenge's lifetime payout cap, in token units: start * cap_bps * split_bps / 10^8. */
+export function lifetimeCap(p: { limits: { start: bigint }; rules: { cap_bps: number; split_bps: number } }): bigint {
+  return (p.limits.start * BigInt(p.rules.cap_bps) * BigInt(p.rules.split_bps)) / 100_000_000n;
+}
+
 export async function verifyLinks(network: Network, deployment: Deployment): Promise<LinkCheck[]> {
   const opts = clientOptions(network);
   const c = deployment.contracts;
@@ -589,6 +594,15 @@ export async function verifyLinks(network: Network, deployment: Deployment): Pro
       ok: known.has(p.product.oracle),
       detail: p.product.oracle,
     });
+    // The demo series is public: knowing the future must not pay.
+    if (p.product.oracle === c.demo_oracle?.id) {
+      const cap = lifetimeCap(p.product);
+      out.push({
+        what: `product ${p.product.name} (public demo prices) pays out less than its fee`,
+        ok: cap < p.product.fee,
+        detail: `cap ${cap}, fee ${p.product.fee} (token units)`,
+      });
+    }
   }
   if (c.reflector_adapter) {
     const a = new adapterGen.Client({ ...opts, contractId: c.reflector_adapter.id });

@@ -5,6 +5,7 @@ import {
   PropChallenge,
   Side,
   isTestNetwork,
+  lifetimeCap,
   verifyAccount,
   verifyContracts,
   verifyLinks,
@@ -221,9 +222,7 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
         )}
         <ul>
           {products?.map((p) => {
-            const cap =
-              (p.product.limits.start * BigInt(p.product.rules.cap_bps) * BigInt(p.product.rules.split_bps)) /
-              100_000_000n;
+            const cap = lifetimeCap(p.product);
             const practice = p.product.oracle === deployment.contracts.demo_oracle?.id;
             return (
               <li key={p.product.name}>
