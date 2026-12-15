@@ -1053,9 +1053,8 @@ details p + p {
 .certificate .limb {
   position: absolute;
   right: -300px;
-  top: 50%;
+  top: calc(var(--nav) + 20px);
   width: 900px;
-  translate: 0 -50%;
 }
 .certificate h1 {
   font-size: clamp(72px, 11vw, 168px);

@@ -72,8 +72,12 @@ export default async function CertificatePage({ params }: Props) {
           <div>
             <dt>Recorded by</dt>
             <dd className="mono wrap-any">
-              {href ? <a href={href}>{contract}</a> : contract}, challenge {c.id.toString()}
+              {href ? <a href={href}>{contract}</a> : contract}
             </dd>
+          </div>
+          <div>
+            <dt>Challenge</dt>
+            <dd>#{c.id.toString()}</dd>
           </div>
         </dl>
         <div className="row">

@@ -90,6 +90,7 @@ async function checkSeries() {
   for (const m of MARKETS) {
     for (const back of [0n, 7n, 50n]) {
       const t = last - back * RES;
+      if (t < oracleT0) continue; // the oracle was deployed after this
       const onChain = await oracle.priceAt(product.markets[m.index].asset, t);
       if (onChain === undefined || Number(onChain) !== priceAt(m.symbol, t)) {
         throw new Error(`the recomputed ${m.symbol} series does not match the oracle at ${t}`);

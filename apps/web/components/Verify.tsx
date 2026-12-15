@@ -296,7 +296,7 @@ function AuditView({ audit }: { audit: AccountAudit }) {
           : audit.fills.length === 0
             ? `Account ${audit.account} has no fill to check${audit.complete ? "" : " in the last week of events"}.`
             : audit.unverified.length === 0
-              ? `Account ${audit.account} follows the rules in all ${fills}.`
+              ? `Account ${audit.account} follows the rules in ${audit.fills.length === 1 ? "its one fill" : `all ${fills}`}.`
               : `Account ${audit.account} breaks no rule in ${fills}, but ${audit.unverified.length} checks could not be made.`}
       </p>
       {audit.complete && audit.expectedBalance !== undefined && audit.expectedBalance === audit.balance && (

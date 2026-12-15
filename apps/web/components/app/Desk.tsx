@@ -229,7 +229,7 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
           <Figure label="Ready to claim" hint={asset}>
             {tokens(owed)}
           </Figure>
-          <Figure label="Still reserved for you" hint={asset}>
+          <Figure label={a.mine ? "Still reserved for you" : "Still reserved"} hint={asset}>
             {tokens(c.reserved)}
           </Figure>
           <Figure label="Paid so far" hint={asset}>
@@ -258,9 +258,9 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
           {!actions.includes("claim") && (
             <p className="soft">
               {waits.length > 0
-                ? `You can claim once ${waits.join(" and ")}.`
+                ? `${a.mine ? "You" : "The trader"} can claim once ${list(waits)}.`
                 : owed === 0n
-                  ? `You earn ${percent(product.rules.split_bps)} of profit above ${tokens(s.start + (s.start * BigInt(product.rules.buffer_bps)) / 10_000n)}.`
+                  ? `${a.mine ? "You earn" : "The trader earns"} ${percent(product.rules.split_bps)} of profit above ${tokens(s.start + (s.start * BigInt(product.rules.buffer_bps)) / 10_000n)}.`
                   : "The account is catching up with the latest prices."}
             </p>
           )}
@@ -304,6 +304,8 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
     </div>
   );
 }
+
+const list = (parts: string[]) => (parts.length < 3 ? parts.join(" and ") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
 function Freshness({ a }: { a: Account }) {
   const f = a.fresh;
