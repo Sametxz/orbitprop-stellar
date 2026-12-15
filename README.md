@@ -93,6 +93,102 @@ One `pnpm showcase` run (15 Dec 2026, 13 minutes), the first payout:
 
 Security model and known limits: [SECURITY.md](SECURITY.md).
 
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph prices["Price sources"]
+    RF["Reflector feed (SEP-40)"] -->|"copied by record (anyone may call it)"| AD["reflector_adapter: append-only archive"]
+    DO["demo_oracle: sealed series"]
+  end
+  subgraph chain["On chain"]
+    VE["venue: accounts, orders, ticks (no admin, no upgrade)"]
+    PC["prop_challenge: products, phases, payout vault"]
+    OP["another program, e.g. a competition"]
+    XLM[("XLM (SAC)")]
+  end
+  AD -->|"prices"| VE
+  DO -->|"prices"| VE
+  PC -->|"open_account as manager"| VE
+  OP -.->|"open_account as manager"| VE
+  PC -->|"fees in, payouts out"| XLM
+  subgraph clients["Clients (packages/sdk)"]
+    WEB["web app"]
+    KP["keeper"]
+    AI["MCP server for an AI agent"]
+  end
+  WEB -->|"join, progress, claim"| PC
+  WEB -->|"place, cancel"| VE
+  AI -->|"place, cancel: delegate key only"| VE
+  KP -->|"advance: anyone"| VE
+  KP -->|"record"| AD
+```
+
+- **The venue** runs every account by the same fixed rules: orders, fills at
+  the oracle's tick price, margin, daily and trailing loss limits, halts. It
+  has no admin and no upgrade function, and it never calls a program.
+- **Programs** sell what runs on the venue. `prop_challenge` opens an account
+  per phase as its manager, checks targets, keeps the payout vault and pays
+  claims. A second program (tested in `contracts/mock-program`) runs on the
+  same venue and cannot touch the first one's accounts.
+- **Prices** come from a SEP-40 oracle, fixed per product when it is sold:
+  Reflector's public feed through an archive that keeps every price once
+  written, or the sealed demo series.
+- **Time** advances in ticks. Anyone may call `advance`; the keeper does it
+  when orders are due. An account's state depends only on its owner's
+  orders (with the ledger time each was placed) and the oracle's prices,
+  never on who advanced it or when. A property test checks this
+  (`path_independence` in `crates/orbit-core/tests/engine_props.rs`), as do
+  venue tests with keepers at different times.
+
+## Who it is for
+
+**Traders who buy evaluation challenges.** A trader pays a fee, trades a
+simulated account under loss limits and, after passing, is paid a share of
+the profit. Business Insider puts the industry at around $12 billion (an
+estimate by the analytics firm ZipDo, [Dec 2025](https://finance.yahoo.com/news/inside-12-billion-prop-trading-183001184.html)).
+What these traders cannot check today is whether the firm will pay:
+
+- Payouts are rare. Data from FPFX Tech on 300,000 accounts at 10 firms: 14%
+  passed, 7% ever received a payout, averaging 4% of the account size
+  ([Finance Magnates, Sep 2024](https://www.financemagnates.com/forex/exclusive-only-7-of-300000-prop-trading-accounts-achieved-payouts/)).
+- Firms change the rules after the sale, as FundingTicks did in Dec 2025
+  ([Finance Magnates](https://financemagnates.com/forex/prop-firm-fundingticks-faces-massive-backlash-after-retroactive-rule-change/)),
+  or stop paying: The Funded Trader suspended payouts for an "internal
+  audit" in Mar 2024 ([Finance Magnates](https://www.financemagnates.com/forex/prop-trading-firm-the-funded-trader-cites-internal-audit-to-suspend-payouts/)).
+- Firms disappear: 80 to 100 shut down in 2024, many after losing their
+  trading-platform licences ([Finance Magnates](https://www.financemagnates.com/forex/exclusive-80-100-prop-firms-wiped-out-in-2024s-industry-collapse/)).
+- Payouts already move on public chains: the ten largest firms paid out
+  $115 million in crypto in Q1 2026 ([Finance Magnates](https://www.financemagnates.com/forex/analysis/prop-firm-crypto-payouts-doubled-to-115-million-in-q1-2026-but-growth-has-stalled-since-december/)).
+
+**What OrbitProp changes.** A product cannot be changed once sold. The price
+feed is named in the product and archived. Each challenge's payout cap is
+reserved in the vault when it is bought, the admin cannot withdraw it, and
+the trader claims without anyone's approval. Every fill can be replayed by
+anyone (`/verify`). OrbitProp does not make challenges easier to pass; it
+makes the odds and the payout checkable before and after paying.
+
+**For firms and communities (planned, not built).** The venue is shared
+infrastructure: a prop firm, an exchange's trading competition or a trading
+course can deploy its own program on it and inherit the engine, the price
+archive, the keeper and the verifier. Revenue could come from challenge
+fees net of payouts, or from a fee per account opened by other programs;
+neither is implemented.
+
+**Why Stellar.** Ledgers close about every 5 seconds, and processing ticks
+on chain is cheap: in the `pnpm demo` run above, the keeper's advance that
+filled the market order cost 0.0006 XLM in fees (placing the order cost 0.2
+XLM and joining 1.8 XLM, mostly rent for the new storage entries).
+Reflector publishes SEP-40 prices on chain; payouts are SAC transfers that
+could be USDC instead of XLM; friendbot lets a new user start without a
+wallet.
+
+**Regulation.** Everything here runs on testnet with test XLM. How paid
+challenges are classified is unsettled: the US CFTC's case against My Forex
+Funds was dismissed with prejudice in May 2025, with sanctions against the
+regulator ([Finance Magnates](https://www.financemagnates.com/forex/my-forex-funds-parent-defeats-cftc-in-court-as-judge-imposes-sanctions/)).
+A mainnet launch would need legal advice in each market it serves.
+
 ## Built
 
 | Part | What it is |
