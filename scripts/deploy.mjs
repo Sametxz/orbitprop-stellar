@@ -45,6 +45,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { moveFree } from "./lib/move.mjs";
 import { ASSETS, DECIMALS, RESOLUTION, syntheticSeries } from "./lib/series.mjs";
 import { parseToml } from "./lib/toml.mjs";
 
@@ -499,24 +500,32 @@ async function retire(pay, deployment, oldProducts, deployer) {
   for (const id of oldProducts) {
     invoke(oldProgram, "set_active", { id, active: false });
   }
-  const oldVault = invoke(oldProgram, "vault", {}, { send: "no" });
-  const free = BigInt(oldVault.free);
+  const vault = () => invoke(oldProgram, "vault", {}, { send: "no" });
   const oldToken = invoke(oldProgram, "token", {}, { send: "no" });
   const native = stellar(["contract", "id", "asset", "--asset", "native"], { quiet: true });
   const unit = oldToken === native ? "XLM" : oldToken === pay.sac ? pay.asset.code : oldToken;
-  if (free > 0n) {
-    invoke(oldProgram, "withdraw_free", { to: deployer, amount: free.toString() });
-    let amount = free;
-    if (oldToken === native && oldToken !== pay.sac) {
-      const before = tokenBalance(pay, deployer);
-      amount = (await sellXlm(pay, DEPLOYER, deployer, free)) - before;
-    } else if (oldToken !== pay.sac) {
-      throw new Error(`the old program's free funds (${whole(free)} ${unit}) are with the deployer; this script cannot convert them`);
-    }
-    invoke(program, "fund_vault", { from: deployer, amount: amount.toString() });
-    console.log(`   moved ${whole(free)} ${unit}${amount === free ? "" : `, sold for ${whole(amount)} ${pay.asset.code}`}`);
+  const same = oldToken === pay.sac;
+  if (!same && oldToken !== native) throw new Error(`the old program is paid in ${unit}; this script can sell only XLM`);
+  // Reading the balance needs the trustline.
+  if (!same) classic("change-trust", { line: pay.name }, DEPLOYER);
+  // Where a run that failed half-way left the money.
+  const file = join(configDir, `retire-${oldProgram}.json`);
+  const moved = await moveFree({
+    note: {
+      load: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined),
+      save: (n) => writeFileSync(file, JSON.stringify(n)),
+      clear: () => rmSync(file, { force: true }),
+    },
+    free: () => BigInt(vault().free),
+    held: () => tokenBalance(pay, deployer),
+    withdraw: (amount) => invoke(oldProgram, "withdraw_free", { to: deployer, amount: amount.toString() }),
+    convert: same ? undefined : (amount) => sellXlm(pay, DEPLOYER, deployer, amount),
+    fund: (amount) => invoke(program, "fund_vault", { from: deployer, amount: amount.toString() }),
+  });
+  if (moved) {
+    console.log(`   moved ${whole(moved.withdrawn)} ${unit}${same ? "" : `, sold for ${whole(moved.funded)} ${pay.asset.code}`}`);
   }
-  console.log(`   ${whole(BigInt(oldVault.reserved))} ${unit} stays reserved for the old program's challenges`);
+  console.log(`   ${whole(BigInt(vault().reserved))} ${unit} stays reserved for the old program's challenges`);
 }
 
 /** `--retire`: finish a --program-only run that stopped after writing the file. */
