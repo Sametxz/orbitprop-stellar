@@ -13,8 +13,10 @@
 //
 // --wasm-from-ci deploys the release WASMs a CI run built (its
 // `release-wasm` artifact, fetched with the GitHub CLI) instead of building
-// here. The run must be for the commit checked out, and every file must
-// match the hash the run recorded; the deployment file names the run.
+// here. The run must be for the commit checked out, or for an ancestor with
+// the same contract sources (the WASMs depend on nothing else), with no
+// uncommitted changes to them; every file must match the hash the run
+// recorded, and the deployment file names the run.
 //
 // Needs stellar-cli 30.x on PATH; for `local`, `stellar container start local`.
 // Keys live in the gitignored .orbit/ folder, one deployer per network.
@@ -46,13 +48,27 @@ let wasmDir = join(root, "target", "wasm32v1-none", "release");
 /** The CI run the WASMs come from, recorded in the deployment. */
 let build;
 
+/** Everything the release WASMs are built from. */
+const CONTRACT_SOURCES = ["contracts", "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
+
 /** Fetch a CI run's release WASMs and check them against its recorded hashes. */
 function wasmFromCi(runId) {
   const gh = (a) => execFileSync("gh", a, { cwd: root, encoding: "utf8" }).trim();
   const run = JSON.parse(gh(["run", "view", runId, "--json", "headSha,conclusion,workflowName,url"]));
-  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  const git = (a) => execFileSync("git", a, { cwd: root, encoding: "utf8" }).trim();
+  const head = git(["rev-parse", "HEAD"]);
   if (run.conclusion !== "success") throw new Error(`CI run ${runId} did not succeed (${run.conclusion})`);
-  if (run.headSha !== head) throw new Error(`CI run ${runId} built ${run.headSha}, but ${head} is checked out`);
+  if (git(["status", "--porcelain", "--", ...CONTRACT_SOURCES])) {
+    throw new Error(`uncommitted changes to the contract sources (${CONTRACT_SOURCES.join(" ")}); commit them and let CI build`);
+  }
+  if (run.headSha !== head) {
+    try {
+      git(["merge-base", "--is-ancestor", run.headSha, head]);
+      git(["diff", "--quiet", run.headSha, head, "--", ...CONTRACT_SOURCES]);
+    } catch {
+      throw new Error(`CI run ${runId} built ${run.headSha.slice(0, 7)}, which is not an ancestor of ${head.slice(0, 7)} with the same contract sources`);
+    }
+  }
   const dir = join(configDir, "ci-wasm", runId);
   mkdirSync(dir, { recursive: true });
   gh(["run", "download", runId, "--name", "release-wasm", "--dir", dir]);
