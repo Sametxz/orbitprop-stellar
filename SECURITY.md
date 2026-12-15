@@ -26,7 +26,7 @@ anyone can check it. Here is who can affect what.
 | Reflector's operators | Publish the prices of the `standard` product | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
 | `demo_oracle` (sprint product) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: sprint is a fast practice product, and its lifetime payout cap (8 XLM) is below its fee (10 XLM), so knowing the future does not pay. `standard` on Reflector is the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
 | Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with Freighter without your approval in Freighter | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
-| RPC provider | Answer reads and simulations, possibly wrongly | Forge a signed transaction | Run the SDK checks against another RPC |
+| RPC providers (SDF, with Ankr and Gateway.fm as fallbacks) | Answer reads and simulations, possibly wrongly; be down (the apps then switch to the next healthy one) | Forge a signed transaction | Run the SDK checks against another RPC |
 
 ## Prices and time
 

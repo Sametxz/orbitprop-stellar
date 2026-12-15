@@ -51,6 +51,11 @@ network if `deployments/local.json` exists, and testnet otherwise. Keys
 the scripts create stay in the gitignored `.orbit/` folder. Running the
 contracts on a local network needs Docker; see Develop below.
 
+`config/networks.json` lists more than one testnet RPC (SDF, then Ankr and
+Gateway.fm). The web server, keeper, MCP server and scripts use the first
+that is healthy and not behind; the keeper picks again when its passes
+keep failing, and the web server once a minute.
+
 ## Deployed on testnet
 
 From `deployments/testnet.json`. The venue and the oracles are immutable

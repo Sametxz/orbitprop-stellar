@@ -24,7 +24,7 @@ const { TransactionBuilder } = createRequire(join(root, "packages/sdk/package.js
 const { Keypair, keypairSigner, PropChallenge, Venue, Oracle, Side, Stage, toUnits, formatUnits, fund, bringUpToDate } = sdk;
 
 const WITH_STANDARD = process.argv.includes("--standard");
-const network = node.loadNetwork("testnet", root);
+const network = await sdk.pickRpc(node.loadNetwork("testnet", root));
 const deployment = node.loadDeployment(network, root);
 const EXPERT = "https://stellar.expert/explorer/testnet";
 

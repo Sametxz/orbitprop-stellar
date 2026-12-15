@@ -7,14 +7,16 @@
 // Logs go to stderr; stdout carries the protocol.
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { Keypair, keypairSigner, toUnits } from "@orbitprop/sdk";
+import { Keypair, keypairSigner, pickRpc, toUnits } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { createServer } from "./server.js";
 import { OrbitTools } from "./tools.js";
 
 async function main() {
-  const network = loadNetwork(process.env.ORBIT_NETWORK || "testnet");
-  const deployment = loadDeployment(network);
+  const configured = loadNetwork(process.env.ORBIT_NETWORK || "testnet");
+  const deployment = loadDeployment(configured);
+  // The first healthy RPC of the network's list (the server runs for one session).
+  const network = await pickRpc(configured);
   const secret = process.env.ORBIT_AGENT_SECRET;
   const signer = secret ? keypairSigner(Keypair.fromSecret(secret), network.networkPassphrase) : undefined;
   const max = process.env.ORBIT_AGENT_MAX_NOTIONAL;

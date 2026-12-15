@@ -1,13 +1,13 @@
 import { App } from "@/components/App";
-import { appConfig } from "@/lib/config";
+import { liveConfig } from "@/lib/config";
 
 // Reads deployments/ at request time, so a fresh local deploy needs no rebuild.
 export const dynamic = "force-dynamic";
 
-export default function Page() {
+export default async function Page() {
   let config;
   try {
-    config = appConfig();
+    config = await liveConfig();
   } catch (e) {
     return (
       <main className="shell">

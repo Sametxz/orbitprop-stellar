@@ -8,7 +8,7 @@
 // (default 300: that long without progress, the process exits to be
 // restarted). Flag --once: one pass, exit.
 
-import { Keypair, keypairSigner } from "@orbitprop/sdk";
+import { Keypair, keypairSigner, pickRpc } from "@orbitprop/sdk";
 import { defaultNetworkName, loadDeployment, loadNetwork, localKey } from "@orbitprop/sdk/node";
 import { Keeper } from "./keeper.js";
 
@@ -24,8 +24,10 @@ function intEnv(k: string, d: number, min: number): number {
 }
 
 async function main() {
-  const network = loadNetwork(defaultNetworkName());
-  const deployment = loadDeployment(network);
+  const configured = loadNetwork(defaultNetworkName());
+  const deployment = loadDeployment(configured);
+  // The first healthy RPC of the network's list; a restart picks again.
+  const network = await pickRpc(configured);
   const secret = process.env.ORBIT_KEEPER_SECRET;
   const keypair = secret
     ? Keypair.fromSecret(secret)
@@ -39,7 +41,7 @@ async function main() {
     maxSweeps: intEnv("ORBIT_MAX_SWEEPS", 5, 0),
   });
   const pollMs = intEnv("ORBIT_POLL_MS", 2000, 100);
-  console.log(JSON.stringify({ keeper: keypair.publicKey(), network: network.name, venue: deployment.contracts.venue.id }));
+  console.log(JSON.stringify({ keeper: keypair.publicKey(), network: network.name, rpc: network.rpcUrl, venue: deployment.contracts.venue.id }));
 
   if (process.argv.includes("--once")) {
     console.log(JSON.stringify(await keeper.tick()));
@@ -59,13 +61,21 @@ async function main() {
       process.exit(1);
     }
   }, 5_000);
+  let failing = 0;
   while (!stop) {
     passing = true;
     keeper.lastProgress = Date.now();
     try {
       await keeper.tick();
+      failing = 0;
     } catch (e) {
       console.error(JSON.stringify({ error: String((e as Error).message ?? e) }));
+      // A pass fails as a whole when its RPC does: after a run of them, exit
+      // so that the restart picks an RPC again.
+      if (++failing >= FAILED_PASSES_EXIT && configured.rpcFallbackUrls?.length) {
+        console.error(JSON.stringify({ alert: "rpc", error: `${failing} passes failed on ${network.rpcUrl}; exiting to pick an RPC again` }));
+        process.exit(1);
+      }
     } finally {
       passing = false;
     }
@@ -73,6 +83,9 @@ async function main() {
   }
   clearInterval(watchdog);
 }
+
+/** Failed passes in a row after which the keeper exits to pick an RPC again. */
+const FAILED_PASSES_EXIT = 10;
 
 /** Longest a keeper pass may go without progress before the process exits (env ORBIT_WATCHDOG_SECS). */
 const WATCHDOG_MS = intEnv("ORBIT_WATCHDOG_SECS", 300, 30) * 1000;

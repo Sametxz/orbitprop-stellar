@@ -1,12 +1,12 @@
 import { Verify } from "@/components/Verify";
-import { appConfig } from "@/lib/config";
+import { liveConfig } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
-export default function VerifyPage() {
+export default async function VerifyPage() {
   let config;
   try {
-    config = appConfig();
+    config = await liveConfig();
   } catch (e) {
     return (
       <main className="shell">

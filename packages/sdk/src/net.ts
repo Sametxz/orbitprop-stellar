@@ -6,6 +6,8 @@ export interface Network {
   rpcUrl: string;
   networkPassphrase: string;
   friendbotUrl?: string;
+  /** Other RPC providers for the same network, in order of preference (see {@link pickRpc}). */
+  rpcFallbackUrls?: string[];
   /** Reflector SEP-40 feed the deploy script wraps with reflector-adapter. */
   reflector?: string;
 }
@@ -59,6 +61,43 @@ export function parseDeployment(json: unknown, network: Network): Deployment {
 
 /** Longest one RPC request may take; without it a hung connection waits forever. */
 export const RPC_TIMEOUT_MS = 20_000;
+
+/** Ledgers an RPC may trail the most advanced one answering and still be chosen. */
+export const RPC_MAX_LAG_LEDGERS = 5;
+
+/**
+ * Index of the RPC to use, given each one's latest ledger (undefined: down
+ * or unhealthy): the first in order of preference that is no more than
+ * {@link RPC_MAX_LAG_LEDGERS} behind the best. 0 when none answered.
+ */
+export function chooseRpc(latest: Array<number | undefined>): number {
+  const up = latest.filter((l): l is number => l !== undefined);
+  if (up.length === 0) return 0;
+  const best = Math.max(...up);
+  return latest.findIndex((l) => l !== undefined && best - l <= RPC_MAX_LAG_LEDGERS);
+}
+
+/**
+ * The network with `rpcUrl` set to the RPC to use now: its own `rpcUrl`
+ * unless that one is down, unhealthy or behind and a fallback is not (see
+ * {@link chooseRpc}). All are asked at once, each for up to `timeoutMs`.
+ * The network as given when it lists no fallbacks.
+ */
+export async function pickRpc(network: Network, timeoutMs = 5_000): Promise<Network> {
+  const urls = [network.rpcUrl, ...(network.rpcFallbackUrls ?? [])];
+  if (urls.length === 1) return network;
+  const latest = await Promise.all(
+    urls.map(async (url) => {
+      try {
+        const h = await new rpc.Server(url, { allowHttp: url.startsWith("http://"), timeout: timeoutMs }).getHealth();
+        return h.status === "healthy" ? h.latestLedger : undefined;
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+  return { ...network, rpcUrl: urls[chooseRpc(latest)]! };
+}
 
 export function rpcServer(network: Network): rpc.Server {
   return new rpc.Server(network.rpcUrl, { allowHttp: network.rpcUrl.startsWith("http://"), timeout: RPC_TIMEOUT_MS });
