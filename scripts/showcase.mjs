@@ -14,6 +14,7 @@
 //   pnpm showcase     # about 10 to 30 minutes, depending on the series
 //
 // Needs Node 22 and `pnpm i`; no Docker, no stellar-cli, no keys.
+// ORBIT_NETWORK=local runs it on a local deployment instead.
 
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -28,9 +29,10 @@ const { TransactionBuilder } = createRequire(join(root, "packages/sdk/package.js
 const { Keypair, keypairSigner, PropChallenge, Venue, Oracle, Side, Stage, toUnits, formatUnits, fund, rpcServer, bringUpToDate } =
   sdk;
 
-const network = await sdk.pickRpc(node.loadNetwork("testnet", root));
+const network = await sdk.pickRpc(node.loadNetwork(process.env.ORBIT_NETWORK ?? "testnet", root));
 const deployment = node.loadDeployment(network, root);
-const EXPERT = "https://stellar.expert/explorer/testnet";
+/** Where to look a transaction or account up; only its id on a network without an explorer. */
+const link = (kind, id) => (network.name === "testnet" ? `https://stellar.expert/explorer/testnet/${kind}/${id}` : id);
 const rpc = rpcServer(network);
 
 const t0 = Date.now();
@@ -54,7 +56,7 @@ async function tx(label, fn) {
   const out = await fn();
   const hash = signed.at(-1);
   if (hash) links.push([label, hash]);
-  log(`${label}${hash ? `  ${EXPERT}/tx/${hash}` : ""}`);
+  log(`${label}${hash ? `  ${link("tx", hash)}` : ""}`);
   return out;
 }
 
@@ -182,7 +184,7 @@ async function tradeTo(label, account, target) {
 const iso = (t) => new Date(Number(t) * 1000).toISOString().slice(11, 19);
 
 // ---- the run ----
-log(`fresh key ${kp.publicKey()}; funding it with the testnet friendbot`);
+log(`fresh key ${kp.publicKey()}; funding it with friendbot`);
 await fund(network, kp.publicKey());
 await checkSeries();
 await tx(`buy the fee in ${USDC} with XLM`, () => sdk.ensurePayment(network, deployment, signer, product.fee));
@@ -211,6 +213,6 @@ log(`paid ${formatUnits(paid)} ${USDC} to ${kp.publicKey()}; the vault has paid 
 const e = await program.evaluate(id);
 log(`challenge ${id}: stage ${Stage[e.stage]}`);
 
-console.log(`\nDone in ${Math.round((Date.now() - t0) / 60000)} min. On testnet:`);
-for (const [label, hash] of links) console.log(`  ${label.padEnd(40)} ${EXPERT}/tx/${hash}`);
-console.log(`  ${"trader".padEnd(40)} ${EXPERT}/account/${kp.publicKey()}`);
+console.log(`\nDone in ${Math.round((Date.now() - t0) / 60000)} min. On ${network.name}:`);
+for (const [label, hash] of links) console.log(`  ${label.padEnd(40)} ${link("tx", hash)}`);
+console.log(`  ${"trader".padEnd(40)} ${link("account", kp.publicKey())}`);
