@@ -3,7 +3,11 @@
 // succeeds and changes no outcome; what only the owner (or nobody) may do is
 // refused by the contracts, as a failed transaction anyone can look up.
 //
-//   pnpm proofs      # about 3 minutes; writes deployments/testnet-proofs.json
+//   pnpm proofs      # about 2 minutes; writes deployments/testnet-proofs.json
+//
+// Each refusal is checked against the error in the failed transaction's
+// diagnostic events (scripts/lib/refused.mjs); a refusal for another reason
+// (say, a footprint the script got wrong) stops the script.
 //
 // Uses fresh friendbot keys for the trader, a stranger and an agent's
 // delegate key. The last attempt is the program's admin trying to withdraw
@@ -139,25 +143,7 @@ record({
   tx: strangerSigner.last,
 });
 
-// 3. A stranger cannot trade someone else's account.
-const cancel = await landRefused({
-  attacker: stranger,
-  contractId: venueId,
-  fn: "cancel",
-  args: [addr(stranger), u64(account), u32(rest.order)],
-  authBySource: true,
-  allowed: { source: owner.publicKey(), args: [addr(owner), u64(account), u32(rest.order)] },
-});
-record({
-  id: "stranger-cancel",
-  allowed: false,
-  who: "A stranger",
-  tried: "tried to cancel the trader's order",
-  outcome: `refused on chain: ${cancel.reason} (venue error NotOwner)`,
-  tx: cancel.hash,
-});
-
-// 4. A delegate key trades, but cannot give itself more access.
+// 3. A delegate key trades, but cannot give itself more access.
 const latest = (await server.getLatestLedger()).sequence;
 await venue.setDelegate(account, agent.publicKey(), latest + 2_000);
 record({
@@ -178,6 +164,27 @@ record({
   outcome: `succeeded (order ${agentOrder.order})`,
   tx: agentSigner.last,
 });
+// 4. A stranger cannot trade someone else's account. (Its footprint comes
+// from the same cancel by the delegate key, which, like the stranger, is
+// not the owner, so the venue reads the delegate entry for both.)
+const cancel = await landRefused({
+  attacker: stranger,
+  contractId: venueId,
+  fn: "cancel",
+  args: [addr(stranger), u64(account), u32(rest.order)],
+  authBySource: true,
+  allowed: { source: agent.publicKey(), args: [addr(agent), u64(account), u32(rest.order)] },
+  expect: "Error(Contract, #3)",
+});
+record({
+  id: "stranger-cancel",
+  allowed: false,
+  who: "A stranger",
+  tried: "tried to cancel the trader's order",
+  outcome: `refused on chain: ${cancel.reason}, the venue's NotOwner`,
+  tx: cancel.hash,
+});
+
 const takeover = await landRefused({
   attacker: agent,
   contractId: venueId,
@@ -185,13 +192,14 @@ const takeover = await landRefused({
   args: [addr(owner), u64(account), addr(agent), u32(latest + 100_000)],
   authBySource: true,
   allowed: { source: owner.publicKey(), args: [addr(owner), u64(account), addr(agent), u32(latest + 100_000)] },
+  expect: "Error(Auth, InvalidAction)",
 });
 record({
   id: "delegate-takeover",
   allowed: false,
   who: "The agent's key",
   tried: "tried to extend its own access by calling set_delegate in the trader's name",
-  outcome: `refused on chain: ${takeover.reason} (the trader's signature is required)`,
+  outcome: `refused on chain: ${takeover.reason}, the trader's signature is missing`,
   tx: takeover.hash,
 });
 
@@ -207,13 +215,14 @@ if (admin) {
     args: [addr(admin), i128(tooMuch)],
     authBySource: true,
     allowed: { source: admin.publicKey(), args: [addr(admin), i128(1n)] },
+    expect: "Error(Contract, #6)",
   });
   record({
     id: "admin-reserved",
     allowed: false,
     who: "The program's admin",
     tried: `tried to withdraw 1 XLM more than the vault's free funds (${sdk.formatUnits(vault.free)} XLM free, ${sdk.formatUnits(vault.reserved)} XLM reserved for payouts)`,
-    outcome: `refused on chain: ${withdraw.reason} (prop_challenge error InsufficientFree)`,
+    outcome: `refused on chain: ${withdraw.reason}, prop_challenge's InsufficientFree`,
     tx: withdraw.hash,
   });
 }

@@ -95,14 +95,18 @@ One `pnpm showcase` run (15 Dec 2026, 13 minutes), the first payout:
 `pnpm proofs` (15 Dec 2026) tries what should not work, with fresh keys,
 and puts each refusal on chain as a failed transaction; `/verify` lists them
 and re-checks their status:
-- an order placed at 15:25:18 could not use the 15:25:10 price; it filled at
-  the next tick's price: [`231dd1c6b0…`](https://stellar.expert/explorer/testnet/tx/231dd1c6b0664c721029fa5ad57b42d88ac7d4f0aa7354e6e7703a482a423370)
-- a stranger may advance the account ([`9eedc6d1aa…`](https://stellar.expert/explorer/testnet/tx/9eedc6d1aa2eb5dd399db95c7b568f8037397f0b327a0abc64faa6dbcec16f77)) but not cancel
-  its order: refused with `NotOwner`, [`14ecfc6c36…`](https://stellar.expert/explorer/testnet/tx/14ecfc6c36ca876fbfdfdc71e4a815a69daaf1f418118d3b190962403f0b436b)
-- an AI agent's delegate key places orders ([`278f34c49c…`](https://stellar.expert/explorer/testnet/tx/278f34c49cc92be5a9fd3341d23980763e573056a414d812efae9dc8fc5bcd78)) but cannot
-  extend its own access: refused for want of the trader's signature, [`8df9a8b7ea…`](https://stellar.expert/explorer/testnet/tx/8df9a8b7ea82965d25dd069aad56786fb718b319ac277667fc722afe1c5a8785)
+- an order placed at 15:45:33 could not use the 15:45:30 price; it filled at
+  the next tick's price: [`f56312b646…`](https://stellar.expert/explorer/testnet/tx/f56312b6465b11ec0bf80e1c667c026192b0f7309b1a31f5b2bd52d9b7197da3)
+- a stranger may advance the account ([`1913146ce8…`](https://stellar.expert/explorer/testnet/tx/1913146ce82839b02cd2bf379f07c55c248e7673d423eddc396a226a23e0b11d)) but not cancel
+  its order: refused with `NotOwner`, [`707871b60a…`](https://stellar.expert/explorer/testnet/tx/707871b60a299cdef5f8d83e3820785325c674ad31a6d116ad91c35b64640a5a)
+- an AI agent's delegate key places orders ([`fc5100e461…`](https://stellar.expert/explorer/testnet/tx/fc5100e461e02c2a89f806fb5ad9d842a2d7135ef233877f6ef47679eda3b328)) but cannot
+  extend its own access: refused for want of the trader's signature, [`5b47d830bb…`](https://stellar.expert/explorer/testnet/tx/5b47d830bbf51eb1352ef1c72c6990a3a273742fe8338ed31167f6f1e51d0562)
 - the program's admin cannot withdraw funds reserved for payouts: refused
-  with `InsufficientFree`, [`045c6ccf21…`](https://stellar.expert/explorer/testnet/tx/045c6ccf2117ce479267137cddd5f196f74255897665d28a6870c647fdd29a06)
+  with `InsufficientFree`, [`5b865d0eb6…`](https://stellar.expert/explorer/testnet/tx/5b865d0eb694a78d50720bdb8f931ed7ef979f8219f3435ac227aa39301e5298)
+
+The ledger records only that a refused call failed; the error code is in
+each transaction's diagnostic events, and the script checks it there before
+recording a proof.
 
 Security model and known limits: [SECURITY.md](SECURITY.md).
 

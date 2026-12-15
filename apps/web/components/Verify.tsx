@@ -38,7 +38,12 @@ const explorer = (network: Network, id: string) =>
 /** Status of a proof transaction as the RPC reports it now (it keeps about 7 days). */
 type TxStatus = "SUCCESS" | "FAILED" | "NOT_FOUND" | "unreadable";
 
-export function Verify({ network, deployment, proofs }: { network: Network; deployment: Deployment; proofs?: Proofs }) {
+export function Verify({ network, deployment, proofs: recorded }: { network: Network; deployment: Deployment; proofs?: Proofs }) {
+  // Proofs recorded on earlier contracts say nothing about these ones.
+  const proofs =
+    recorded && recorded.venue === deployment.contracts.venue.id && recorded.program === deployment.contracts.prop_challenge.id
+      ? recorded
+      : undefined;
   const [txStatus, setTxStatus] = useState<Record<string, TxStatus>>({});
   const [contracts, setContracts] = useState<ContractCheck[]>();
   const [products, setProducts] = useState<ProductEntry[]>();
@@ -261,7 +266,9 @@ export function Verify({ network, deployment, proofs }: { network: Network; depl
             Put on chain by <code>pnpm proofs</code> on {proofs.ranAt.slice(0, 10)} with fresh keys, on challenge{" "}
             {proofs.challenge} (<a href={`?account=${proofs.account}`}>account {proofs.account}</a>; {proofs.verified}).
             What anyone may do succeeded and changed no outcome; what is not theirs to do was refused by the
-            contracts, as a failed transaction. The status next to each is read from the RPC now.
+            contracts, as a failed transaction. The status next to each is read from the RPC now (it keeps about a
+            week). The ledger records only that a refused call failed; its error code is in the transaction&apos;s
+            diagnostic events, and the script checked it there before recording it.
           </p>
           <ul className="proofs">
             {proofs.attempts.map((a) => {
