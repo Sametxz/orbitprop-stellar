@@ -73,6 +73,36 @@ export class PriceArchive {
     return readPlain(this.reader.last_timestamp());
   }
 
+  /** The assets it archives. */
+  assets(): Promise<adapter.Asset[]> {
+    return readPlain(this.reader.assets());
+  }
+
+  /**
+   * Archived ticks in `(after, until]` where at least one asset has no
+   * price, with the assets missing. A gap is final: the feed did not have the
+   * price when the tick was archived (it never had it, or had already
+   * dropped it), and every account reads the same gap.
+   */
+  async gaps(after: bigint, until: bigint): Promise<{ tick: bigint; assets: string[] }[]> {
+    const res = await this.resolution();
+    const assets = await this.assets();
+    const missing = new Map<bigint, string[]>();
+    for (const asset of assets) {
+      const name = asset.values[0];
+      for (let from = after + res; from <= until; from += res * BigInt(GAP_SCAN)) {
+        const n = Number((until - from) / res) + 1;
+        const prices = await readPlain(this.reader.prices_range({ asset, from, n: Math.min(n, GAP_SCAN) }));
+        prices.forEach((p, i) => {
+          if (p) return;
+          const t = from + BigInt(i) * res;
+          missing.set(t, [...(missing.get(t) ?? []), name]);
+        });
+      }
+    }
+    return [...missing.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([tick, assets]) => ({ tick, assets }));
+  }
+
   /** The feed the adapter archives. */
   source(): Promise<string> {
     return readPlain(this.reader.source());
@@ -111,6 +141,9 @@ export class PriceArchive {
     return total;
   }
 }
+
+/** Ticks read per `prices_range` call when looking for gaps (the contract's MAX_RANGE). */
+const GAP_SCAN = 32;
 
 /** Most ticks one adapter `record` call archives (the contract's MAX_RECORD_TICKS). */
 export const MAX_RECORD_TICKS = 32;

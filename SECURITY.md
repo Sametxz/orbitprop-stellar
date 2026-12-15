@@ -38,6 +38,15 @@ anyone can check it. Here is who can affect what.
 - The Reflector adapter archives the feed in order and only what the feed
   has published. A tick the feed never had is a gap for everyone; a
   missing price never fills a market order beyond its wait.
+- **Trust window.** Reflector keeps about a day of history. A tick must be
+  archived within that day; if nobody archives it in time (the keeper is
+  down and nobody else calls `record`), it is archived as a gap. The gap is
+  the same for every account, because the venue reads only the archive and
+  never runs past its head, so it cannot make outcomes depend on timing;
+  but a price the feed did publish is then lost (a crash in that tick
+  would not count). The keeper archives on every pass and logs an alert
+  for each gap it archives and when the archive trails the clock by more
+  than an hour.
 - Archived prices live in persistent storage extended to the network's
   maximum TTL on each write. If an entry expires, reads fail until someone
   restores it; an expired price is never read as missing.

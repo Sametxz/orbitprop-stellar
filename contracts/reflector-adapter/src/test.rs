@@ -354,6 +354,62 @@ fn venue_outcome_does_not_depend_on_when_the_feed_publishes_or_is_archived() {
     assert_eq!(forgotten, on_time);
 }
 
+/// Two accounts with the same orders; BTC falls 10 % at tick 10 only, which
+/// breaks a 4x long's daily floor. The archive has ticks 1..9 when account A
+/// is advanced, while the source still holds tick 10. If the keeper is down
+/// until the source forgets tick 10, tick 10 is a gap for both accounts:
+/// A was held at the archive's head, so it cannot have seen the crash that B
+/// misses. Returns both accounts at the end.
+fn crash(keeper_down: bool) -> (venue::AccountState, venue::AccountState) {
+    let s = Setup::new(41);
+    s.src().set(&btc(), &tick(10), &(px(10) * 90 / 100));
+    s.src().publish_until(&T0);
+    let venue = s.env.register(Venue, ());
+    let v = VenueClient::new(&s.env, &venue);
+    let (oa, ob) = (Address::generate(&s.env), Address::generate(&s.env));
+    s.env.ledger().set_timestamp(T0 + 200);
+    let (a, b) = (open(&s, &venue, &oa), open(&s, &venue, &ob));
+    let buy = OrderReq::Open(OpenReq {
+        market: 0,
+        side: Side::Long,
+        notional: 4_000 * TOKEN,
+    });
+    v.place(&oa, &a, &buy);
+    v.place(&ob, &b, &buy);
+    s.src().publish_until(&tick(10));
+    assert_eq!(s.adapter().record(&9), 9);
+    if !keeper_down {
+        s.record_all();
+    }
+    s.env.ledger().set_timestamp(tick(10) + 120);
+    v.advance(&a, &u64::MAX);
+    assert!(v.state(&a).cursor <= s.adapter().last_timestamp());
+    // The source moves on and forgets tick 10; the keeper comes back.
+    s.src().publish_until(&tick(40));
+    s.src().forget_before(&tick(11));
+    s.env.ledger().set_timestamp(tick(40) + 120);
+    s.record_all();
+    assert_eq!(s.adapter().last_timestamp(), tick(40));
+    assert_eq!(s.adapter().price(&btc(), &tick(10)).is_none(), keeper_down);
+    v.advance(&a, &u64::MAX);
+    v.advance(&b, &u64::MAX);
+    (v.state(&a), v.state(&b))
+}
+
+/// A tick archived too late is a gap for every account, never a price for
+/// some and a gap for others, so when an account is advanced cannot change
+/// its outcome.
+#[test]
+fn an_archive_hole_is_the_same_for_every_account() {
+    let (a, b) = crash(true);
+    assert_eq!(a, b);
+    assert_eq!(a.status, venue::Status::Active, "tick 10 is a gap for both");
+    // Archived in time, the crash halts both.
+    let (a, b) = crash(false);
+    assert_eq!(a, b);
+    assert_eq!(a.status, venue::Status::Halted);
+}
+
 fn release_wasm(name: &str) -> std::vec::Vec<u8> {
     let file = std::format!(
         "{}/../../target/wasm32v1-none/release/{name}.wasm",

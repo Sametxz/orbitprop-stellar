@@ -236,8 +236,21 @@ export class Keeper {
   async record(): Promise<number> {
     if (!this.archive) return 0;
     try {
+      const before = await this.archive.lastTimestamp();
       const n = await this.archive.catchUp();
-      if (n > 0) this.log({ at: this.now, archived: n, head: await this.archive.lastTimestamp() });
+      if (n > 0) {
+        const head = await this.archive.lastTimestamp();
+        this.log({ at: this.now, archived: n, head });
+        // A gap is permanent; say so loudly, it is what a long outage costs.
+        const gaps = await this.archive.gaps(before, head);
+        if (gaps.length > 0) {
+          this.log({ at: this.now, alert: "archive-gaps", gaps: gaps.map((g) => ({ tick: g.tick, assets: g.assets })) });
+        }
+      }
+      // The feed keeps about a day of history; a tick not archived by then
+      // becomes a gap. Warn well before that.
+      const behind = this.now - Number(await this.archive.lastTimestamp());
+      if (behind > ARCHIVE_BEHIND_ALERT_SECS) this.log({ at: this.now, alert: "archive-behind", seconds: behind });
       return n;
     } catch (e) {
       this.log({ at: this.now, step: "record", error: message(e) });
@@ -246,6 +259,9 @@ export class Keeper {
   }
 
 }
+
+/** Seconds the archive's head may trail the clock before the keeper warns (feed stalled or archive not kept up). */
+export const ARCHIVE_BEHIND_ALERT_SECS = 3_600;
 
 function message(e: unknown): string {
   return String((e as Error)?.message ?? e);

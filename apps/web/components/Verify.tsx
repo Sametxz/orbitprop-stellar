@@ -176,6 +176,9 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
             The adapter archives the Reflector feed{" "}
             <span className="mono">{deployment.contracts.reflector_adapter.source}</span>. Its prices are what
             Reflector&apos;s operators publish: OrbitProp cannot change them, but it does not check them either.
+            Reflector keeps about a day of history, so each tick must be archived within about a day; one archived
+            later is a gap, the same for every account. The keeper archives every pass and warns when the archive
+            trails or gets a gap, and anyone can extend it.
           </p>
         )}
       </section>
