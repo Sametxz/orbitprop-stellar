@@ -10,6 +10,8 @@ import { liveConfig } from "@/lib/config";
 import { explorer } from "@/lib/explorer";
 import { day, tokens } from "@/lib/format";
 
+const DEMO = "Demo plan: its prices were public in advance.";
+
 type Props = { params: Promise<{ challenge: string }> };
 
 /** A challenge that passed both phases; certificates exist for no other. */
@@ -17,7 +19,8 @@ const fundedChallenge = cache(async (id: string) => {
   if (!/^\d{1,18}$/.test(id)) return undefined;
   const { network, deployment } = await liveConfig();
   const found = await readChallenge(network, deployment, BigInt(id));
-  return found && found.challenge.funded_at > 0n ? { ...found, network, deployment } : undefined;
+  if (!found || found.challenge.funded_at === 0n) return undefined;
+  return { ...found, network, deployment, demo: found.product.oracle === deployment.contracts.demo_oracle?.id };
 });
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -25,13 +28,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!f) return { title: "Certificate not found" };
   const name = displayName(f.product.name);
   const paid = f.challenge.paid > 0n ? ` ${tokens(f.challenge.paid)} ${assetName(f.deployment)} paid by contract.` : "";
-  return { title: `Funded on ${name}`, description: `Passed both phases of the OrbitProp ${name} challenge on ${day(f.challenge.funded_at)}.${paid}` };
+  return { title: `Funded on ${name}`, description: `Passed both phases of the OrbitProp ${name} challenge on ${day(f.challenge.funded_at)}.${paid}${f.demo ? ` ${DEMO}` : ""}` };
 }
 
 export default async function CertificatePage({ params }: Props) {
   const f = await fundedChallenge((await params).challenge);
   if (!f) notFound();
-  const { challenge: c, product, network, deployment } = f;
+  const { challenge: c, product, network, deployment, demo } = f;
   const name = displayName(product.name);
   const contract = deployment.contracts.prop_challenge.id;
   const href = explorer(network, "contract", contract);
@@ -46,7 +49,7 @@ export default async function CertificatePage({ params }: Props) {
         <h1>Funded.</h1>
         <p className="lead">
           Passed +{percent(product.rules.p1_bps)} and +{percent(product.rules.p2_bps)} on a simulated account of {tokens(product.limits.start, 0)}{" "}
-          without falling below its loss limits.
+          without falling below its loss limits.{demo && ` ${DEMO}`}
         </p>
         <dl>
           <div>

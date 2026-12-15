@@ -37,7 +37,7 @@ export default async function TermsPage() {
         </Part>
         <Part title="Your wallet">
           <p>
-            You sign every transaction yourself and are responsible for your keys. We cannot recover a key, reverse a transaction or move an account to
+            You are responsible for your keys and for what they sign, including a guest key, the one-click key and an agent you give access to. We cannot recover a key, reverse a transaction or move an account to
             another address. A guest key lives only in your browser: clear the browser’s data and it is gone.
           </p>
         </Part>

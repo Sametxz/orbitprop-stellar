@@ -1,20 +1,20 @@
 import { paymentAsset } from "@orbitprop/sdk";
-import { loadNetwork, loadProofs } from "@orbitprop/sdk/node";
 import { Landing } from "@/components/landing/Landing";
 import { DRAWN_PROOFS, type Attempt } from "@/components/landing/Proofs";
 import { readPlans, readXlmPrices } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { explorer } from "@/lib/explorer";
+import { cheatProofs } from "@/lib/proofs";
 import { contractList } from "@/lib/site";
 
 // Plans, prices and contract ids are read when the page is asked for.
 export const dynamic = "force-dynamic";
 
-/** The cheat attempts the page draws. They are on testnet whatever network the app uses. */
+/** The cheat attempts the page draws. */
 function cheatAttempts() {
-  const network = loadNetwork("testnet");
-  const proofs = loadProofs(network);
-  if (!proofs) return undefined;
+  const cheats = cheatProofs();
+  if (!cheats) return undefined;
+  const { network, proofs } = cheats;
   const attempts = DRAWN_PROOFS.flatMap((id): Attempt[] => {
     const a = proofs.attempts.find((x) => x.id === id);
     return a ? [{ id, tx: a.tx, href: explorer(network, "tx", a.tx) }] : [];

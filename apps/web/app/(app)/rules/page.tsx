@@ -88,13 +88,13 @@ export default async function RulesPage() {
         <Part title="Orders and prices">
           <p>
             Prices come from Reflector, one every {duration(300)}, and count once they are final, {duration(example.product.finality_lag)} later. An
-            order can only fill at a price published after you placed it, so nobody can trade on a price they already know.
+            order can only fill at a price timed after it, so nobody can trade on a price that is already out.
           </p>
           <ul>
             <li>A market order fills at the next price.</li>
             <li>A limit order and a take profit fill at exactly their own price, once the market reaches it.</li>
             <li>A stop order and a stop loss fill at the first price past theirs, which can be worse than the one you set.</li>
-            <li>A cancel counts from the next price. A price published before it can still fill the order.</li>
+            <li>A price timed before your cancel can still fill the order, even if it arrives after it.</li>
             <li>
               If a price is missing, orders in that market wait. A market order is cancelled after {l.max_fill_delay_ticks} more prices without one.
             </li>

@@ -100,9 +100,15 @@ export function Landing(props: LandingProps) {
                   <a className="btn" href="#sizes">
                     See the&nbsp;<span data-v="size">{label(first)}</span>&nbsp;challenge
                   </a>
-                  <a className="link" href={proofs ? "#proofs" : "/transparency"}>
-                    See what the contract refused
-                  </a>
+                  {sprint ? (
+                    <a className="link" href={`/checkout/${sprint.slug}`}>
+                      Try a whole challenge in minutes
+                    </a>
+                  ) : (
+                    <a className="link" href="/transparency">
+                      See every fee and reward
+                    </a>
+                  )}
                 </div>
               </>
             )}
@@ -182,10 +188,10 @@ function Sealed() {
     ["Your rules", "Targets, loss limits and leverage are frozen the first time a plan is sold. After that nobody can edit them, including us."],
     [
       "Your prices",
-      "Reflector, a public oracle, publishes a price every five minutes. Your order fills at the next one, never at a price already known. Sprint uses a sealed demo replay.",
+      "Reflector, a public oracle, publishes a price every five minutes. Your order fills at the first one timed after it, never at one that is already out. Sprint uses a demo replay that is public in advance, so its maximum reward is below its fee.",
     ],
-    ["Your verdict", "Passed or failed is computed from your orders and the price series. Anyone can replay it and get the same answer."],
-    ["Your reward", "The most you can earn moves into a reserve in the same transaction that sells you the challenge. Only your claim can pay it out."],
+    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can replay the fills and get the same balance."],
+    ["Your reward", "The most you can earn moves into a reserve in the same transaction that sells you the challenge. The admin cannot withdraw it. Your claim pays it out, or it returns to the vault if the challenge ends."],
   ];
   return (
     <section id="sealed" className="on-dark">
@@ -225,7 +231,7 @@ function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
         <div className="grid rules-head">
           <h2>Reach two targets. Stay above two floors.</h2>
           <p>
-            One account trades BTC, ETH, SOL and XLM from the first order to the second target. Touch either floor and the challenge ends. Here is
+            One account trades BTC, ETH, SOL and XLM from the first order to the second target. Fall below either floor and the challenge ends. Here is
             an example that passes.
           </p>
         </div>
@@ -327,9 +333,9 @@ function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
               <b>Phase 2.</b> Keep the same account and reach {percent(r.p2_bps)} in total.
             </p>
             <p>
-              <b>Funded.</b> Trade a fresh simulated account and withdraw {percent(r.split_bps)} of its profit above the first{" "}
-              {percent(r.buffer_bps)} with <code>claim()</code>, until your payouts add up to the maximum reserved for you. The first payout opens
-              once the account is up {percent(l.trail_bps)}.
+              <b>Funded.</b> Trade a fresh simulated account. <code>claim()</code> pays you {percent(r.split_bps)} of its simulated profit above the
+              first {percent(r.buffer_bps)}, until your payouts add up to the maximum reserved for you. The first payout opens once the closed balance
+              has reached +{percent(l.trail_bps)}.
             </p>
           </div>
         )}
@@ -340,19 +346,19 @@ function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
 
 function Compare() {
   const rows: [question: string, theirs: string, why: string, ours: string, because: ReactNode][] = [
-    ["Can the rules change after I pay?", "They can.", "Rules live on the firm’s server.", "No.", "A plan is frozen once it is sold."],
-    ["Who decides if I passed?", "The firm.", "On its own system.", "Arithmetic.", "Your orders and public prices, replayable by anyone."],
-    ["Is my reward set aside?", "Seldom.", "Some publish a reserve wallet.", "Yes.", "The full maximum, at purchase."],
+    ["Can the rules change after I pay?", "Often.", "Rules live on the firm’s server.", "No.", "A plan is frozen once it is sold."],
+    ["Who decides if I passed?", "The firm.", "Usually on its own system.", "The contract.", "From your orders and public prices."],
+    ["Is my reward set aside?", "Rarely published.", "A few show a reserve wallet.", "Yes.", "The full maximum, at purchase."],
     [
       "Can the firm refuse a payout?",
-      "It can.",
+      "Often.",
       "Terms often leave payouts to the firm’s discretion.",
       "No.",
       <Fragment key="claim">
         The contract decides, and your own <code>claim()</code> pays it.
       </Fragment>,
     ],
-    ["Can I check all this?", "Partly.", "Payouts and wallets, not the evaluation.", "Yes.", "Orders, prices and verdicts are on chain."],
+    ["Can I check all this?", "Partly.", "Usually payouts, not the evaluation.", "Yes.", "Orders, prices and results are on chain."],
     ["Is it real money today?", "In part.", "Fees and payouts are real; trading is often simulated.", "No.", "Testnet only. Test assets have no value."],
   ];
   return (
@@ -391,7 +397,17 @@ function Compare() {
             ))}
           </tbody>
         </table>
-        <p className="small soft">Typical terms summarise common practice; firms differ.</p>
+        <p className="small soft">
+          The middle column is our summary of common practice; firms differ. Reported cases:{" "}
+          <a href="https://financemagnates.com/forex/prop-firm-fundingticks-faces-massive-backlash-after-retroactive-rule-change/">
+            rules changed after the sale
+          </a>{" "}
+          (2025) and{" "}
+          <a href="https://www.financemagnates.com/forex/prop-trading-firm-the-funded-trader-cites-internal-audit-to-suspend-payouts/">
+            payouts suspended
+          </a>{" "}
+          (2024).
+        </p>
       </div>
     </section>
   );
@@ -410,8 +426,8 @@ function Agents({ refused }: { refused: boolean }) {
         <div className="agent-head">
           <h2>Let an agent trade your account for up to 30 days.</h2>
           <p>
-            Sign <code>set_delegate</code> once and an agent key can trade one account until the day you choose. It works through the OrbitProp MCP
-            server, which can also cap its order size.
+            Give an agent’s key access on your account’s page, and it can trade that one account until the day you choose. It works through the
+            OrbitProp MCP server, which can also cap its order size. An agent can lose the challenge, as you can.
           </p>
         </div>
         <div className="phase">

@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Stage, challengeTotals } from "@orbitprop/sdk";
-import { loadNetwork, loadProofs } from "@orbitprop/sdk/node";
 import { Figure, Head, Section, TxLink } from "@/components/app/ui";
 import { assetName } from "@/lib/catalog";
 import { readBooks, readPlans } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { explorer } from "@/lib/explorer";
 import { clock, dateTime, day, short, tokens } from "@/lib/format";
+import { cheatProofs } from "@/lib/proofs";
 
 export const metadata: Metadata = {
   title: "Transparency",
@@ -37,8 +37,7 @@ export default async function TransparencyPage() {
   const covered = held >= vault.reserved;
   const share = (v: bigint) => (held > 0n ? `${Number((v * 10_000n) / held) / 100}%` : "0%");
 
-  const proofsNetwork = loadNetwork("testnet");
-  const proofs = loadProofs(proofsNetwork);
+  const cheats = cheatProofs();
 
   return (
     <>
@@ -70,7 +69,7 @@ export default async function TransparencyPage() {
         </div>
         <dl className="figures">
           <Figure label="Held by the contract">{tokens(held)}</Figure>
-          <Figure label="Set aside for traders" hint="nobody can withdraw it">
+          <Figure label="Set aside for traders" hint="the admin cannot withdraw it">
             {tokens(vault.reserved)}
           </Figure>
           <Figure label="Free" hint="backs new sales; the admin may withdraw it">
@@ -186,10 +185,10 @@ export default async function TransparencyPage() {
         )}
       </Section>
 
-      {proofs && (
+      {cheats && (
         <Section tone="light" title="What we tried to cheat." id="attempts">
           <p className="lead">
-            Transactions sent to the live testnet contracts on {dateTime(Date.parse(proofs.ranAt) / 1000)}, with fresh keys. What is not a caller’s to
+            Transactions sent to the live testnet contracts on {dateTime(Date.parse(cheats.proofs.ranAt) / 1000)}, with fresh keys. What is not a caller’s to
             do, the contracts refused.
           </p>
           <div className="scroll">
@@ -202,7 +201,7 @@ export default async function TransparencyPage() {
                 </tr>
               </thead>
               <tbody>
-                {proofs.attempts.map((a) => (
+                {cheats.proofs.attempts.map((a) => (
                   <tr key={a.id}>
                     <th scope="row">
                       <b>{a.who}</b> {a.tried}
@@ -212,7 +211,7 @@ export default async function TransparencyPage() {
                       <span>{a.outcome}</span>
                     </td>
                     <td>
-                      <TxLink network={proofsNetwork} hash={a.tx} />
+                      <TxLink network={cheats.network} hash={a.tx} />
                     </td>
                   </tr>
                 ))}

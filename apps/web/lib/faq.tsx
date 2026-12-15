@@ -20,12 +20,12 @@ export function questions(links: { venue?: string; prices?: string; code: string
     {
       top: true,
       q: "What can the admin still do?",
-      a: "The trading venue has no admin. The challenge program has one: it can add plans, stop selling one, and withdraw vault funds that are not reserved. It cannot touch a reserve or edit a plan that has been sold.",
+      a: "The trading venue has no admin. The challenge program has one: it can add plans, change a plan nobody has bought yet, stop selling one, and withdraw vault funds that are not reserved, fees included. It cannot withdraw a reserve or edit a plan that has been sold.",
     },
     {
       top: true,
       q: "Where do prices come from?",
-      a: "Reflector, a public oracle on Stellar, every five minutes. Sprint uses a demo replay every 10 seconds and is marked as a demo.",
+      a: "Reflector, a public oracle on Stellar, every five minutes. Sprint uses a demo replay instead, one price every 10 seconds. That replay is public in advance, so Sprint’s maximum reward is below its fee.",
     },
     {
       top: true,
@@ -33,48 +33,53 @@ export function questions(links: { venue?: string; prices?: string; code: string
       a: (
         <>
           An account’s orders are in the {to(links.venue, "trading venue")} and its prices in the {to(links.prices, "price adapter")}. Both are
-          public. Replay them and you get the same verdict: <a href="/verify">the verify page</a> does it in your browser, and an agent can call{" "}
-          <code>verify_account</code>.
+          public. <a href="/verify">The verify page</a> replays every fill and the balance from them in your browser, and an agent can do the same with{" "}
+          <code>verify_account</code>. The replay does not yet re-check margin or the loss limits; the venue contract enforces those.
         </>
       ),
     },
     {
       top: true,
       q: "What if I break a loss limit?",
-      a: "The challenge ends, and your reserve returns to the vault. The daily limit is 5% below the balance you start the day with. The max-loss floor starts 10% below your starting balance, follows your highest balance up and stops at your starting balance.",
+      a: "The challenge ends, and what is left of your reserve returns to the vault. Profit you have not claimed is lost; rewards already paid stay yours. On the 10K to 100K plans the daily limit is 5% below the balance you start the day with, and the max-loss floor starts 10% below your starting balance, follows your highest balance up and stops at your starting balance.",
     },
     {
       top: true,
       q: "How do I get a reward?",
       a: (
         <>
-          Once funded, you call <code>claim()</code> from your own wallet, and the contract pays 80% of your profit above the first 1%, from the
-          reserve set aside at purchase. The first payout opens when the funded account is up 10%, because its max-loss floor has then reached your
-          starting balance. Payouts are at least 7 days apart, the first one 7 days after funding.
+          Once funded, you call <code>claim()</code> from your own wallet. On the 10K to 100K plans it pays 80% of your simulated profit above the first
+          1%, up to your plan’s maximum in total: 800 on a 10K account, reached at +11%. The money comes from the reserve set aside at purchase.
+          Payouts open once the closed balance has reached +10%, because the max-loss floor has then reached your starting balance. They are at
+          least 7 days apart, the first one 7 days after funding.
         </>
       ),
     },
     {
       top: true,
       q: "Which wallets can I use?",
-      a: "Varial (formerly Freighter), xBull, Albedo, Hana and Rabet, set to testnet. Or try it with a guest key: it is made and kept in your browser and gets free test XLM.",
+      a: "Varial (formerly Freighter), xBull, Albedo, Hana and Rabet, set to testnet. Or use a guest key, which is made and kept in your browser and gets free test XLM. We have tested every step with the guest key; support for the other wallets is new.",
     },
     {
       top: true,
       q: "What if OrbitProp’s servers stop?",
-      a: "Anyone can advance an account with the public prices, and the result is the same whoever does it. This site does it for you when our keeper is late.",
+      a: "Anyone can advance an account with the public prices, and the result is the same whoever does it. This site does it for you when our keeper is late. A price that nobody stores within about a day is skipped, the same for every account.",
     },
     {
       q: "Why does my order not fill at once?",
-      a: "An order fills at the first price published after you placed it, so nobody can trade on a price they already know. Reflector publishes every five minutes and a price counts once it is final, two minutes later. A market order therefore fills two to seven minutes after you send it, or within about 20 seconds on Sprint.",
+      a: "An order fills at the first price timed after it, so nobody can trade on a price that is already out. Reflector has one every five minutes, and it counts once it is final, two minutes later. A market order therefore fills two to seven minutes after you send it, or within about 20 seconds on Sprint.",
     },
     {
       q: "How do I pay in XLM?",
       a: `The checkout swaps your XLM to exactly the fee in test ${code} on Stellar’s built-in exchange, in one transaction. It shows the price first and never spends more than the limit it shows. Then you sign the purchase itself.`,
     },
     {
+      q: "Can an AI agent trade for me?",
+      a: "Yes. On your account’s page you can give an agent’s key access for up to 30 days. It can place and cancel orders on that one account, so it can also lose the challenge. It cannot claim, move funds or extend its own access, and you can remove it at any time.",
+    },
+    {
       q: "What do I sign?",
-      a: "Buying, moving to the next phase and claiming each take one signature. Orders take one each, unless you turn on one-click trading: then a key in your browser may place and cancel orders on that one account for about a day. It can never move money.",
+      a: "Buying, moving to the next phase and claiming each take one signature, and paying in XLM takes one more for the swap. An order takes one, and a stop loss or take profit on it can take a second. With one-click trading a key in your browser signs the orders on that one account for about a day; it can never move money. A guest key signs when you press the button, without asking again.",
     },
     {
       q: "What does it cost besides the fee?",
@@ -86,7 +91,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     },
     {
       q: "Can I hold positions overnight or over a weekend?",
-      a: "Yes. The daily limit starts again at 00:00 UTC from your balance then, so an open profit or loss counts against the new day’s limit.",
+      a: "Yes. The daily limit starts again at 00:00 UTC from your balance then, so an open loss at midnight counts against the new day’s limit and an open profit adds room.",
     },
     {
       q: "Why is my maximum reward capped?",
@@ -100,7 +105,8 @@ export function questions(links: { venue?: string; prices?: string; code: string
       q: "What do you know about me?",
       a: (
         <>
-          Your wallet address, which is public on Stellar, and nothing else. There are no accounts, no email and no tracking. See{" "}
+          Your wallet address, which is public on Stellar. There are no accounts, no email and no tracking; our host sees your IP address, as any
+          website’s does. See{" "}
           <a href="/privacy">privacy</a>.
         </>
       ),

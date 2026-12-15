@@ -34,15 +34,18 @@ export default async function HowItWorksPage() {
           <p>
             You sign one call to the {to(c.prop_challenge.id, "challenge program")}. In the same transaction it takes the fee in {asset}, sets your
             maximum reward aside in its vault and opens a simulated account for you in the {to(c.venue.id, "trading venue")}. If the vault cannot
-            cover the reward, the purchase fails and you keep your money.
+            cover the reward, the purchase fails and no fee is taken.
           </p>
-          <p>The plan’s rules are copied into your account. The venue has no function to change them, for anybody.</p>
+          <p>
+            Loss limits, markets and leverage are copied into your account, and the venue has no function to change them, for anybody. Targets,
+            profit share and maximum reward stay in the plan, which is frozen once it has been sold.
+          </p>
         </Part>
         <Part title="You trade">
           <p>
-            An order is a signed transaction that stores what you want and when you asked for it. It can only fill at a price published later. That is
-            what makes a public ledger safe to trade on: nobody, including us, can see your order and trade ahead of it in your account, and you
-            cannot use a price you have already seen.
+            An order is a signed transaction that stores what you want and when you asked for it. It can only fill at a price timed after it. That is
+            what makes a public ledger safe to trade on: everyone can see your order, but its fill depends on a price that is not out yet, and you
+            cannot use one you have already seen.
           </p>
         </Part>
         <Part title="Prices decide">
@@ -63,8 +66,8 @@ export default async function HowItWorksPage() {
         </Part>
         <Part title="You get paid">
           <p>
-            You sign a claim. The program works out your share and sends {asset} from your reserve to your wallet in that same transaction. No request,
-            no waiting for a payout run.
+            You sign a claim. The program works out your share and sends {asset} from your reserve to your wallet in that same transaction. Nobody
+            reviews it first.
           </p>
         </Part>
       </Doc>
@@ -87,25 +90,26 @@ export default async function HowItWorksPage() {
         </Part>
         <Part title="What the admin can do">
           <p>
-            The challenge program has an admin key. It can add a plan, stop selling one, and withdraw vault funds that are not set aside for traders.
+            The challenge program has an admin key. It can add a plan, change one nobody has bought yet, including its price
+            source, stop selling one, and withdraw vault funds that are not set aside for traders, fees included.
             It cannot change a plan that has been sold, take from a reserve, or touch a trading account. The venue and the price adapter have no admin.
           </p>
         </Part>
         <Part title="If something stops">
           <ul>
-            <li>Our keeper stops: anyone can write prices to accounts, and this site does it for you while you have it open.</li>
+            <li>Our keeper stops: anyone can write prices to accounts, and this site does it for you while you have it open. A price
+              that nobody stores within about a day is skipped, the same for every account.</li>
             <li>
-              Reflector stops: accounts freeze at the last price and continue when it returns. A price nobody stored within about a day is a gap, the
-              same for every account.
+              Reflector stops: accounts stay at the last price and continue when it returns.
             </li>
             <li>This website stops: your account and reserve stay in the contracts, and any Stellar client can call them.</li>
           </ul>
         </Part>
         <Part title="For AI agents">
           <p>
-            An agent can trade an account through our MCP server with its own key. That key can place and cancel orders until a date you set, and
-            nothing else: it cannot claim, move funds or extend its own access. It can also replay any account and check the verdict with{" "}
-            <code>verify_account</code>.
+            An agent can trade an account through our MCP server with its own key. You give that key access on your account’s page, until a date
+            you set. It can place and cancel orders, so it can also lose the challenge. It cannot claim, move funds or extend its own access. It can
+            replay any account’s fills with <code>verify_account</code>.
           </p>
         </Part>
         <div className="row after">

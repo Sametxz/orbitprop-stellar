@@ -24,14 +24,14 @@ export default function RiskPage() {
         </Part>
         <Part title="Prices come in steps">
           <p>
-            A price arrives every five minutes. Between two of them the market can move past your stop loss, and the stop fills at the next price, not
+            A price arrives every five minutes, or every 10 seconds on Sprint. Between two of them the market can move past your stop loss, and the stop fills at the next price, not
             at yours. Such a step can also take the account below its loss limit before you can react.
           </p>
         </Part>
         <Part title="Leverage">
           <p>
             Leverage multiplies losses as much as gains. At 1:5, a 1% move against a position that uses all your margin costs 5% of the account, which is
-            the whole daily limit.
+            the whole daily limit on the 10K to 100K plans.
           </p>
         </Part>
         <Part title="The technology">
