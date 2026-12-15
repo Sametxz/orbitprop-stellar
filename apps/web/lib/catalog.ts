@@ -1,4 +1,4 @@
-import { lifetimeCap, paymentAsset, type Deployment, type Product, type ProductEntry } from "@orbitprop/sdk";
+import { lifetimeCap, paymentAsset, type Deployment, type Product, type ProductEntry, type Vault } from "@orbitprop/sdk";
 import { assetLabel, duration } from "./format.ts";
 
 /** A challenge on sale, as the program's contract stores it. */
@@ -54,3 +54,8 @@ export const claimGap = (product: Product) => duration(product.rules.claim_gap_s
 
 /** "test USDC" on networks whose coins are free. */
 export const assetName = (deployment: Deployment) => `test ${paymentAsset(deployment).code}`;
+
+/** The vault can set the plan's maximum reward aside (the fee goes in first), so `join` would sell it. */
+export function onSale(p: Plan, vault: Vault): boolean {
+  return p.active && vault.free + p.product.fee >= p.cap;
+}

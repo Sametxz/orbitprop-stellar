@@ -1,0 +1,218 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Stage, traderChallenges, type TraderChallenge } from "@orbitprop/sdk";
+import { assetName, displayName } from "@/lib/catalog";
+import { errorText } from "@/lib/errors";
+import { day, short, tokens } from "@/lib/format";
+import { STAGES, standing } from "@/lib/standing";
+import { HeldText, useHoldings, useSession } from "./Session";
+import { Track } from "./Track";
+import { Figure, Head } from "./ui";
+
+const POLL_MS = 15_000;
+
+/** The connected wallet's challenges, read from the chain. */
+export function Dashboard() {
+  const { network, deployment, connection, ready, openWallet } = useSession();
+  const address = connection?.signer.address;
+  const held = useHoldings();
+  const [rows, setRows] = useState<TraderChallenge[]>();
+  const [error, setError] = useState<string>();
+  const asset = assetName(deployment);
+
+  useEffect(() => {
+    setRows(undefined);
+    if (!address) return;
+    let live = true;
+    let running = false;
+    const load = async () => {
+      if (running || document.visibilityState !== "visible") return;
+      running = true;
+      try {
+        const r = await traderChallenges(network, deployment, address);
+        if (live) {
+          setRows(r);
+          setError(undefined);
+        }
+      } catch (e) {
+        if (live) setError(errorText(e));
+      } finally {
+        running = false;
+      }
+    };
+    void load();
+    const t = setInterval(load, POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [network, deployment, address]);
+
+  if (!address) {
+    return (
+      <>
+        <Head title="Your challenges.">
+          <p className="lead">Connect the wallet you bought them with. There is no account to make: the contract knows your address.</p>
+          <div className="row cta">
+            <button type="button" className="btn" onClick={openWallet} disabled={!ready}>
+              Connect a wallet
+            </button>
+            <Link className="link" href="/plans">
+              See the plans
+            </Link>
+          </div>
+        </Head>
+      </>
+    );
+  }
+
+  const open = rows?.filter((r) => r.evaluation.stage !== Stage.Failed) ?? [];
+  const ended = rows?.filter((r) => r.evaluation.stage === Stage.Failed) ?? [];
+  const paid = rows?.reduce((a, r) => a + r.challenge.paid, 0n) ?? 0n;
+  const reserved = open.reduce((a, r) => a + r.challenge.reserved, 0n);
+  return (
+    <>
+      <Head title="Your challenges." slim>
+        <dl className="figures">
+          <Figure label="Wallet" hint={held.value ? <HeldText h={held.value} /> : held.error}>
+            {short(address)}
+          </Figure>
+          <Figure label="Open challenges">{rows ? open.length : "…"}</Figure>
+          <Figure label="Reserved for you" hint={asset}>
+            {rows ? tokens(reserved) : "…"}
+          </Figure>
+          <Figure label="Paid to you" hint={asset}>
+            {rows ? tokens(paid) : "…"}
+          </Figure>
+        </dl>
+      </Head>
+      <section className="block on-dark">
+        <div className="wrap">
+          {error && (
+            <p className="note bad" role="alert">
+              {error}
+            </p>
+          )}
+          {!rows && !error && <p className="soft">Reading your challenges from the chain…</p>}
+          {rows?.length === 0 && (
+            <div className="empty">
+              <h2>No challenge yet.</h2>
+              <p className="lead">Pick a size, or try Sprint: a demo on replayed prices that takes minutes instead of weeks.</p>
+              <div className="row">
+                <Link className="btn" href="/plans">
+                  See the plans
+                </Link>
+                <Link className="link" href="/checkout/sprint">
+                  Try Sprint
+                </Link>
+              </div>
+            </div>
+          )}
+          {open.length > 0 && (
+            <ul className="challenges">
+              {open.map((r) => (
+                <OpenRow key={r.challenge.id.toString()} r={r} asset={asset} />
+              ))}
+            </ul>
+          )}
+          {ended.length > 0 && (
+            <>
+              <h2 className="t3 ended">Ended</h2>
+              <div className="scroll">
+                <table className="list">
+                  <thead>
+                    <tr>
+                      <th scope="col">Challenge</th>
+                      <th scope="col">Bought</th>
+                      <th scope="col">Ended in</th>
+                      <th scope="col" className="num">
+                        Last balance
+                      </th>
+                      <th scope="col" className="num">
+                        Paid to you
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ended.map(({ challenge: c, product, summary }) => (
+                      <tr key={c.id.toString()}>
+                        <th scope="row">
+                          <Link href={`/account/${c.id}`}>
+                            {displayName(product.product.name)} #{c.id.toString()}
+                          </Link>
+                        </th>
+                        <td>{day(c.joined_at)}</td>
+                        <td>{c.funded_at > 0n ? "Funded stage" : "Evaluation"}</td>
+                        <td className="num">{tokens(summary.balance)}</td>
+                        <td className="num">{tokens(c.paid)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          {rows && rows.length > 0 && (
+            <div className="row after">
+              <Link className="btn quiet" href="/plans">
+                Start another challenge
+              </Link>
+              <Link className="link" href={`/trader/${address}`}>
+                Your public record
+              </Link>
+            </div>
+          )}
+        </div>
+      </section>
+    </>
+  );
+}
+
+function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
+  const { challenge: c, product, evaluation, summary } = r;
+  const s = standing(product.product, evaluation.stage, summary);
+  const claimable = evaluation.metrics.find((m) => m.label === "claimable")?.value ?? 0n;
+  const next = evaluation.actions.includes("claim")
+    ? `Claim ${tokens(claimable)}`
+    : evaluation.actions.includes("progress")
+      ? evaluation.stage === Stage.Phase1
+        ? "Move to phase 2"
+        : "Open the funded account"
+      : undefined;
+  return (
+    <li>
+      <div className="who">
+        <h2>{displayName(product.product.name)}</h2>
+        <p>
+          {STAGES[evaluation.stage]}
+          <span className="soft">
+            {" "}
+            #{c.id.toString()}, bought {day(c.joined_at)}
+          </span>
+        </p>
+      </div>
+      <div className="equity">
+        <span className="soft small">Equity</span>
+        <b>{tokens(s.equity)}</b>
+      </div>
+      <Track product={product.product} s={s} />
+      <div className="go">
+        <Link className={next ? "btn" : "btn quiet"} href={`/account/${c.id}`}>
+          {next ?? "Trade"}
+        </Link>
+        {c.funded_at > 0n && (
+          <Link className="link" href={`/certificate/${c.id}`}>
+            Certificate
+          </Link>
+        )}
+      </div>
+      {claimable > 0n && !next && (
+        <p className="soft small wide">
+          {tokens(claimable)} {asset} earned so far; open it to see when you can claim.
+        </p>
+      )}
+    </li>
+  );
+}

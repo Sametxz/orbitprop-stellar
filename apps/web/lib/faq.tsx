@@ -86,7 +86,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     },
     {
       q: "Can I hold positions overnight or over a weekend?",
-      a: "Yes. The daily limit starts again at 00:00 UTC from the equity you have then.",
+      a: "Yes. The daily limit starts again at 00:00 UTC from your balance then, so an open profit or loss counts against the new day’s limit.",
     },
     {
       q: "Why is my maximum reward capped?",

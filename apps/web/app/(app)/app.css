@@ -1,0 +1,1109 @@
+/* Pages of the app. Colours, type and controls come from base.css. */
+
+/* ---------- grounds ---------- */
+.head {
+  overflow: hidden;
+  background: var(--petrol);
+  padding: calc(var(--nav) + 44px) 0 64px;
+}
+.head.slim {
+  padding: calc(var(--nav) + 20px) 0 36px;
+}
+h1 {
+  font-weight: 700;
+  font-stretch: 76%;
+  font-size: clamp(44px, 5.4vw, 80px);
+  line-height: 0.98;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.head.slim h1 {
+  font-size: clamp(38px, 4.2vw, 60px);
+}
+.head .lead {
+  margin-top: 20px;
+  text-wrap: pretty;
+}
+.block {
+  padding: 72px 0 88px;
+}
+.block.on-light {
+  background: var(--polar);
+}
+.block.on-dark {
+  background: var(--night);
+}
+.block.on-dark + .block.on-dark {
+  border-top: 1px solid var(--line);
+}
+.block > .wrap > h2 + * {
+  margin-top: 36px;
+}
+.after {
+  margin-top: 28px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+.wrap-any {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- controls ---------- */
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.btn.small,
+.btn.quiet {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 16px;
+}
+.btn.quiet {
+  background: none;
+  color: inherit;
+  border: 1px solid var(--line);
+}
+.btn.quiet:hover:not(:disabled) {
+  border-color: currentColor;
+}
+.on-light .seg label:hover span,
+.on-light .seg input:checked + span {
+  color: var(--text-ink);
+}
+.on-light .seg input:checked + span {
+  box-shadow: inset 0 -4px var(--ink);
+}
+.link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.link.inline {
+  min-height: 0;
+  padding: 0 2px;
+}
+.note {
+  margin-top: 14px;
+  padding-left: 14px;
+  border-left: 3px solid var(--line);
+  max-width: 62ch;
+}
+.note.bad {
+  border-color: var(--floor);
+}
+.on-light .note.bad {
+  border-color: var(--rust);
+}
+.check {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 14px;
+  align-items: start;
+  max-width: 58ch;
+  cursor: pointer;
+}
+.check input {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  margin: 2px 0 0;
+  border: 2px solid currentColor;
+  border-radius: var(--r);
+  background: none;
+  cursor: pointer;
+}
+.check input:checked {
+  background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M4 10.5l4 4L16 6' fill='none' stroke='%23F6F1EA' stroke-width='2.4'/%3E%3C/svg%3E");
+  border-color: var(--ink);
+}
+.field {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--soft);
+}
+.field input,
+.field select {
+  display: block;
+  width: 100%;
+  height: 48px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: none;
+  color: var(--text);
+  font-family: var(--semi);
+  font-size: 18px;
+  font-weight: 600;
+  font-stretch: 88%;
+}
+.on-light .field input,
+.on-light .field select {
+  color: var(--text-ink);
+}
+.field select option {
+  color: var(--text-ink);
+  background: var(--polar);
+}
+.field input:hover,
+.field select:hover {
+  border-color: var(--soft);
+}
+.field input::placeholder {
+  color: var(--soft);
+  font-weight: 400;
+}
+
+/* ---------- tables ---------- */
+.list {
+  width: 100%;
+  border-collapse: collapse;
+  line-height: 1.35;
+}
+.list th,
+.list td {
+  padding: 14px 24px 14px 0;
+  text-align: left;
+  font-weight: 400;
+  vertical-align: baseline;
+}
+.list th:last-child,
+.list td:last-child {
+  padding-right: 0;
+}
+.list thead th {
+  padding-block: 0 10px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--soft);
+}
+.list tbody tr {
+  border-top: 1px solid var(--line);
+}
+.list tbody tr:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.list td {
+  font-weight: 600;
+  font-stretch: 88%;
+}
+.list td > span {
+  display: block;
+  font-size: 15px;
+  font-weight: 400;
+  font-stretch: 100%;
+  color: var(--soft);
+}
+.list .num {
+  text-align: right;
+}
+.list.compact th,
+.list.compact td {
+  padding-block: 9px;
+  font-size: 17px;
+}
+.list.compact td {
+  text-align: right;
+}
+.list.compact th {
+  padding-right: 16px;
+}
+.scroll {
+  overflow-x: auto;
+}
+.plans .size {
+  font-family: var(--cond);
+  font-size: 44px;
+  line-height: 1;
+  font-weight: 700;
+  font-stretch: 78%;
+  letter-spacing: -0.01em;
+}
+.plans th,
+.plans td {
+  padding-block: 22px;
+  vertical-align: middle;
+}
+.plans td b {
+  font-family: var(--cond);
+  font-size: 30px;
+  line-height: 1.1;
+  font-weight: 700;
+  font-stretch: 80%;
+}
+.plans .buy {
+  text-align: right;
+}
+.aside-plan {
+  margin-top: 56px;
+  max-width: 68ch;
+}
+.aside-plan p {
+  margin: 8px 0 20px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 72px;
+  border-bottom: 1px solid var(--line);
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 20px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.facts dt {
+  font-weight: 600;
+}
+.facts dd {
+  color: var(--soft);
+}
+
+/* ---------- checkout ---------- */
+.checkout .pay-side {
+  grid-column: 1 / span 7;
+}
+.checkout .terms-side {
+  grid-column: 9 / -1;
+}
+.terms-side .list {
+  margin: 14px 0 18px;
+}
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps > li {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr);
+  gap: 12px 24px;
+  padding: 28px 0 32px;
+  border-top: 1px solid var(--line);
+}
+.steps > li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.steps h2 {
+  font-family: var(--semi);
+  text-wrap: initial;
+}
+.steps .n {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-right: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
+}
+.steps .ok .n {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--text);
+}
+.steps p + .btn,
+.steps .check + .btn {
+  margin-top: 18px;
+}
+.steps p + p {
+  margin-top: 4px;
+}
+.steps p.note {
+  margin-top: 14px;
+}
+.steps .small {
+  margin-top: 12px;
+}
+.steps .pay {
+  margin: -8px 0 16px;
+}
+.seg.two {
+  --n: 2;
+  width: min(300px, 100%);
+}
+.done h2:focus {
+  outline: none;
+}
+.done .lead {
+  margin: 20px 0 28px;
+}
+.receipt {
+  margin-top: 40px;
+  border-bottom: 1px solid var(--line);
+  max-width: 560px;
+}
+.receipt div {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- wallet dialog ---------- */
+.wallet .row {
+  margin-top: 20px;
+}
+.wallet .row.links {
+  margin-top: 8px;
+  gap: 4px 24px;
+}
+.wallet p.small {
+  margin-top: 16px;
+}
+dialog .wallets li {
+  padding: 0;
+}
+.wallets button {
+  display: block;
+  width: 100%;
+  padding: 12px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  line-height: 1.35;
+}
+.wallets button:disabled {
+  cursor: default;
+}
+.wallets b {
+  display: block;
+  font-family: var(--semi);
+  font-size: 19px;
+  font-weight: 600;
+  font-stretch: 88%;
+}
+.wallets span {
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--soft);
+}
+.wallets button:hover:not(:disabled) b {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* ---------- figures ---------- */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 28px 32px;
+}
+.figure dt {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--soft);
+}
+.figure b {
+  display: block;
+  font-family: var(--cond);
+  font-size: 34px;
+  line-height: 1.15;
+  font-weight: 700;
+  font-stretch: 78%;
+  letter-spacing: -0.01em;
+}
+.figure span {
+  display: block;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--soft);
+}
+.figure.bad b {
+  color: var(--floor);
+}
+.on-light .figure.bad b {
+  color: var(--rust);
+}
+
+@media (max-width: 1023px) {
+  .checkout .pay-side,
+  .checkout .terms-side {
+    grid-column: 1 / -1;
+  }
+  .checkout .terms-side {
+    margin-top: 56px;
+  }
+  .facts {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 899px) {
+  /* Each plan becomes a block: its size, its figures by name, its button. */
+  .plans thead {
+    display: none;
+  }
+  .plans,
+  .plans tbody,
+  .plans tr,
+  .plans th,
+  .plans td {
+    display: block;
+  }
+  .plans tr {
+    padding: 20px 0 24px;
+  }
+  .list.plans th,
+  .list.plans td {
+    padding: 0;
+  }
+  .plans td:not(.buy) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 16px;
+    margin-top: 8px;
+  }
+  .plans td:not(.buy)::before {
+    content: attr(data-k);
+    font-weight: 400;
+    font-stretch: 100%;
+    color: var(--soft);
+    margin-right: auto;
+  }
+  .plans td > span {
+    flex-basis: 100%;
+    text-align: right;
+  }
+  .plans .buy {
+    margin-top: 18px;
+    text-align: left;
+  }
+}
+@media (max-width: 699px) {
+  .head {
+    padding: calc(var(--nav) + 24px) 0 40px;
+  }
+  .head.slim {
+    padding: calc(var(--nav) + 8px) 0 28px;
+  }
+  .block {
+    padding: 48px 0 60px;
+  }
+  .steps > li {
+    grid-template-columns: 1fr;
+    padding: 22px 0 26px;
+  }
+  .facts > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
+/* ---------- dashboard ---------- */
+.head .cta {
+  margin-top: 28px;
+}
+.head .figures {
+  margin-top: 28px;
+}
+.empty .lead {
+  margin: 16px 0 28px;
+}
+.challenges > li {
+  display: grid;
+  grid-template-columns: minmax(0, 270px) 130px minmax(0, 1fr) minmax(130px, auto);
+  gap: 12px 36px;
+  align-items: center;
+  padding: 26px 0;
+  border-top: 1px solid var(--line);
+}
+.challenges > li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.challenges h2 {
+  font-size: 44px;
+}
+.challenges .who p {
+  margin-top: 4px;
+  line-height: 1.35;
+}
+.challenges .equity b {
+  display: block;
+  font-family: var(--cond);
+  font-size: 30px;
+  line-height: 1.15;
+  font-weight: 700;
+  font-stretch: 80%;
+}
+.challenges .go {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.challenges .wide {
+  grid-column: 3 / -1;
+}
+.ended {
+  margin: 56px 0 18px;
+}
+
+/* An account on one line: floor, start, target, and its equity. */
+.track .line {
+  position: relative;
+  height: 14px;
+  border-bottom: 2px solid var(--text-2);
+}
+.track i {
+  position: absolute;
+}
+.track .lost {
+  left: 0;
+  top: 0;
+  bottom: -2px;
+  min-width: 3px;
+  background: var(--rust);
+  border-right: 3px solid var(--floor);
+}
+.track .tick {
+  bottom: -2px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--text-2);
+}
+.track .goal {
+  height: 16px;
+  background: var(--text);
+}
+.track .at {
+  bottom: -8px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: left 0.5s var(--ease);
+}
+.track .ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px 20px;
+  margin-top: 14px;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--soft);
+}
+.track .ends span:last-child:not(:first-child) {
+  text-align: right;
+}
+.track .ends b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---------- trading ---------- */
+.desk-head .title {
+  align-items: baseline;
+}
+.desk-head .push {
+  margin-left: auto;
+}
+.figures.tight {
+  gap: 18px 32px;
+}
+.figures.tight b {
+  font-size: 28px;
+}
+.desk-head .track {
+  margin-top: 30px;
+}
+.block.desk {
+  padding: 32px 0 64px;
+}
+.stage-note {
+  padding-bottom: 28px;
+}
+.stage-note p + .row,
+.stage-note .figures + .row {
+  margin-top: 20px;
+}
+/* Stays in view at the bottom while the desk is on screen. */
+.messages {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin-top: 16px;
+}
+.messages .note {
+  margin: 0;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  background: var(--ink);
+}
+.floor-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 48px;
+  align-items: start;
+}
+.floor-plan.alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+.market-head {
+  justify-content: space-between;
+}
+.market .last {
+  text-align: right;
+  line-height: 1.2;
+}
+.market .last b {
+  font-family: var(--cond);
+  font-size: 30px;
+  font-weight: 700;
+  font-stretch: 80%;
+  margin-right: 10px;
+}
+.price-chart {
+  height: clamp(300px, 46vh, 460px);
+  margin-top: 16px;
+  font-family: var(--sans);
+}
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 14px;
+}
+.sides > div,
+.sides label {
+  position: relative;
+}
+.sides input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.sides span {
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  font-family: var(--semi);
+  font-size: 19px;
+  font-weight: 600;
+  font-stretch: 85%;
+  color: var(--soft);
+}
+.sides label:nth-of-type(1) span {
+  border-radius: var(--r) 0 0 var(--r);
+}
+.sides label:nth-of-type(2) span {
+  border-left: 0;
+  border-radius: 0 var(--r) var(--r) 0;
+}
+.sides input:checked + span {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--ink);
+}
+.sides input:focus-visible + span {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.ticket .field {
+  margin-top: 16px;
+}
+.ticket .btn {
+  width: 100%;
+  margin-top: 18px;
+}
+.ticket .btn + p {
+  margin-top: 12px;
+}
+.quick {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-top: 4px;
+}
+.quick button {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--soft);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.quick button:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.pair-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.estimate {
+  margin-top: 18px;
+  font-size: 15px;
+}
+.estimate div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 3px 0;
+}
+.estimate dt {
+  color: var(--soft);
+}
+.estimate dd {
+  font-weight: 600;
+}
+.one-click {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.books {
+  margin-top: 40px;
+}
+.books fieldset {
+  margin-bottom: 20px;
+}
+.book {
+  font-size: 17px;
+}
+.book th,
+.book td {
+  white-space: nowrap;
+}
+.book .acts {
+  text-align: right;
+}
+.book .acts .link {
+  margin-left: 18px;
+}
+.book .loss {
+  color: var(--floor);
+}
+.book tr.edit {
+  border-top: 0;
+}
+.book tr.edit td {
+  padding-top: 0;
+}
+.brackets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 16px;
+  font-stretch: 100%;
+  font-weight: 400;
+}
+.brackets .field {
+  width: 180px;
+}
+.nothing {
+  padding: 8px 0 4px;
+}
+.books .figures {
+  margin-bottom: 28px;
+}
+.curve {
+  position: relative;
+  margin: 8px 0 32px;
+  padding-right: 110px;
+}
+.curve svg {
+  width: 100%;
+  height: 120px;
+  overflow: visible;
+}
+.curve path {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.curve .base {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.curve span {
+  position: absolute;
+  right: 0;
+}
+.curve .hi {
+  top: -8px;
+}
+.curve .lo {
+  bottom: -8px;
+}
+.fine {
+  margin-top: 36px;
+  max-width: 90ch;
+}
+
+@media (max-width: 1099px) {
+  .challenges > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .challenges .track,
+  .challenges .wide {
+    grid-column: 1 / -1;
+  }
+  .challenges .go {
+    flex-direction: row;
+    align-items: center;
+    gap: 20px;
+    grid-column: 1 / -1;
+  }
+  .challenges .equity {
+    text-align: right;
+  }
+  .floor-plan {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 36px;
+  }
+  .side {
+    max-width: 480px;
+  }
+}
+@media (max-width: 699px) {
+  .desk-head .push {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+  .figures {
+    grid-template-columns: 1fr 1fr;
+    gap: 18px 20px;
+  }
+  .figures b {
+    font-size: 28px;
+  }
+  .side {
+    max-width: none;
+  }
+  .price-chart {
+    height: 300px;
+  }
+  .market-head .seg {
+    gap: 20px;
+  }
+  .curve {
+    padding-right: 84px;
+  }
+}
+@media (min-width: 700px) {
+  .head.desk-head {
+    padding: calc(var(--nav) + 4px) 0 26px;
+  }
+  .desk-head .figures {
+    margin-top: 16px;
+  }
+  .desk-head .track {
+    margin-top: 18px;
+  }
+  .desk-head h1 {
+    font-size: 48px;
+  }
+}
+
+/* ---------- pages of text ---------- */
+.doc .part {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: 12px 24px;
+  padding: 30px 0 34px;
+  border-top: 1px solid var(--line);
+}
+.doc .part:last-of-type {
+  border-bottom: 1px solid var(--line);
+}
+.doc .part > div {
+  max-width: 70ch;
+}
+.doc h2 {
+  max-width: 22ch;
+  text-wrap: balance;
+}
+.doc p + p,
+.doc p + ul,
+.doc ul + p {
+  margin-top: 14px;
+}
+.doc li {
+  position: relative;
+  padding-left: 22px;
+}
+.doc li + li {
+  margin-top: 8px;
+}
+.doc li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.76em;
+  width: 10px;
+  height: 1.5px;
+  background: currentColor;
+}
+summary {
+  min-height: 44px;
+  align-content: center;
+  width: fit-content;
+  font-weight: 600;
+  cursor: pointer;
+}
+details p {
+  max-width: 78ch;
+}
+details p + p {
+  margin-top: 10px;
+}
+
+/* ---------- transparency and verify ---------- */
+.vault {
+  height: 34px;
+  margin: 40px 0 20px;
+  border: 1.5px solid var(--ink);
+}
+.vault i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+.attempts {
+  margin-top: 32px;
+}
+.attempts th[scope="row"] {
+  width: 44%;
+}
+.contracts article {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 9fr);
+  gap: 12px 24px;
+  padding: 28px 0;
+  border-top: 1px solid var(--line);
+}
+.contracts {
+  margin-top: 36px;
+  border-bottom: 1px solid var(--line);
+}
+.contracts p {
+  max-width: 74ch;
+}
+.result {
+  font-weight: 600;
+}
+.result.bad,
+.audit .bad {
+  color: var(--floor);
+}
+.on-light .audit .bad {
+  color: var(--rust);
+}
+.hashes {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 20px;
+  margin: 16px 0 8px;
+}
+.hashes dt {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--soft);
+}
+.links th span {
+  display: block;
+  color: var(--soft);
+  font-size: 15px;
+}
+.links td {
+  width: 70px;
+}
+.check-form {
+  align-items: end;
+  margin-top: 28px;
+}
+.check-form .field {
+  width: 200px;
+}
+.audit {
+  margin-top: 32px;
+}
+.audit .scroll {
+  margin-top: 20px;
+}
+
+/* ---------- certificate ---------- */
+.certificate {
+  min-height: min(860px, 100vh);
+}
+.certificate .limb {
+  position: absolute;
+  right: -300px;
+  top: 50%;
+  width: 900px;
+  translate: 0 -50%;
+}
+.certificate h1 {
+  font-size: clamp(72px, 11vw, 168px);
+  line-height: 0.95;
+  margin: 10px 0 24px;
+}
+.certificate dl {
+  max-width: 760px;
+  margin: 40px 0 36px;
+  border-bottom: 1px solid var(--line);
+}
+.certificate dl > div {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 20px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.certificate dt {
+  color: var(--soft);
+}
+.certificate dd:not(.mono) {
+  font-weight: 600;
+}
+.certificate .row + .small {
+  margin-top: 24px;
+  max-width: 60ch;
+}
+
+@media (max-width: 1099px) {
+  .certificate .limb {
+    right: -620px;
+    opacity: 0.6;
+  }
+}
+@media (max-width: 799px) {
+  .doc .part,
+  .contracts article {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .certificate .limb {
+    display: none;
+  }
+  .certificate dl > div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .attempts th[scope="row"] {
+    min-width: 260px;
+  }
+}

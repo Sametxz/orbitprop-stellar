@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Account, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import {
+  checkedSigner,
+  keypairSigner,
   ensureFunded,
   guestWallet,
   isLocalNetwork,
@@ -79,4 +82,22 @@ test("a session key is kept per scope and reused", async () => {
   const fresh = memory();
   await assert.rejects(sessionSigner(local, fresh, "x", async () => false), /has no friendbot/);
   assert.equal(fresh.data.size, 0);
+});
+
+test("a checked signer reports the hash and refuses another account's or network's signature", async () => {
+  const kp = Keypair.random();
+  const tx = new TransactionBuilder(new Account(kp.publicKey(), "1"), { fee: "100", networkPassphrase: TESTNET_PASSPHRASE })
+    .addOperation(Operation.bumpSequence({ bumpTo: "5" }))
+    .setTimeout(60)
+    .build();
+  const hashes: string[] = [];
+  const good = checkedSigner(keypairSigner(kp, TESTNET_PASSPHRASE), TESTNET_PASSPHRASE, (h) => hashes.push(h));
+  await good.signTransaction(tx.toXDR());
+  assert.deepEqual(hashes, [Buffer.from(tx.hash()).toString("hex")]);
+
+  const switched = { ...keypairSigner(Keypair.random(), TESTNET_PASSPHRASE), address: kp.publicKey() };
+  await assert.rejects(checkedSigner(switched, TESTNET_PASSPHRASE).signTransaction(tx.toXDR()), /WrongSignature/);
+  const mainnet = keypairSigner(kp, "Public Global Stellar Network ; September 2015");
+  const signsForMainnet = { ...mainnet, signTransaction: (xdr: string) => mainnet.signTransaction(xdr, { networkPassphrase: "Public Global Stellar Network ; September 2015" }) };
+  await assert.rejects(checkedSigner(signsForMainnet, TESTNET_PASSPHRASE).signTransaction(tx.toXDR()), /WrongSignature/);
 });

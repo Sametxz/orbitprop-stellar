@@ -1,0 +1,51 @@
+import { OrbitError, TxPendingError } from "@orbitprop/sdk";
+
+/** What contract and purchase errors mean for the person who caused them. */
+const TEXT: Record<string, string> = {
+  "prop_challenge:ProductInactive": "This plan is not on sale right now.",
+  "prop_challenge:InsufficientLiquidity": "Sold out: the vault cannot set aside this plan’s maximum reward right now.",
+  "prop_challenge:NotFlat": "Close every position and cancel every order first.",
+  "prop_challenge:TargetNotMet": "The profit target is not reached yet.",
+  "prop_challenge:AccountBehind": "The account has to catch up with the latest prices first.",
+  "prop_challenge:FloorNotLocked": "Payouts open once the account’s max-loss floor has reached its starting balance.",
+  "prop_challenge:ClaimTooEarly": "The time between two payouts has not passed yet.",
+  "prop_challenge:NothingToClaim": "There is nothing to claim right now.",
+  "prop_challenge:NotTrader": "This challenge belongs to another address.",
+  "venue:NotActive": "This account has been halted and takes no more orders.",
+  "venue:InvalidAmount": "The size is not one the venue accepts.",
+  "venue:TooManyOrders": "The account already has 12 orders, the most it can hold.",
+  "venue:SlotsFull": "The account already holds as many positions as its plan allows.",
+  "venue:ClosePending": "That position is already closing.",
+  "venue:CancelPending": "That order is already being cancelled.",
+  "venue:OrderNotFound": "That order no longer exists: it filled or was cancelled.",
+  "venue:PositionNotFound": "That position no longer exists.",
+  "venue:QueueFull": "Too many orders are waiting. Bring the account up to date first.",
+  "venue:InvalidPrice": "That price is out of range.",
+  "venue:BracketsCrossed": "The stop loss and the take profit are on the wrong sides of each other.",
+  "venue:NotOwner": "This account belongs to another address.",
+  "payment:NoMarketData": "The exchange could not be reached for a price. Try again in a moment.",
+  "payment:NoMarket": "There are not enough offers for this amount right now.",
+  "payment:PriceMoved": "The price moved past your limit, so nothing was spent. Try again at the new price.",
+  "payment:NotEnoughXlm": "Not enough XLM for this purchase.",
+  "payment:Unfunded": "This address has no XLM yet.",
+  "payment:Expired": "It was signed too late, so nothing was sent. Try again.",
+  "payment:StaleAccount": "Another transaction from your address went first. Try again.",
+  "wallet:WrongSignature": "The wallet signed with another account or for another network. Check both in the wallet and try again.",
+};
+
+export function errorText(e: unknown): string {
+  if (e instanceof TxPendingError) {
+    return `Sent, but not confirmed yet (transaction ${e.hash.slice(0, 10)}…). It may still land, so wait before trying again.`;
+  }
+  if (e instanceof OrbitError) {
+    const known = TEXT[`${e.contract}:${e.code}`];
+    if (known) return known;
+    if (e.code === "SendFailed" && /insufficient_(balance|fee)/.test(e.detail ?? "")) return "Not enough XLM for the network fee.";
+    if (e.code === "SendFailed" || e.code === "TxFailed") return "The network did not accept the transaction, and nothing changed. Try again.";
+    // A simulation's log is long and meant for developers.
+    if (e.code === "SimulationFailed") return "The contract refused this call, and nothing was sent.";
+  }
+  const text = e instanceof Error ? e.message : String(e);
+  if (/failed to fetch|network ?error|timeout/i.test(text)) return "The Stellar RPC did not answer. Check your connection; the page keeps trying.";
+  return text;
+}

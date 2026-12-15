@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-export const PAGES = [
+const PAGES = [
   ["/plans", "Plans"],
   ["/how-it-works", "How it works"],
   ["/transparency", "Transparency"],
@@ -11,12 +13,15 @@ export const PAGES = [
 ] as const;
 
 /**
- * The bar at the top of every page. `current` marks the page's own link;
- * `children` is the wallet button (on the landing page, a link to the app).
+ * The bar at the top of every page. `children` is the app's wallet button;
+ * the landing page, a document of its own, has a link into the app instead.
  */
-export function SiteNav({ current, children }: { current?: string; children?: ReactNode }) {
+export function SiteNav({ children }: { children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const path = usePathname();
+  // Links from the landing page load a new document anyway.
+  const A = children ? Link : "a";
   useEffect(() => {
     if (!open) return;
     const close = (e: KeyboardEvent) => {
@@ -38,9 +43,9 @@ export function SiteNav({ current, children }: { current?: string; children?: Re
         </button>
         <nav className={open ? "nav-links open" : "nav-links"} id="links" aria-label="Site" onClick={() => setOpen(false)}>
           {PAGES.map(([href, name]) => (
-            <a key={href} href={href} aria-current={current === href ? "page" : undefined}>
+            <A key={href} href={href} aria-current={path === href ? "page" : undefined}>
               {name}
-            </a>
+            </A>
           ))}
         </nav>
         {children ?? (

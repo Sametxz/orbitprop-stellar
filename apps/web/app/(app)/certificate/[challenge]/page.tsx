@@ -1,0 +1,91 @@
+import { cache } from "react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Stage } from "@orbitprop/sdk";
+import { Share } from "@/components/app/Share";
+import { assetName, displayName, percent } from "@/lib/catalog";
+import { readChallenge } from "@/lib/chain";
+import { liveConfig } from "@/lib/config";
+import { explorer } from "@/lib/explorer";
+import { day, tokens } from "@/lib/format";
+
+type Props = { params: Promise<{ challenge: string }> };
+
+/** A challenge that passed both phases; certificates exist for no other. */
+const fundedChallenge = cache(async (id: string) => {
+  if (!/^\d{1,18}$/.test(id)) return undefined;
+  const { network, deployment } = await liveConfig();
+  const found = await readChallenge(network, deployment, BigInt(id));
+  return found && found.challenge.funded_at > 0n ? { ...found, network, deployment } : undefined;
+});
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const f = await fundedChallenge((await params).challenge);
+  if (!f) return { title: "Certificate not found" };
+  const name = displayName(f.product.name);
+  const paid = f.challenge.paid > 0n ? ` ${tokens(f.challenge.paid)} ${assetName(f.deployment)} paid by contract.` : "";
+  return { title: `Funded on ${name}`, description: `Passed both phases of the OrbitProp ${name} challenge on ${day(f.challenge.funded_at)}.${paid}` };
+}
+
+export default async function CertificatePage({ params }: Props) {
+  const f = await fundedChallenge((await params).challenge);
+  if (!f) notFound();
+  const { challenge: c, product, network, deployment } = f;
+  const name = displayName(product.name);
+  const contract = deployment.contracts.prop_challenge.id;
+  const href = explorer(network, "contract", contract);
+  return (
+    <section className="head on-dark certificate">
+      <svg className="limb" viewBox="0 0 900 900" aria-hidden="true">
+        <circle cx="450" cy="450" r="448" fill="#0b1517" />
+        <path d="M450 2A448 448 0 0 0 450 898" fill="none" stroke="#f6f1ea" strokeWidth="2.5" />
+      </svg>
+      <div className="wrap">
+        <p className="t3">OrbitProp {name} challenge</p>
+        <h1>Funded.</h1>
+        <p className="lead">
+          Passed +{percent(product.rules.p1_bps)} and +{percent(product.rules.p2_bps)} on a simulated account of {tokens(product.limits.start, 0)}{" "}
+          without falling below its loss limits.
+        </p>
+        <dl>
+          <div>
+            <dt>Trader</dt>
+            <dd className="mono wrap-any">
+              <Link href={`/trader/${c.trader}`}>{c.trader}</Link>
+            </dd>
+          </div>
+          <div>
+            <dt>Funded on</dt>
+            <dd>{day(c.funded_at)}</dd>
+          </div>
+          <div>
+            <dt>Rewards paid</dt>
+            <dd>
+              {tokens(c.paid)} {assetName(deployment)}
+            </dd>
+          </div>
+          <div>
+            <dt>The account now</dt>
+            <dd>{c.stage === Stage.Failed ? "Ended below a loss limit later" : "Open"}</dd>
+          </div>
+          <div>
+            <dt>Recorded by</dt>
+            <dd className="mono wrap-any">
+              {href ? <a href={href}>{contract}</a> : contract}, challenge {c.id.toString()}
+            </dd>
+          </div>
+        </dl>
+        <div className="row">
+          <Share title={`Funded on the OrbitProp ${name} challenge`} />
+          <Link className="link" href={`/verify?account=${c.account}`}>
+            Verify the account
+          </Link>
+        </div>
+        <p className="small soft">
+          This page is read from the contract each time it opens. Trading is simulated, on Stellar {network.name}; test assets have no value.
+        </p>
+      </div>
+    </section>
+  );
+}

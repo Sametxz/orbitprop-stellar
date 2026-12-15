@@ -1,21 +1,11 @@
-import { App } from "@/components/App";
-import { liveConfig } from "@/lib/config";
+import type { Metadata } from "next";
+import { Dashboard } from "@/components/app/Dashboard";
 
-// Reads deployments/ at request time, so a fresh local deploy needs no rebuild.
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Dashboard",
+  description: "Your challenges, read from the chain for the wallet you connect.",
+};
 
-export default async function Page() {
-  let config;
-  try {
-    config = await liveConfig();
-  } catch (e) {
-    return (
-      <main className="shell">
-        <h1>OrbitProp</h1>
-        <p className="error">{(e as Error).message}</p>
-        <p className="muted">Start the local network and run <code>pnpm deploy:local</code>.</p>
-      </main>
-    );
-  }
-  return <App network={config.network} deployment={config.deployment} />;
+export default function DashboardPage() {
+  return <Dashboard />;
 }

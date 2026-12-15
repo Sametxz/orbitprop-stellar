@@ -6,6 +6,7 @@ import { Address, Contract, nativeToScVal, scValToNative, xdr } from "@stellar/s
 import { Stage, type Challenge, type Evaluation, type ProductEntry } from "@orbitprop/contracts/prop-challenge";
 import { rpcServer, type Deployment, type Network } from "./net.js";
 import { PropChallenge } from "./programs.js";
+import { Venue, type AccountSummary } from "./venue.js";
 
 /** Most ledger keys one RPC request takes. */
 const KEYS_PER_REQUEST = 200;
@@ -55,6 +56,22 @@ export async function allChallenges(network: Network, deployment: Deployment): P
   return out.sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
+/** Tokens the program's contract holds, read from the token's own ledger entry rather than from the program's books. */
+export async function vaultHoldings(network: Network, deployment: Deployment): Promise<bigint> {
+  const { id, token } = deployment.contracts.prop_challenge;
+  const key = xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(token).toScAddress(),
+      key: xdr.ScVal.scvVec([nativeToScVal("Balance", { type: "symbol" }), new Address(id).toScVal()]),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+  const { entries } = await rpcServer(network).getLedgerEntries(key);
+  const data = entries[0]?.val;
+  if (data?.type !== "contractData") return 0n;
+  return (scValToNative(data.contractData.val) as { amount: bigint }).amount;
+}
+
 /** Counts and sums over a set of challenges. Amounts are in token units. */
 export interface ChallengeTotals {
   challenges: number;
@@ -98,16 +115,20 @@ export interface TraderChallenge {
   challenge: Challenge;
   product: ProductEntry;
   evaluation: Evaluation;
+  /** Its current account, up to the last final tick. */
+  summary: AccountSummary;
 }
 
 /** A trader's challenges, newest first. */
 export async function traderChallenges(network: Network, deployment: Deployment, trader: string): Promise<TraderChallenge[]> {
   const program = new PropChallenge(network, deployment.contracts.prop_challenge.id);
+  const venue = new Venue(network, deployment.contracts.venue.id);
   const [ids, products] = await Promise.all([program.challengesOf(trader), program.products()]);
   const rows = await Promise.all(
     ids.map(async (id) => {
       const [challenge, evaluation] = await Promise.all([program.challenge(id), program.evaluate(id)]);
-      return { challenge, evaluation, product: products[challenge.product]! };
+      const summary = await venue.summary(challenge.account);
+      return { challenge, evaluation, summary, product: products[challenge.product]! };
     }),
   );
   return rows.reverse();
