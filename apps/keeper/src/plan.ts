@@ -4,11 +4,16 @@
 // Every update is idempotent (sets, not counters), so seeding from contract
 // state and then replaying events that the state already reflects is safe.
 
-import { Status, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
+import { Status, type AccountState, type OrbitEvent, type OrderReq } from "@orbitprop/sdk";
 
 export interface Track {
-  /** order id -> active_from (unix seconds). */
+  /** Market orders (opens, closes): order id -> active_from (unix seconds). */
   pending: Map<number, bigint>;
+  /**
+   * Conditional orders (limit, stop, brackets): they wait for a price, so
+   * they are swept like open positions instead of being due at once.
+   */
+  resting: Set<number>;
   /** Ids of open positions. */
   positions: Set<number>;
   halted: boolean;
@@ -30,6 +35,7 @@ export function track(tracks: Tracks, account: bigint): Track {
   if (!t) {
     t = {
       pending: new Map(),
+      resting: new Set(),
       positions: new Set(),
       halted: false,
       behind: false,
@@ -42,6 +48,11 @@ export function track(tracks: Tracks, account: bigint): Track {
   return t;
 }
 
+/** Orders that wait for a price rather than fill at their first final tick. */
+function conditional(req: OrderReq | undefined): boolean {
+  return req?.tag === "Limit" || req?.tag === "Stop" || req?.tag === "Brackets";
+}
+
 /** Apply one decoded event. Program events are ignored. */
 export function apply(tracks: Tracks, e: OrbitEvent): void {
   if (e.source !== "venue") return;
@@ -49,26 +60,33 @@ export function apply(tracks: Tracks, e: OrbitEvent): void {
   const t = track(tracks, ev.data.account);
   switch (ev.name) {
     case "OrderPlaced":
-      if (ev.data.order !== undefined && ev.data.active_from !== undefined) {
-        t.pending.set(ev.data.order, ev.data.active_from);
-      }
+      if (ev.data.order === undefined || ev.data.active_from === undefined) break;
+      if (conditional(ev.data.req)) t.resting.add(ev.data.order);
+      else t.pending.set(ev.data.order, ev.data.active_from);
       break;
     case "IntentQueued":
       t.behind = true;
       break;
     case "OrderFilled":
-      if (ev.data.order) t.pending.delete(ev.data.order);
+      if (ev.data.order) {
+        t.pending.delete(ev.data.order);
+        t.resting.delete(ev.data.order);
+      }
       if (ev.data.position === undefined) break;
       if (ev.data.closing) t.positions.delete(ev.data.position);
       else t.positions.add(ev.data.position);
       break;
     case "OrderCancelled":
-      if (ev.data.order !== undefined) t.pending.delete(ev.data.order);
+      if (ev.data.order !== undefined) {
+        t.pending.delete(ev.data.order);
+        t.resting.delete(ev.data.order);
+      }
       break;
     case "AccountHalted":
       t.halted = true;
       t.behind = false;
       t.pending.clear();
+      t.resting.clear();
       t.positions.clear();
       break;
     default:
@@ -79,7 +97,8 @@ export function apply(tracks: Tracks, e: OrbitEvent): void {
 /** Replace what is known about an account with its stored state. */
 export function seed(tracks: Tracks, account: bigint, s: AccountState): void {
   const t = track(tracks, account);
-  t.pending = new Map(s.orders.map((o) => [o.id, o.active_from]));
+  t.pending = new Map(s.orders.filter((o) => !conditional(o.req)).map((o) => [o.id, o.active_from]));
+  t.resting = new Set(s.orders.filter((o) => conditional(o.req)).map((o) => o.id));
   t.positions = new Set(s.positions.map((p) => p.id));
   t.halted = s.status === Status.Halted;
   t.behind = !t.halted && s.intents.length > 0;
@@ -106,7 +125,7 @@ export function failed(t: Track, now: number, baseSecs: number): void {
 export interface DueOptions {
   /** Chain time, unix seconds. */
   now: number;
-  /** Advance accounts with open positions at least this often (seconds); 0 = never. */
+  /** Advance accounts with open positions or conditional orders at least this often (seconds); 0 = never. */
   sweepSecs: number;
   /** Most sweeps returned per pass, so sweeps never hold up due orders. */
   maxSweeps?: number;
@@ -115,9 +134,10 @@ export interface DueOptions {
 export type Reason = "order" | "behind" | "sweep";
 
 /**
- * Accounts worth an `advance` now: first every account with an order whose
- * first tick is final or with queued intents (by account id), then at most
- * `maxSweeps` accounts with open positions not advanced for `sweepSecs`
+ * Accounts worth an `advance` now: first every account with a market order
+ * whose first tick is final or with queued intents (by account id), then at
+ * most `maxSweeps` accounts with open positions or conditional orders not
+ * advanced for `sweepSecs`
  * (least recently advanced first). Accounts backing off after errors, and
  * accounts with an unknown finality lag, are not returned; read their `info`
  * first (see {@link needsInfo}).
@@ -131,7 +151,7 @@ export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; rea
     const lag = t.finalityLag;
     if ([...t.pending.values()].some((from) => from + lag <= now)) urgent.push({ account, reason: "order" });
     else if (t.behind) urgent.push({ account, reason: "behind" });
-    else if (o.sweepSecs > 0 && t.positions.size > 0 && o.now - t.lastAdvance >= o.sweepSecs) {
+    else if (o.sweepSecs > 0 && t.positions.size + t.resting.size > 0 && o.now - t.lastAdvance >= o.sweepSecs) {
       sweeps.push({ account, reason: "sweep", last: t.lastAdvance });
     }
   }

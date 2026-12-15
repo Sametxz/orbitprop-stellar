@@ -47,6 +47,34 @@ test("open positions are swept periodically, not continuously", () => {
   assert.deepEqual(due(tracks, { now: 9_999, sweepSecs: 0 }), []);
 });
 
+test("conditional orders are swept like positions, not due at once", () => {
+  const tracks = setup();
+  const limit = { tag: "Limit", values: [{ market: 0, side: 0, notional: 1n, price: 1n }] };
+  apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, req: limit, active_from: 100n }));
+  const brackets = { tag: "Brackets", values: [{ position: 1, stop_loss: 1n, take_profit: null }] };
+  apply(tracks, venue("OrderPlaced", { account: 1n, order: 2, req: brackets, active_from: 100n }));
+  const t = tracks.get(1n)!;
+  assert.deepEqual([...t.resting], [1, 2]);
+  t.lastAdvance = 100;
+  assert.deepEqual(due(tracks, { now: 159, sweepSecs: 60 }), []);
+  assert.deepEqual(due(tracks, { now: 160, sweepSecs: 60 }), [{ account: 1n, reason: "sweep" }]);
+  apply(tracks, venue("OrderFilled", { account: 1n, order: 1, position: 1, closing: false }));
+  apply(tracks, venue("OrderCancelled", { account: 1n, order: 2 }));
+  assert.equal(t.resting.size, 0);
+  // Seeding sorts stored orders the same way.
+  seed(tracks, 1n, {
+    status: Status.Active,
+    orders: [
+      { id: 3, active_from: 70n, req: { tag: "Open", values: [{}] } },
+      { id: 4, active_from: 70n, req: brackets },
+    ],
+    positions: [],
+    intents: [],
+  } as unknown as AccountState);
+  assert.deepEqual([...t.pending], [[3, 70n]]);
+  assert.deepEqual([...t.resting], [4]);
+});
+
 test("halted accounts are left alone", () => {
   const tracks = setup();
   apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, active_from: 0n }));
