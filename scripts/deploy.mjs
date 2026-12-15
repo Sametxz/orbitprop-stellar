@@ -4,7 +4,7 @@
 // from config/products.toml, fund the payout vault, then join one product and
 // run a smoke trade.
 //
-//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--program-only | --retire]
+//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--prebuilt] [--program-only | --retire]
 //
 // --program-only replaces only prop-challenge in an existing deployment: the
 // oracles and the venue stay, a new program is deployed with the products,
@@ -43,6 +43,8 @@ const CI_RUN = ciFlag >= 0 ? args[ciFlag + 1] : undefined;
 if (ciFlag >= 0 && !/^\d+$/.test(CI_RUN ?? "")) throw new Error("--wasm-from-ci needs a GitHub Actions run id");
 const PROGRAM_ONLY = args.includes("--program-only");
 const RETIRE = args.includes("--retire");
+// Use the release WASMs already built in target/ (CI builds them in another job).
+const PREBUILT = args.includes("--prebuilt");
 const NETWORK = args.find((a, i) => !a.startsWith("--") && (ciFlag < 0 || i !== ciFlag + 1)) ?? "local";
 const networks = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8"));
 const network = networks[NETWORK];
@@ -131,6 +133,12 @@ function invoke(id, fn, params, { send = "yes", source = DEPLOYER } = {}) {
   }
   const out = stellar(args, { quiet: true });
   return out ? JSON.parse(out) : null;
+}
+
+function requirePrebuilt() {
+  for (const name of ["demo_oracle", "venue", "prop_challenge"]) {
+    if (!existsSync(join(wasmDir, `${name}.wasm`))) throw new Error(`--prebuilt: ${name}.wasm is not in ${wasmDir}`);
+  }
 }
 
 function sha256File(path) {
@@ -342,6 +350,9 @@ async function redeployProgram() {
   if (CI_RUN) {
     console.log("1/5 fetch the contracts CI built");
     wasmFromCi(CI_RUN);
+  } else if (PREBUILT) {
+    console.log("1/5 use the contracts already built");
+    requirePrebuilt();
   } else {
     console.log("1/5 build contracts");
     stellar(["contract", "build"], { quiet: true });
@@ -409,6 +420,9 @@ async function main() {
   if (CI_RUN) {
     console.log("1/6 fetch the contracts CI built");
     wasmFromCi(CI_RUN);
+  } else if (PREBUILT) {
+    console.log("1/6 use the contracts already built");
+    requirePrebuilt();
   } else {
     console.log("1/6 build contracts");
     stellar(["contract", "build"], { quiet: true });

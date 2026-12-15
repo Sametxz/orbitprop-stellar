@@ -104,8 +104,8 @@ jobs:
             target/wasm32v1-none/release/prop_challenge.wasm
             target/wasm32v1-none/release/demo_oracle.wasm
             target/wasm32v1-none/release/reflector_adapter.wasm
+      # Pull requests upload them too, for the e2e job; deployments use push runs.
       - name: upload release WASMs
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
           name: release-wasm
@@ -136,3 +136,52 @@ jobs:
         run: pnpm test
       - name: build (incl. web)
         run: pnpm build
+
+  e2e:
+    name: E2E on a local network (SDK, MCP, keeper)
+    needs: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: install stellar-cli
+        run: |
+          set -euo pipefail
+          v="${STELLAR_CLI_VERSION}"
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v${v}/stellar-cli-${v}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin" stellar
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: start the local network
+        run: |
+          set -euo pipefail
+          stellar --version
+          stellar container start local
+          # RPC healthy and friendbot answering (400 without an address).
+          for i in $(seq 1 90); do
+            health=$(curl -s -X POST http://localhost:8000/rpc -H 'content-type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' || true)
+            fb=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/friendbot || true)
+            if echo "$health" | grep -q '"healthy"' && [ "$fb" = "400" ]; then echo "ready after $((i * 5)) s"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::the local network did not become ready"; docker ps -a; exit 1
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-wasm
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: build
+        run: pnpm turbo run build --filter=@orbitprop/sdk... --filter=@orbitprop/keeper --filter=@orbitprop/mcp
+      - name: deploy to the local network
+        run: node scripts/deploy.mjs local --prebuilt
+      - name: e2e
+        run: pnpm e2e
+      - name: network logs on failure
+        if: failure()
+        run: docker logs $(docker ps -aq | head -1) 2>&1 | tail -100
