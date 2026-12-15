@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(target/wasm32v1-none/release/*.wasm)
-          for name in venue prop_challenge demo_oracle; do
+          for name in venue prop_challenge demo_oracle reflector_adapter; do
             [ -f "target/wasm32v1-none/release/$name.wasm" ] || { echo "::error::$name.wasm was not built"; exit 1; }
           done
           for f in "${files[@]}"; do

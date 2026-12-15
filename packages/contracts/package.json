@@ -16,6 +16,10 @@
     "./demo-oracle": {
       "types": "./dist/demo-oracle/index.d.ts",
       "default": "./dist/demo-oracle/index.js"
+    },
+    "./reflector-adapter": {
+      "types": "./dist/reflector-adapter/index.d.ts",
+      "default": "./dist/reflector-adapter/index.js"
     }
   },
   "files": ["dist"],

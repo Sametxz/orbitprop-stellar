@@ -32,6 +32,7 @@ const CONTRACTS = {
   venue: "venue",
   prop_challenge: "prop-challenge",
   demo_oracle: "demo-oracle",
+  reflector_adapter: "reflector-adapter",
 };
 
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
