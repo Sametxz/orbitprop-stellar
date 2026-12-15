@@ -498,7 +498,7 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
                       className="small"
                       disabled={locked || closing || halted}
                       onClick={() => act("Closing at market…", async () => {
-                        const r = await venue.closeMarket(account, p.id);
+                        const r = await trader.closeMarket(account, p.id);
                         return r.queued ? "Close queued: the account is catching up." : `Close order #${r.order} placed.`;
                       })}
                     >
