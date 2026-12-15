@@ -1,0 +1,15 @@
+# Files the Vercel CLI must never upload (secrets, internal notes, build output).
+.orbit
+planning
+.claude
+.git
+target
+legacy
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+*.log
+deployments/local.json
+.env*
+.vercel
