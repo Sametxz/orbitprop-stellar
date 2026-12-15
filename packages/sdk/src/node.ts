@@ -45,17 +45,17 @@ export function loadDeployment(network: Network, root: string = findRoot()): Dep
   return parseDeployment(JSON.parse(readFileSync(file, "utf8")), network);
 }
 
-/**
- * A key kept in .orbit/<name>-<network>.json (gitignored). Created on first
- * use; funded by the friendbot whenever its account does not exist (first
- * use, or after a network reset).
- */
 /** deployments/<network>-proofs.json, if scripts/proofs.mjs has been run there. */
 export function loadProofs(network: Network, root: string = findRoot()): Proofs | undefined {
   const file = join(root, "deployments", `${network.name}-proofs.json`);
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Proofs) : undefined;
 }
 
+/**
+ * A key kept in .orbit/<name>-<network>.json (gitignored). Created on first
+ * use; funded by the friendbot whenever its account does not exist (first
+ * use, or after a network reset).
+ */
 export async function localKey(name: string, network: Network, root: string = findRoot()): Promise<Keypair> {
   const dir = join(root, ".orbit");
   const file = join(dir, `${name}-${network.name}.json`);

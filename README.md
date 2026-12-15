@@ -168,17 +168,20 @@ the profit. Business Insider puts the industry at around $12 billion (an
 estimate by the analytics firm ZipDo, [Dec 2025](https://finance.yahoo.com/news/inside-12-billion-prop-trading-183001184.html)).
 What these traders cannot check today is whether the firm will pay:
 
-- Payouts are rare. Data from FPFX Tech on 300,000 accounts at 10 firms: 14%
-  passed, 7% ever received a payout, averaging 4% of the account size
+- Payouts are rare. Data from FPFX Tech on 100,000 traders (300,000
+  accounts) at 10 firms: 14% of the traders passed, 7% ever received a
+  payout, typically about 4% of the account size
   ([Finance Magnates, Sep 2024](https://www.financemagnates.com/forex/exclusive-only-7-of-300000-prop-trading-accounts-achieved-payouts/)).
 - Firms change the rules after the sale, as FundingTicks did in Dec 2025
   ([Finance Magnates](https://financemagnates.com/forex/prop-firm-fundingticks-faces-massive-backlash-after-retroactive-rule-change/)),
   or stop paying: The Funded Trader suspended payouts for an "internal
   audit" in Mar 2024 ([Finance Magnates](https://www.financemagnates.com/forex/prop-trading-firm-the-funded-trader-cites-internal-audit-to-suspend-payouts/)).
-- Firms disappear: 80 to 100 shut down in 2024, many after losing their
-  trading-platform licences ([Finance Magnates](https://www.financemagnates.com/forex/exclusive-80-100-prop-firms-wiped-out-in-2024s-industry-collapse/)).
-- Payouts already move on public chains: the ten largest firms paid out
-  $115 million in crypto in Q1 2026 ([Finance Magnates](https://www.financemagnates.com/forex/analysis/prop-firm-crypto-payouts-doubled-to-115-million-in-q1-2026-but-growth-has-stalled-since-december/)).
+- Firms disappear: 80 to 100 may have closed in 2024
+  ([Finance Magnates](https://www.financemagnates.com/forex/exclusive-80-100-prop-firms-wiped-out-in-2024s-industry-collapse/)).
+- Payouts already move on public chains: the ten largest firms' wallets
+  sent $115 million in crypto in Q1 2026, mostly payouts (on-chain data
+  cannot tell them apart from payments to affiliates and vendors)
+  ([Finance Magnates](https://www.financemagnates.com/forex/analysis/prop-firm-crypto-payouts-doubled-to-115-million-in-q1-2026-but-growth-has-stalled-since-december/)).
 
 **What OrbitProp changes.** A product cannot be changed once sold. The price
 feed is named in the product and archived. Each challenge's payout cap is

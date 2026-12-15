@@ -109,9 +109,10 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
       await call("advance", { account: o.account }).catch((e: Error) => log(`  advance: ${e.message}`));
       const now = await call<Account>("get_account", { account: o.account });
       if (order === 0) {
-        const fresh = [...now.orders.map((x) => x.order), ...now.positions.map((x) => x.position)].find((id) => !known.has(id));
-        if (fresh === undefined) continue; // still queued
-        order = fresh;
+        // The entry gets the lowest new id; its brackets come after it.
+        const fresh = [...now.orders.map((x) => x.order), ...now.positions.map((x) => x.position)].filter((id) => !known.has(id));
+        if (fresh.length === 0) continue; // still queued
+        order = Math.min(...fresh);
         log(`  the queued order is #${order}`);
       }
       if (now.on_chain_positions.includes(order)) {
@@ -121,7 +122,7 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
         break;
       }
       if (!now.orders.some((x) => x.order === order) && !now.positions.some((x) => x.position === order)) {
-        gone = true; // filled and already closed by a bracket, or cancelled: the fills tell
+        gone = true; // filled and already closed (a bracket, or a halt), or cancelled: the fills tell
         break;
       }
     }
@@ -131,7 +132,7 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
       const entry = v.fill_list.find((f) => f.order === order && !f.closing);
       if (entry) {
         const exit = v.fill_list.find((f) => f.closing && f.position === entry.position);
-        log(`  filled at ${entry.price} (${entry.tick})${exit ? `, then closed at ${exit.price} by a bracket` : ""}`);
+        log(`  filled at ${entry.price} (${entry.tick})${exit ? `, then closed at ${exit.price} (${exit.tick})` : ""}`);
         filled = true;
       } else {
         log(`  order #${order} left the book unfilled`);
