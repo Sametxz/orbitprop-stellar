@@ -2,7 +2,7 @@ import * as gen from "@orbitprop/contracts/demo-oracle";
 import * as adapter from "@orbitprop/contracts/reflector-adapter";
 import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
-import { read, readPlain, requireSigner, write, type ContractRef } from "./tx.js";
+import { readPlain, requireSigner, writePlain, type ContractRef } from "./tx.js";
 
 export type { Asset, PriceData } from "@orbitprop/contracts/demo-oracle";
 
@@ -39,9 +39,9 @@ const A: ContractRef = { name: "reflector_adapter", errors: adapter.Error };
 
 /**
  * The reflector-adapter contract: a SEP-40 view of a Reflector feed (read it
- * with {@link Oracle}) plus its write-once archive. Anyone may archive a
- * tick; the keeper does so every tick, so prices outlive Reflector's ~1 day
- * of history.
+ * with {@link Oracle}) served only from its append-only archive. Anyone may
+ * extend the archive; the venue never processes a tick after its head
+ * (`lastTimestamp`). The keeper and the app record before they advance.
  */
 export class PriceArchive {
   private readonly reader: adapter.Client;
@@ -68,20 +68,38 @@ export class PriceArchive {
     return BigInt(await readPlain(this.reader.resolution()));
   }
 
-  /** The feed the adapter wraps. */
+  /** The archive's head: every tick up to it is settled for good. */
+  lastTimestamp(): Promise<bigint> {
+    return readPlain(this.reader.last_timestamp());
+  }
+
+  /** The feed the adapter archives. */
   source(): Promise<string> {
     return readPlain(this.reader.source());
   }
 
   /**
-   * Archive tick `t` for each asset the feed has a price for and that is not
-   * archived yet. Simulates first and sends nothing if there is nothing new.
-   * Returns how many prices were archived.
+   * Archive the next ticks the feed has published, up to {@link MAX_RECORD_TICKS}.
+   * Simulates first and sends nothing when there is nothing new. Returns how
+   * many ticks were archived.
    */
-  async record(assets: gen.Asset[], t: bigint): Promise<number> {
+  async record(n = MAX_RECORD_TICKS): Promise<number> {
     requireSigner(A.name, this.signer);
-    const n = await read(A, this.reader.record({ assets, t }));
-    if (n === 0) return 0;
-    return write(A, () => this.client.record({ assets, t }));
+    if ((await readPlain(this.reader.record({ n }))) === 0) return 0;
+    return writePlain(A, () => this.client.record({ n }));
+  }
+
+  /** Record until the archive has every tick the feed published, at most `calls` transactions. */
+  async catchUp(calls = 10): Promise<number> {
+    let total = 0;
+    for (let i = 0; i < calls; i++) {
+      const n = await this.record();
+      total += n;
+      if (n < MAX_RECORD_TICKS) break;
+    }
+    return total;
   }
 }
+
+/** Most ticks one adapter `record` call archives (the contract's MAX_RECORD_TICKS). */
+export const MAX_RECORD_TICKS = 32;

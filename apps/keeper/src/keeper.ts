@@ -6,7 +6,6 @@ import {
   PropChallenge,
   Stage,
   Venue,
-  type Asset,
   type Deployment,
   type Network,
   type Signer,
@@ -22,7 +21,6 @@ import {
   releasable,
   seed,
   seedChallenge,
-  ticksToRecord,
   type Reason,
   type Tracks,
 } from "./plan.js";
@@ -37,8 +35,6 @@ export interface KeeperOptions {
   seedConcurrency?: number;
   /** Most accounts per `advance_many` (default and cap: the venue's MAX_BATCH). */
   batch?: number;
-  /** Ticks of the Reflector feed to archive after a (re)start (default 12). */
-  recordBackfill?: number;
   log?: (entry: Record<string, unknown>) => void;
 }
 
@@ -62,9 +58,6 @@ export class Keeper {
   private readonly program: PropChallenge;
   /** The Reflector archive, when the deployment has one. */
   private readonly archive?: PriceArchive;
-  private archiveAssets?: Asset[];
-  private archiveRes?: bigint;
-  private lastRecorded?: bigint;
 
   constructor(
     network: Network,
@@ -150,6 +143,8 @@ export class Keeper {
         this.log({ at: this.now, account, step: "info", error: message(e) });
       }
     }
+    // Archive new feed ticks first: the venue processes nothing past the archive.
+    await this.record();
     let count = 0;
     const list = due(this.tracks, {
       now: this.now,
@@ -181,7 +176,6 @@ export class Keeper {
       for (const { account, reason } of batch) count += await this.advanceOne(account, reason, backoff);
     }
     await this.releaseFailed(backoff);
-    await this.record();
     return { events, advanced: count };
   }
 
@@ -235,40 +229,22 @@ export class Keeper {
   }
 
   /**
-   * Archive the Reflector feed's newest ticks for every asset a product on it
-   * trades, so prices outlive the feed's ~1 day of history. Stops at the first
-   * tick that may not be published yet and tries it again next pass.
+   * Extend the Reflector archive to the feed's latest published tick. After
+   * downtime it catches up 32 ticks per call; ticks the feed has
+   * dropped by then become gaps, the same for every account.
    */
   async record(): Promise<number> {
     if (!this.archive) return 0;
     try {
-      if (!this.archiveAssets) {
-        const products = await this.program.products();
-        const seen = new Map<string, Asset>();
-        for (const p of products) {
-          if (p.product.oracle !== this.archive.contractId) continue;
-          for (const m of p.product.markets) seen.set(JSON.stringify(m.asset), m.asset);
-        }
-        this.archiveAssets = [...seen.values()];
-        this.archiveRes = await this.archive.resolution();
-      }
-      if (this.archiveAssets.length === 0 || !this.archiveRes) return 0;
-      const now = BigInt(this.now);
-      const backfill = BigInt(this.opts.recordBackfill ?? 12);
-      let archived = 0;
-      for (const t of ticksToRecord(now, this.archiveRes, this.lastRecorded, backfill)) {
-        const n = await this.archive.record(this.archiveAssets, t);
-        if (n === 0 && now < t + this.archiveRes) break;
-        archived += n;
-        this.lastRecorded = t;
-        if (n > 0) this.log({ at: this.now, recorded: t, prices: n });
-      }
-      return archived;
+      const n = await this.archive.catchUp();
+      if (n > 0) this.log({ at: this.now, archived: n, head: await this.archive.lastTimestamp() });
+      return n;
     } catch (e) {
       this.log({ at: this.now, step: "record", error: message(e) });
       return 0;
     }
   }
+
 }
 
 function message(e: unknown): string {

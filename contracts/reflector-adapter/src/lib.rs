@@ -1,44 +1,43 @@
-//! SEP-40 adapter over a Reflector feed, with a write-once price archive.
+//! SEP-40 adapter over a Reflector feed, read from an append-only archive.
 //!
 //! The venue reads prices tick by tick with `prices_range`, which Reflector
-//! does not have, and Reflector keeps only about a day of history. This
-//! contract closes both gaps without trusting anyone:
+//! does not have, and Reflector keeps only about a day of history. Reading
+//! the feed directly would also make an outcome depend on when it was read:
+//! a tick read before the feed published it, or after the feed dropped it,
+//! has no price, while the same tick read in between has one. So this
+//! contract answers every read from its own archive and never from the feed:
 //!
-//! - It has no admin and no upgrade path. The source feed, its resolution and
-//!   its decimals are fixed at construction.
-//! - `record(assets, t)` copies the price the source published for tick `t`
-//!   into storage, once. Anyone may call it (the keeper does, every tick); a
-//!   caller can only copy what the source holds for exactly that tick, never
-//!   choose a value, and a recorded price never changes.
-//! - Reads (`prices_range`, `price`) return the archived price when there is
-//!   one and otherwise ask the source. A price counts only if the source
-//!   returns it with exactly the requested timestamp (Reflector answers an
-//!   off-tick time with the previous tick, which is not the same tick).
+//! - It has no admin and no upgrade path. The feed, its resolution, its
+//!   decimals and the assets archived are fixed at construction.
+//! - The archive grows one tick at a time, in order, with no holes. `record`
+//!   (anyone may call it; the keeper does every tick) copies the next ticks
+//!   after the archive's head, and only ticks the feed has already published
+//!   (`tick <= feed.last_timestamp()`). For each asset it stores the price the
+//!   feed has for exactly that tick, or nothing if the feed has none (a gap).
+//! - `last_timestamp` is the archive's head. The venue never processes a tick
+//!   after it, and every tick up to it is settled for good: a price that can
+//!   never change, or a gap that can never be filled. Every caller sees the
+//!   same series, whenever they read it.
 //!
-//! Path independence: while the source still holds tick `t`, a read returns
-//! the same value whether or not it was recorded. Once the source has dropped
-//! `t`, only a recorded price is left; that is why the keeper records every
-//! tick. To bound the work of one call, `prices_range` asks the source for at
-//! most [`MAX_SOURCE_READS`] unrecorded ticks and returns a shorter list after
-//! that; the venue then asks again from the first missing tick, so a cut never
-//! turns into a missing price.
+//! The feed is trusted for what it publishes, as any oracle is. A caller can
+//! only make the archive copy the feed, never choose a value.
 
 #![no_std]
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, Address, Env, Symbol, Vec,
+    panic_with_error, Address, Env, Map, Symbol, Vec,
 };
 
 /// Ticks per archive entry.
 pub const CHUNK_TICKS: u64 = 32;
 /// Largest number of records `prices_range` returns.
 pub const MAX_RANGE: u32 = 32;
-/// Unrecorded ticks one `prices_range` call looks up in the source.
-pub const MAX_SOURCE_READS: u32 = 8;
-/// Largest number of assets one `record` call takes.
-pub const MAX_RECORD_ASSETS: u32 = 8;
-/// Bump the instance once its TTL falls below ~30 days (5 s ledgers).
+/// Most assets one adapter archives.
+pub const MAX_ASSETS: u32 = 8;
+/// Most ticks one `record` call archives.
+pub const MAX_RECORD_TICKS: u32 = 32;
+/// Bump entries once their TTL falls below ~30 days (5 s ledgers).
 const BUMP_THRESHOLD: u32 = 30 * 17_280;
 
 /// Asset identifier, the same shape as Reflector's SEP-40 `Asset`.
@@ -62,8 +61,8 @@ pub struct PriceData {
 pub trait Source {
     fn resolution(env: Env) -> u32;
     fn decimals(env: Env) -> u32;
+    fn last_timestamp(env: Env) -> u64;
     fn price(env: Env, asset: Asset, timestamp: u64) -> Option<PriceData>;
-    fn lastprice(env: Env, asset: Asset) -> Option<PriceData>;
 }
 
 #[contracterror]
@@ -72,10 +71,12 @@ pub trait Source {
 pub enum Error {
     /// The source reports a resolution of zero or more than 38 decimals.
     InvalidSource = 1,
-    /// `t` is not a multiple of the resolution.
+    /// A time that is not a multiple of the resolution.
     Unaligned = 2,
-    /// More than `MAX_RECORD_ASSETS` assets in one `record` call.
+    /// More than `MAX_ASSETS` assets.
     TooManyAssets = 3,
+    /// No assets to archive.
+    NoAssets = 4,
 }
 
 #[contracttype]
@@ -84,19 +85,23 @@ enum DataKey {
     Source,
     Resolution,
     Decimals,
+    Assets,
+    /// Last archived tick; every tick up to it is settled.
+    Head,
     /// Archived prices of ticks `[k * CHUNK_TICKS, (k + 1) * CHUNK_TICKS)`
-    /// (counted in ticks since the epoch); 0 means not recorded.
+    /// (counted in ticks since the epoch); 0 means no price (a gap).
     Chunk(Asset, u64),
 }
 
-/// Emitted once per archived price.
-#[contractevent(topics = ["recorded"])]
+/// Emitted by each `record` call that archives ticks.
+#[contractevent(topics = ["archived"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Recorded {
-    #[topic]
-    pub asset: Asset,
-    pub timestamp: u64,
-    pub price: i128,
+pub struct Archived {
+    /// First and last tick archived by the call.
+    pub from: u64,
+    pub to: u64,
+    /// Prices stored; the rest of the ticks x assets are gaps.
+    pub prices: u32,
 }
 
 #[contract]
@@ -104,23 +109,43 @@ pub struct ReflectorAdapter;
 
 #[contractimpl]
 impl ReflectorAdapter {
-    pub fn __constructor(env: Env, source: Address) {
+    /// Wrap `source` for `assets`. The archive starts after the source's
+    /// latest tick: earlier ticks are never served.
+    pub fn __constructor(env: Env, source: Address, assets: Vec<Asset>) {
+        if assets.is_empty() {
+            panic_with_error!(&env, Error::NoAssets);
+        }
+        if assets.len() > MAX_ASSETS {
+            panic_with_error!(&env, Error::TooManyAssets);
+        }
         let src = SourceClient::new(&env, &source);
         let resolution = src.resolution();
         let decimals = src.decimals();
         if resolution == 0 || decimals > 38 {
             panic_with_error!(&env, Error::InvalidSource);
         }
+        let res = u64::from(resolution);
+        let head = src.last_timestamp() / res * res;
         let s = env.storage().instance();
         s.set(&DataKey::Source, &source);
         s.set(&DataKey::Resolution, &resolution);
         s.set(&DataKey::Decimals, &decimals);
+        s.set(&DataKey::Assets, &assets);
+        s.set(&DataKey::Head, &head);
         s.extend_ttl(BUMP_THRESHOLD, env.storage().max_ttl());
     }
 
-    /// The feed this adapter reads.
+    /// The feed this adapter archives.
     pub fn source(env: Env) -> Address {
         read_source(&env)
+    }
+
+    /// The assets it archives.
+    pub fn assets(env: Env) -> Vec<Asset> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Assets)
+            .unwrap_or_else(|| Vec::new(&env))
     }
 
     /// Seconds per tick (SEP-40).
@@ -136,33 +161,35 @@ impl ReflectorAdapter {
             .unwrap_or(0)
     }
 
-    /// Price of `asset` at tick `timestamp`: archived, else from the source if
-    /// it still holds exactly that tick (SEP-40).
-    pub fn price(env: Env, asset: Asset, timestamp: u64) -> Option<PriceData> {
-        let res = u64::from(read_resolution(&env));
-        if !timestamp.is_multiple_of(res) {
-            return None;
-        }
-        archived(&env, &asset, timestamp, res).or_else(|| from_source(&env, &asset, timestamp))
+    /// Latest archived tick (SEP-40): every tick up to it is settled.
+    pub fn last_timestamp(env: Env) -> u64 {
+        read_head(&env)
     }
 
-    /// The source's latest price (SEP-40), for display.
+    /// Archived price of `asset` at tick `timestamp` (SEP-40); `None` for a
+    /// gap, an unaligned time or a tick not archived yet.
+    pub fn price(env: Env, asset: Asset, timestamp: u64) -> Option<PriceData> {
+        let res = u64::from(read_resolution(&env));
+        if !timestamp.is_multiple_of(res) || timestamp > read_head(&env) {
+            return None;
+        }
+        archived(&env, &asset, timestamp, res)
+    }
+
+    /// Price at the archive's head (SEP-40).
     pub fn lastprice(env: Env, asset: Asset) -> Option<PriceData> {
-        SourceClient::new(&env, &read_source(&env))
-            .try_lastprice(&asset)
-            .ok()
-            .and_then(|r| r.ok())
-            .flatten()
+        let res = u64::from(read_resolution(&env));
+        archived(&env, &asset, read_head(&env), res)
     }
 
     /// Prices of ticks `from, from + res, ...`, at most `n` (and at most
-    /// [`MAX_RANGE`]) of them. Stops early, returning fewer records, after
-    /// [`MAX_SOURCE_READS`] lookups in the source; ask again from there.
+    /// [`MAX_RANGE`]) of them, stopping at the archive's head: a shorter list
+    /// means the rest is not archived yet. `None` entries are gaps.
     pub fn prices_range(env: Env, asset: Asset, from: u64, n: u32) -> Vec<Option<PriceData>> {
         let res = u64::from(read_resolution(&env));
+        let head = read_head(&env);
         let mut out = Vec::new(&env);
         let mut chunk: Option<(u64, Option<Vec<i128>>)> = None;
-        let mut reads = 0u32;
         for i in 0..n.min(MAX_RANGE) {
             let Some(t) = u64::from(i)
                 .checked_mul(res)
@@ -170,6 +197,9 @@ impl ReflectorAdapter {
             else {
                 break;
             };
+            if t > head {
+                break;
+            }
             if !t.is_multiple_of(res) {
                 out.push_back(None);
                 continue;
@@ -178,65 +208,84 @@ impl ReflectorAdapter {
             if chunk.as_ref().is_none_or(|(ck, _)| *ck != k) {
                 chunk = Some((k, read_chunk(&env, &asset, k)));
             }
-            let saved = chunk
+            let price = chunk
                 .as_ref()
                 .and_then(|(_, c)| c.as_ref())
                 .and_then(|c| c.get(slot))
                 .filter(|p| *p > 0);
-            match saved {
-                Some(price) => out.push_back(Some(PriceData {
-                    price,
-                    timestamp: t,
-                })),
-                None => {
-                    if reads == MAX_SOURCE_READS {
-                        break;
-                    }
-                    reads += 1;
-                    out.push_back(from_source(&env, &asset, t));
-                }
-            }
+            out.push_back(price.map(|price| PriceData {
+                price,
+                timestamp: t,
+            }));
         }
         out
     }
 
-    /// Archive the source's prices for tick `t` of each asset that has one
-    /// and is not archived yet. Anyone may call it. Returns how many were archived.
-    pub fn record(env: Env, assets: Vec<Asset>, t: u64) -> Result<u32, Error> {
-        if assets.len() > MAX_RECORD_ASSETS {
-            return Err(Error::TooManyAssets);
-        }
+    /// Archive up to `n` (at most [`MAX_RECORD_TICKS`]) ticks after the head,
+    /// in order, stopping at the source's latest published tick. Anyone may
+    /// call it. Returns how many ticks were archived.
+    pub fn record(env: Env, n: u32) -> u32 {
         let res = u64::from(read_resolution(&env));
-        if !t.is_multiple_of(res) {
-            return Err(Error::Unaligned);
-        }
-        let (k, slot) = chunk_slot(t, res);
-        let mut count = 0u32;
-        for asset in assets.iter() {
-            let mut c = read_chunk(&env, &asset, k).unwrap_or_else(|| empty_chunk(&env));
-            if c.get(slot).unwrap_or(0) > 0 {
-                continue;
-            }
-            let Some(pd) = from_source(&env, &asset, t) else {
-                continue;
+        let head = read_head(&env);
+        let src = SourceClient::new(&env, &read_source(&env));
+        let published = src
+            .try_last_timestamp()
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or(0);
+        let assets = Self::assets(env.clone());
+        let mut chunks: Map<(u32, u64), Vec<i128>> = Map::new(&env);
+        let mut t = head;
+        let mut ticks = 0u32;
+        let mut prices = 0u32;
+        while ticks < n.min(MAX_RECORD_TICKS) {
+            let Some(next) = t.checked_add(res) else {
+                break;
             };
-            c.set(slot, pd.price);
-            let key = DataKey::Chunk(asset.clone(), k);
-            let p = env.storage().persistent();
+            if next > published {
+                break;
+            }
+            t = next;
+            ticks += 1;
+            let (k, slot) = chunk_slot(t, res);
+            for (i, asset) in assets.iter().enumerate() {
+                let Some(pd) = from_source(&src, &asset, t) else {
+                    continue;
+                };
+                let key = (i as u32, k);
+                let mut c = match chunks.get(key) {
+                    Some(c) => c,
+                    None => read_chunk(&env, &asset, k).unwrap_or_else(|| empty_chunk(&env)),
+                };
+                c.set(slot, pd.price);
+                chunks.set(key, c);
+                prices += 1;
+            }
+        }
+        if ticks == 0 {
+            return 0;
+        }
+        let p = env.storage().persistent();
+        for ((i, k), c) in chunks.iter() {
+            let key = DataKey::Chunk(
+                assets
+                    .get(i)
+                    .unwrap_or_else(|| panic_with_error!(&env, Error::NoAssets)),
+                k,
+            );
             p.set(&key, &c);
             p.extend_ttl(&key, BUMP_THRESHOLD, env.storage().max_ttl());
-            Recorded {
-                asset,
-                timestamp: t,
-                price: pd.price,
-            }
-            .publish(&env);
-            count += 1;
         }
-        env.storage()
-            .instance()
-            .extend_ttl(BUMP_THRESHOLD, env.storage().max_ttl());
-        Ok(count)
+        let s = env.storage().instance();
+        s.set(&DataKey::Head, &t);
+        s.extend_ttl(BUMP_THRESHOLD, env.storage().max_ttl());
+        Archived {
+            from: head + res,
+            to: t,
+            prices,
+        }
+        .publish(&env);
+        ticks
     }
 }
 
@@ -252,6 +301,10 @@ fn read_resolution(env: &Env) -> u32 {
         .instance()
         .get(&DataKey::Resolution)
         .unwrap_or_else(|| panic_with_error!(env, Error::InvalidSource))
+}
+
+fn read_head(env: &Env) -> u64 {
+    env.storage().instance().get(&DataKey::Head).unwrap_or(0)
 }
 
 /// Archive entry and slot of an aligned tick.
@@ -285,11 +338,8 @@ fn archived(env: &Env, asset: &Asset, t: u64, res: u64) -> Option<PriceData> {
 
 /// The source's price for exactly tick `t`. A failing call (for example an
 /// asset the source does not list) counts as no price.
-fn from_source(env: &Env, asset: &Asset, t: u64) -> Option<PriceData> {
-    let pd = SourceClient::new(env, &read_source(env))
-        .try_price(asset, &t)
-        .ok()?
-        .ok()??;
+fn from_source(src: &SourceClient, asset: &Asset, t: u64) -> Option<PriceData> {
+    let pd = src.try_price(asset, &t).ok()?.ok()??;
     (pd.timestamp == t && pd.price > 0).then_some(pd)
 }
 

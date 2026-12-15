@@ -4,11 +4,12 @@ import { freshness, type AccountState, type AccountView } from "../src/index.js"
 
 const state = (cursor: bigint, work = false) =>
   ({ cursor, positions: work ? [{}] : [], orders: [], intents: [] }) as unknown as AccountState;
-const view = (final_until: bigint, settled = true) => ({ final_until, settled }) as unknown as AccountView;
+const view = (final_until: bigint, settled = true, as_of = final_until) =>
+  ({ final_until, settled, as_of }) as unknown as AccountView;
 
 test("an idle account is never lagging, however far behind", () => {
   const f = freshness(view(10_000n), state(1_000n), 10n);
-  assert.deepEqual(f, { lastFinalTick: 10_000n, chainBehind: 9_000n, level: "ok" });
+  assert.deepEqual(f, { lastFinalTick: 10_000n, chainBehind: 9_000n, feedBehind: 0n, level: "ok" });
 });
 
 test("an account with work lags after two ticks and a minute", () => {
@@ -28,4 +29,15 @@ test("a view that could not catch up is stale, with or without work", () => {
 
 test("a cursor ahead of the final tick counts as zero behind", () => {
   assert.equal(freshness(view(1_000n), state(1_000n, true), 10n).chainBehind, 0n);
+});
+
+test("a price feed behind the finality lag shows as feed", () => {
+  // Lag 120 at a 300 s tick: at 10,200 the tick 9,900 is final by lag.
+  assert.equal(freshness(view(9_900n, true, 10_200n), state(9_900n, true), 300n, 120n).level, "ok");
+  // The oracle stopped at 9,000: three ticks behind.
+  const f = freshness(view(9_000n, true, 10_200n), state(9_000n, true), 300n, 120n);
+  assert.equal(f.level, "feed");
+  assert.equal(f.feedBehind, 900n);
+  // One tick behind is normal publication delay.
+  assert.equal(freshness(view(9_600n, true, 10_200n), state(9_600n, true), 300n, 120n).level, "ok");
 });

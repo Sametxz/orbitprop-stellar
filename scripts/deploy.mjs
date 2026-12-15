@@ -199,11 +199,27 @@ async function main() {
   invoke(oracle, "seal", {});
   const t0 = invoke(oracle, "t0", {}, { send: "no" });
 
+  const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
+  for (const [key, p] of Object.entries(products)) checkProduct(key, p);
   let adapter;
-  if (network.reflector) {
-    console.log(`   wrap the Reflector feed ${network.reflector} with reflector-adapter`);
+  // The adapter archives a fixed list of assets: every market of the
+  // Reflector-priced products this network gets.
+  const archived = [
+    ...new Set(
+      Object.values(products)
+        .filter((p) => p.oracle === "reflector" && (!p.networks || p.networks.includes(NETWORK)))
+        .flatMap((p) => p.markets),
+    ),
+  ];
+  if (network.reflector && archived.length > 0) {
+    if (archived.length > 8) throw new Error(`reflector-adapter archives at most 8 assets, products need ${archived.length}`);
+    console.log(`   wrap the Reflector feed ${network.reflector} with reflector-adapter (${archived.join(", ")})`);
     adapter = stellar(
-      ["contract", "deploy", "--wasm", adapterWasm, "--source", DEPLOYER, "--", "--source", network.reflector],
+      [
+        "contract", "deploy", "--wasm", adapterWasm, "--source", DEPLOYER, "--",
+        "--source", network.reflector,
+        "--assets", JSON.stringify(archived.map((sym) => ({ Other: sym }))),
+      ],
       { quiet: true },
     );
   }
@@ -230,10 +246,8 @@ async function main() {
     ],
     { quiet: true },
   );
-  const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
   const oracles = { demo_oracle: oracle, ...(adapter ? { reflector: adapter } : {}) };
   const productIds = {};
-  for (const [key, p] of Object.entries(products)) checkProduct(key, p);
   for (const [key, p] of Object.entries(products)) {
     if (p.networks && !p.networks.includes(NETWORK)) {
       console.log(`   skip product ${key}: only for ${p.networks.join(", ")}`);

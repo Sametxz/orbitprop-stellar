@@ -80,6 +80,8 @@ export function apply(tracks: Tracks, e: OrbitEvent): void {
     if (pe.name === "Joined" && pe.data.account !== undefined) {
       seedChallenge(tracks, pe.data.account, { account: pe.data.account, stage: Stage.Phase1 });
     } else if (pe.name === "PhaseAdvanced" && pe.data.account !== undefined) {
+      // The challenge moves to its new account; the old one is done with it.
+      for (const [id, o] of tracks) if (o.challenge === pe.data.challenge && id !== pe.data.account) o.challenge = undefined;
       const t = track(tracks, pe.data.account);
       t.challenge = pe.data.challenge;
       t.released = false;
@@ -248,21 +250,6 @@ export function batches<T extends { account: bigint }>(list: T[], tracks: Tracks
     }
     last.push(item);
   }
-  return out;
-}
-
-/**
- * Ticks of a price feed to archive now, oldest first: the ticks after
- * `last` (or the last `backfill` ones on a fresh start) up to the newest
- * tick that should be published, `delay` seconds after its timestamp.
- */
-export function ticksToRecord(now: bigint, res: bigint, last: bigint | undefined, backfill = 12n, delay = 45n): bigint[] {
-  if (res <= 0n || now < delay) return [];
-  const newest = ((now - delay) / res) * res;
-  let t = last !== undefined ? last + res : newest - (backfill - 1n) * res;
-  if (t < newest - (backfill - 1n) * res) t = newest - (backfill - 1n) * res;
-  const out: bigint[] = [];
-  for (; t <= newest; t += res) if (t >= 0n) out.push(t);
   return out;
 }
 

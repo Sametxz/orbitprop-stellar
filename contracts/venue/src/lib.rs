@@ -79,6 +79,9 @@ pub struct PriceData {
 #[contractclient(name = "OracleClient")]
 pub trait PriceOracle {
     fn resolution(env: Env) -> u32;
+    /// Latest tick the oracle has published (SEP-40). Ticks after it are never
+    /// processed, so a late publication delays an account but cannot leave a gap.
+    fn last_timestamp(env: Env) -> u64;
     fn prices_range(env: Env, asset: Asset, from: u64, n: u32) -> Vec<Option<PriceData>>;
 }
 
@@ -666,8 +669,9 @@ impl Venue {
         Ok(report)
     }
 
-    /// `advance` for several accounts in one call. They share one budget of
-    /// ticks and events, so a call costs at most what one `advance` does.
+    /// `advance` for several accounts in one call. They share one call's
+    /// budget of ticks and events; each account reached adds its own reads
+    /// and writes (see the release-WASM budget tests).
     /// Returns a report per account in order, stopping early once the budget
     /// is spent: accounts without a report are left for a later call.
     pub fn advance_many(
@@ -830,9 +834,25 @@ fn advance_one(
     ))
 }
 
-/// Latest time whose ticks are final: `now - finality_lag`.
-fn final_until(env: &Env, info: &AccountInfo) -> u64 {
+/// `now - finality_lag`: what a trader acting now could have seen. Intents
+/// are timed by this, not by how far the oracle has published, so a late
+/// oracle only queues them.
+fn final_by_lag(env: &Env, info: &AccountInfo) -> u64 {
     env.ledger().timestamp().saturating_sub(info.finality_lag)
+}
+
+/// Latest time whose ticks are final: `now - finality_lag`, and never past
+/// the last tick the oracle has published.
+fn final_until(env: &Env, info: &AccountInfo) -> u64 {
+    let by_lag = final_by_lag(env, info);
+    // An oracle that cannot say how far it has published gets no ticks
+    // processed rather than ticks it might still publish.
+    let published = OracleClient::new(env, &info.oracle)
+        .try_last_timestamp()
+        .ok()
+        .and_then(|r| r.ok())
+        .unwrap_or(0);
+    by_lag.min(published)
 }
 
 /// Advance to `min(until, final_until)`, publishing events when `publish_events` is set.
@@ -879,7 +899,7 @@ fn touch(
     let config = config_of(&info)?;
     let mut acc = load_state(env, account)?;
     let now = env.ledger().timestamp();
-    let valid_at = final_until(env, &info);
+    let valid_at = final_by_lag(env, &info);
     run(
         env,
         account,

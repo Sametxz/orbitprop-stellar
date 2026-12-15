@@ -843,20 +843,19 @@ fn delegates_trade_until_their_ledger() {
 /// CPU of one full `advance` with the release WASM, metered like the network.
 /// Needs `stellar contract build` first, so it is ignored by default; CI runs
 /// it right after the build (`cargo test -p venue -- --ignored`).
-#[test]
-#[ignore]
-fn wasm_advance_fits_the_cpu_budget() {
+/// The release WASM, built by `stellar contract build`.
+fn release_wasm() -> std::vec::Vec<u8> {
     let file = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/wasm32v1-none/release/venue.wasm"
     );
-    let wasm = std::fs::read(file).expect("build the contracts first: stellar contract build");
-    let mut s = Setup::new(&path(100, 1, 1_000), &path(100, -1, 1_000));
-    s.venue = s.env.register(wasm.as_slice(), ());
-    let id = s.open();
+    std::fs::read(file).expect("build the contracts first: stellar contract build")
+}
+
+/// Worst realistic load for one account: every position slot open, each
+/// with brackets that never trigger.
+fn load_account(s: &Setup, id: u64) {
     let c = s.client();
-    // Worst realistic load: every position slot open, each with brackets
-    // that never trigger, walked tick by tick for MAX_TICKS ticks.
     for i in 0..5u32 {
         c.place(
             &s.owner,
@@ -868,9 +867,14 @@ fn wasm_advance_fits_the_cpu_budget() {
             }),
         );
     }
-    s.at(START_TIME + RES);
-    for position in 1..=5u32 {
-        let (sl, tp) = if position % 2 == 1 {
+}
+
+fn bracket_account(s: &Setup, id: u64) {
+    let c = s.client();
+    for k in 0..5u32 {
+        // Positions take the ids of the orders that opened them (1 to 5).
+        let position = k + 1;
+        let (sl, tp) = if k % 2 == 0 {
             (P, 1_000 * P)
         } else {
             (1_000 * P, P)
@@ -887,6 +891,18 @@ fn wasm_advance_fits_the_cpu_budget() {
     }
     let st = c.state(&id);
     assert_eq!((st.positions.len(), st.orders.len()), (5, 5));
+}
+
+#[test]
+#[ignore]
+fn wasm_advance_fits_the_cpu_budget() {
+    let mut s = Setup::new(&path(100, 1, 1_000), &path(100, -1, 1_000));
+    s.venue = s.env.register(release_wasm().as_slice(), ());
+    let id = s.open();
+    let c = s.client();
+    load_account(&s, id);
+    s.at(START_TIME + RES);
+    bracket_account(&s, id);
     s.at(START_TIME + 2 * RES + u64::from(MAX_TICKS) * RES);
     s.env.cost_estimate().budget().reset_unlimited();
     let r = c.advance(&id, &u64::MAX);
@@ -895,4 +911,41 @@ fn wasm_advance_fits_the_cpu_budget() {
     std::println!("advance of {MAX_TICKS} ticks: {cpu} CPU instructions");
     // One call stays under a quarter of the 400M per-transaction limit.
     assert!(cpu < 100_000_000, "{cpu}");
+}
+
+#[test]
+#[ignore]
+fn wasm_advance_many_fits_the_cpu_budget() {
+    let mut s = Setup::new(&path(100, 1, 1_000), &path(100, -1, 1_000));
+    s.venue = s.env.register(release_wasm().as_slice(), ());
+    let ids: std::vec::Vec<u64> = (0..MAX_BATCH).map(|_| s.open()).collect();
+    for &id in &ids {
+        load_account(&s, id);
+    }
+    s.at(START_TIME + RES);
+    for &id in &ids {
+        bracket_account(&s, id);
+    }
+    // Each account 16 ticks behind: the batch reaches all eight and spends
+    // the whole tick budget, so it pays for every account's reads and writes.
+    let each = u64::from(MAX_TICKS / MAX_BATCH);
+    s.at(START_TIME + RES + each * RES);
+    s.env.cost_estimate().budget().reset_unlimited();
+    let mut batch = vec![&s.env];
+    for &id in &ids {
+        batch.push_back(id);
+    }
+    let reports = s.client().advance_many(&batch, &u64::MAX);
+    let ticks: u32 = reports.iter().map(|r| r.ticks).sum();
+    let cpu = s.env.cost_estimate().budget().cpu_instruction_cost();
+    std::println!(
+        "advance_many of {} accounts: {} reached, {ticks} ticks, {cpu} CPU instructions",
+        ids.len(),
+        reports.len()
+    );
+    // The batch shares one call's tick budget: it never walks more ticks than
+    // one advance, and stays well inside the 400M per-transaction limit.
+    assert_eq!(reports.len() as usize, ids.len());
+    assert!(ticks <= MAX_TICKS, "{ticks}");
+    assert!(cpu < 200_000_000, "{cpu}");
 }

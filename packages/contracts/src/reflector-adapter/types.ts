@@ -18,24 +18,34 @@ export const Error = {
    */
   1 : { message: "InvalidSource" },
   /**
-   * `t` is not a multiple of the resolution.
+   * A time that is not a multiple of the resolution.
    */
   2 : { message: "Unaligned" },
   /**
-   * More than `MAX_RECORD_ASSETS` assets in one `record` call.
+   * More than `MAX_ASSETS` assets.
    */
-  3 : { message: "TooManyAssets" }
+  3 : { message: "TooManyAssets" },
+  /**
+   * No assets to archive.
+   */
+  4 : { message: "NoAssets" }
 }
 
 /**
- * Emitted once per archived price.
+ * Emitted by each `record` call that archives ticks.
  */
-export interface RecordedEvent {
-  name: "Recorded";
+export interface ArchivedEvent {
+  name: "Archived";
   data: {
-    asset: Asset;
-    timestamp?: bigint;
-    price?: bigint;
+    /**
+     * First and last tick archived by the call.
+     */
+    from?: bigint;
+    to?: bigint;
+    /**
+     * Prices stored; the rest of the ticks x assets are gaps.
+     */
+    prices?: number;
   };
 }
 
@@ -46,4 +56,4 @@ export interface PriceData {
   price: bigint;
   timestamp: bigint;
 }
-    export type ContractEvent = RecordedEvent;
+    export type ContractEvent = ArchivedEvent;

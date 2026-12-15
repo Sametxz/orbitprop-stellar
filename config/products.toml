@@ -24,8 +24,9 @@ claim_gap_secs = 0        # seconds between payouts
 
 # Real prices: Reflector's public CEX/DEX feed (5-minute ticks) through the
 # reflector-adapter contract. Deployed only where config/networks.json names a
-# Reflector feed (testnet). A tick is published ~30 s after its timestamp; the
-# lag leaves a wide margin.
+# Reflector feed (testnet). A tick is published about 50 s after its timestamp
+# and then archived by the keeper (or anyone); the venue waits for the archive,
+# so a late tick delays processing but never skips it.
 [standard]
 name = "standard"
 oracle = "reflector"

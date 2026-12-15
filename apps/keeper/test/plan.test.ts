@@ -13,7 +13,6 @@ import {
   releasable,
   seed,
   seedChallenge,
-  ticksToRecord,
   track,
   type Tracks,
 } from "../src/plan.js";
@@ -199,17 +198,6 @@ test("batches group accounts by oracle and lag, in order, capped", () => {
   assert.deepEqual(ids(batches(list, tracks, 2)), [[1n, 3n], [2n], [4n], [5n]]);
 });
 
-test("ticks to record: backfill on start, then each new published tick", () => {
-  // 300 s ticks; a tick counts as published 45 s after its timestamp.
-  assert.deepEqual(ticksToRecord(1_044n, 300n, undefined, 3n), [300n, 600n, 900n]);
-  assert.deepEqual(ticksToRecord(944n, 300n, undefined, 3n), [0n, 300n, 600n]);
-  assert.deepEqual(ticksToRecord(1_245n, 300n, undefined, 3n), [600n, 900n, 1_200n]);
-  assert.deepEqual(ticksToRecord(1_245n, 300n, 900n, 3n), [1_200n]);
-  assert.deepEqual(ticksToRecord(1_245n, 300n, 1_200n, 3n), []);
-  // Long downtime: only the last `backfill` ticks are tried.
-  assert.deepEqual(ticksToRecord(3_045n, 300n, 300n, 2n), [2_700n, 3_000n]);
-});
-
 const program = (name: string, data: Record<string, unknown>) =>
   ({ source: "prop_challenge", event: { name, data }, meta }) as unknown as OrbitEvent;
 
@@ -244,6 +232,10 @@ test("a funded stage moves the challenge to its new account", () => {
     releasable(tracks, 0).filter((r) => r.account === 5n),
     [{ account: 5n, challenge: 2n }],
   );
+  // The passed phase-2 account no longer stands for the challenge.
+  assert.equal(tracks.get(1n)?.challenge, undefined);
+  apply(tracks, venue("AccountHalted", { account: 1n }));
+  assert.deepEqual(releasable(tracks, 0).filter((r) => r.account === 1n), []);
 });
 
 test("joining ties the challenge to its account; unknown halted accounts are looked up once", () => {

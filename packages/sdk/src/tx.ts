@@ -80,13 +80,25 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * still land, so callers must not blindly send it again.
  */
 export async function write<T>(c: ContractRef, build: () => Tx<contract.Result<T>>): Promise<T> {
+  return send(c, build, (r) => {
+    if (r.isErr()) throw new OrbitError(c.name, r.unwrapErr().message || "Unknown");
+    return r.unwrap();
+  });
+}
+
+/** `write` for a function that cannot fail (it returns a plain value). */
+export async function writePlain<T>(c: ContractRef, build: () => Tx<T>): Promise<T> {
+  return send(c, build, (r) => r);
+}
+
+async function send<R, T>(c: ContractRef, build: () => Tx<R>, unwrap: (r: R) => T): Promise<T> {
   const name = c.name;
   for (let attempt = 1; ; attempt++) {
     const assembled = await build();
-    simulated(c, assembled);
+    checkSimulation(c, assembled);
     await assembled.sign();
     const hash = assembled.signed ? hex(assembled.signed.hash()) : undefined;
-    let sent: contract.SentTransaction<contract.Result<T>>;
+    let sent: contract.SentTransaction<R>;
     try {
       sent = await assembled.send();
     } catch (e) {
@@ -106,10 +118,17 @@ export async function write<T>(c: ContractRef, build: () => Tx<contract.Result<T
       if (attempt < SEND_ATTEMPTS) continue;
       throw new OrbitError(name, "TxFailed");
     }
-    const result = sent.result;
-    if (result.isErr()) throw new OrbitError(name, result.unwrapErr().message || "Unknown");
-    return result.unwrap();
+    return unwrap(sent.result);
   }
+}
+
+/** Throw the contract error a simulation hit, if any. */
+function checkSimulation(c: ContractRef, tx: contract.AssembledTransaction<unknown>): void {
+  const sim = tx.simulation as { error?: unknown } | undefined;
+  const raw = typeof sim?.error === "string" ? sim.error : undefined;
+  const code = raw?.match(/Error\(Contract, #(\d+)\)/)?.[1];
+  if (code !== undefined) throw new OrbitError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
+  if (raw !== undefined) throw new OrbitError(c.name, "SimulationFailed", raw);
 }
 
 function hex(bytes: Uint8Array): string {
