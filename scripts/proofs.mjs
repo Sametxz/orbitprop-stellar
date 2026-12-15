@@ -94,6 +94,8 @@ const venue = new Venue(network, venueId, ownerSigner);
 const productId = deployment.contracts.prop_challenge.products.demo_sprint;
 
 // ---- the trader's challenge, with a position and a resting order ----
+const USDC = sdk.paymentAsset(deployment).code;
+await sdk.ensurePayment(network, deployment, ownerSigner, (await program.product(productId)).product.fee);
 const challenge = await program.join(productId);
 const account = (await program.challenge(challenge)).account;
 log(`challenge ${challenge}, venue account ${account}: ${EXPERT}/tx/${ownerSigner.last}`);
@@ -207,7 +209,7 @@ record({
 if (admin) {
   const reader = new PropChallenge(network, programId);
   const vault = await reader.vault();
-  const tooMuch = vault.free + 10_000_000n; // 1 XLM more than is free
+  const tooMuch = vault.free + 10_000_000n; // one whole unit more than is free
   const withdraw = await landRefused({
     attacker: admin,
     contractId: programId,
@@ -221,7 +223,7 @@ if (admin) {
     id: "admin-reserved",
     allowed: false,
     who: "The program's admin",
-    tried: `tried to withdraw 1 XLM more than the vault's free funds (${sdk.formatUnits(vault.free)} XLM free, ${sdk.formatUnits(vault.reserved)} XLM reserved for payouts)`,
+    tried: `tried to withdraw 1 ${USDC} more than the vault's free funds (${sdk.formatUnits(vault.free)} ${USDC} free, ${sdk.formatUnits(vault.reserved)} ${USDC} reserved for payouts)`,
     outcome: `refused on chain: ${withdraw.reason}, prop_challenge's InsufficientFree`,
     tx: withdraw.hash,
   });

@@ -6,7 +6,7 @@
 // `pnpm deploy:local`.
 
 import assert from "node:assert/strict";
-import { Keypair, OrbitError, PropChallenge, Side, Venue, fund, keypairSigner, rpcServer, toUnits } from "@orbitprop/sdk";
+import { Keypair, OrbitError, PropChallenge, Side, Venue, ensurePayment, fund, keypairSigner, rpcServer, toUnits } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { runDemo } from "../../src/demo-agent.js";
 import { OrbitTools } from "../../src/tools.js";
@@ -22,7 +22,9 @@ async function main() {
   const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, signer);
   const venue = new Venue(network, deployment.contracts.venue.id, signer);
 
-  const account = await program.join(deployment.contracts.prop_challenge.products.demo_sprint!);
+  const sprint = deployment.contracts.prop_challenge.products.demo_sprint!;
+  await ensurePayment(network, deployment, signer, (await program.product(sprint)).product.fee);
+  const account = await program.join(sprint);
   const latest = await rpcServer(network).getLatestLedger();
   await venue.setDelegate(account, agent.publicKey(), latest.sequence + 1_000);
   console.log(`owner joined account ${account} and made ${agent.publicKey()} its delegate`);

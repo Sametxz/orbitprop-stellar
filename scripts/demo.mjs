@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // One command demo on testnet, as a stranger would run it: a fresh
 // friendbot-funded key, the contracts in deployments/testnet.json, and the
-// SDK of this repository. It buys a sprint challenge, trades a full loop
+// SDK of this repository. It buys test USDC with XLM on the Stellar DEX, then
+// a sprint challenge, trades a full loop
 // (market order, stop loss and take profit, a resting limit order and its
 // cancel, close), evaluates the challenge, and prints a Stellar Expert link
 // for every transaction. Fills are written by the hosted keeper; if it has
 // not done so in time, the script advances the account itself (anyone may).
 //
-//   pnpm demo                 # sprint (10 s ticks), about 2 minutes
-//   pnpm demo -- --standard   # also standard (Reflector, 5 min ticks), +10 min
+//   pnpm demo            # sprint (10 s ticks), about 2 minutes
+//   pnpm demo -- --10k   # also the 10K plan (Reflector, 5 min ticks), +10 min
 //
 // Needs Node 22 and `pnpm i`; no Docker, no stellar-cli, no keys.
 
@@ -23,7 +24,7 @@ const node = await load("packages/sdk/dist/src/node.js");
 const { TransactionBuilder } = createRequire(join(root, "packages/sdk/package.json"))("@stellar/stellar-sdk");
 const { Keypair, keypairSigner, PropChallenge, Venue, Oracle, Side, Stage, toUnits, formatUnits, fund, bringUpToDate } = sdk;
 
-const WITH_STANDARD = process.argv.includes("--standard");
+const WITH_10K = process.argv.includes("--10k");
 const network = await sdk.pickRpc(node.loadNetwork("testnet", root));
 const deployment = node.loadDeployment(network, root);
 const EXPERT = "https://stellar.expert/explorer/testnet";
@@ -58,6 +59,7 @@ async function tx(label, fn) {
   return out;
 }
 
+const USDC = sdk.paymentAsset(deployment).code;
 const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, signer);
 const venue = new Venue(network, deployment.contracts.venue.id, signer);
 
@@ -86,13 +88,14 @@ async function loop(key, { brackets }) {
   const productId = deployment.contracts.prop_challenge.products[key];
   const entry = await program.product(productId);
   const name = entry.product.name;
-  log(`${name}: fee ${formatUnits(entry.product.fee)} XLM, account ${formatUnits(entry.product.limits.start)}`);
+  log(`${name}: fee ${formatUnits(entry.product.fee)} ${USDC}, account ${formatUnits(entry.product.limits.start)}`);
+  await tx(`${name}: buy the fee in ${USDC} with XLM`, () => sdk.ensurePayment(network, deployment, signer, entry.product.fee));
   const id = await tx(`${name}: join`, () => program.join(productId));
   const { account } = await program.challenge(id);
   const info = await venue.info(account);
   log(`${name}: challenge ${id}, venue account ${account}, ${info.resolution}s ticks`);
 
-  const open = await tx(`${name}: market long BTC, 100 XLM notional`, () =>
+  const open = await tx(`${name}: market long BTC, 100 ${USDC} notional`, () =>
     venue.openMarket(account, { market: 0, side: Side.Long, notional: toUnits("100") }),
   );
   await waitFor(account, open.order, info, `${name}: market fill`);
@@ -126,10 +129,10 @@ async function loop(key, { brackets }) {
 log(`fresh key ${kp.publicKey()}; funding it with the testnet friendbot`);
 await fund(network, kp.publicKey());
 const vault = await program.vault();
-log(`vault: ${formatUnits(vault.free)} XLM free, ${formatUnits(vault.reserved)} reserved for payouts, ${formatUnits(vault.total_paid)} paid`);
+log(`vault: ${formatUnits(vault.free)} ${USDC} free, ${formatUnits(vault.reserved)} reserved for payouts, ${formatUnits(vault.total_paid)} paid`);
 
 await loop("demo_sprint", { brackets: true });
-if (WITH_STANDARD) await loop("standard", { brackets: false });
+if (WITH_10K) await loop("10k", { brackets: false });
 
 console.log(`\nDone in ${((Date.now() - t0) / 1000).toFixed(0)} s. Everything above is on testnet:`);
 console.log(`  ${"you".padEnd(18)} ${EXPERT}/account/${kp.publicKey()}`);

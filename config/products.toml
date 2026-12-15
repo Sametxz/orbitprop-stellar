@@ -1,5 +1,6 @@
 # Challenge products, stored on-chain as data by the deploy scripts.
-# Amounts are whole tokens; scripts scale them to 7 decimals.
+# Amounts are whole units of the payment token (`payment` in
+# config/networks.json, test USDC); scripts scale them to 7 decimals.
 # `markets` and `leverage` are parallel lists.
 
 [demo_sprint]
@@ -25,30 +26,95 @@ cap_bps = 100             # lifetime payout cap per challenge, reserved at join
 buffer_bps = 100          # only profit above start + 1 % is paid
 claim_gap_secs = 300      # seconds between payouts
 
-# Real prices: Reflector's public CEX/DEX feed (5-minute ticks) through the
-# reflector-adapter contract. Deployed only where config/networks.json names a
-# Reflector feed (testnet). A tick is published about 50 s after its timestamp
-# and then archived by the keeper (or anyone); the venue waits for the archive,
-# so a late tick delays processing but never skips it.
-[standard]
-name = "standard"
+# The plans on real prices: Reflector's public CEX/DEX feed (5-minute ticks)
+# through the reflector-adapter contract. A tick is published about 50 s after
+# its timestamp and then archived by the keeper (or anyone); the venue waits
+# for the archive, so a late tick delays processing but never skips it. (On
+# the local network the adapter wraps the demo oracle instead.)
+#
+# All four sizes share their rules: phase 1 at +8 %, phase 2 at +13 % in total
+# on the same account, 5 % daily loss limit, 10 % trailing max loss, an 80 %
+# share of funded profit above a 1 % buffer, and a week between payouts. The
+# lifetime payout cap, start * 10 % * 80 %, is reserved at join.
+[10k]
+name = "10K"
 oracle = "reflector"
 finality_lag = 120
-fee = 25
-start = 5000
+fee = 99
+start = 10000
 daily_bps = 500
-trail_bps = 800
+trail_bps = 1000
 fee_ppm = 450
 max_positions = 5
 max_fill_delay_ticks = 3
-markets = ["BTC", "ETH", "XLM"]
-leverage = [5, 5, 2]
-p1_bps = 500              # phase 1 target (+5 %)
-p2_bps = 1000             # phase 2 target, cumulative (+10 %)
+markets = ["BTC", "ETH", "SOL", "XLM"]
+leverage = [5, 5, 2, 2]
+p1_bps = 800
+p2_bps = 1300
 split_bps = 8000
-cap_bps = 500             # lifetime payout cap = start * 5 % * split, reserved at join
+cap_bps = 1000
 buffer_bps = 100
-claim_gap_secs = 86400    # one day between payouts
+claim_gap_secs = 604800
+
+[25k]
+name = "25K"
+oracle = "reflector"
+finality_lag = 120
+fee = 199
+start = 25000
+daily_bps = 500
+trail_bps = 1000
+fee_ppm = 450
+max_positions = 5
+max_fill_delay_ticks = 3
+markets = ["BTC", "ETH", "SOL", "XLM"]
+leverage = [5, 5, 2, 2]
+p1_bps = 800
+p2_bps = 1300
+split_bps = 8000
+cap_bps = 1000
+buffer_bps = 100
+claim_gap_secs = 604800
+
+[50k]
+name = "50K"
+oracle = "reflector"
+finality_lag = 120
+fee = 299
+start = 50000
+daily_bps = 500
+trail_bps = 1000
+fee_ppm = 450
+max_positions = 5
+max_fill_delay_ticks = 3
+markets = ["BTC", "ETH", "SOL", "XLM"]
+leverage = [5, 5, 2, 2]
+p1_bps = 800
+p2_bps = 1300
+split_bps = 8000
+cap_bps = 1000
+buffer_bps = 100
+claim_gap_secs = 604800
+
+[100k]
+name = "100K"
+oracle = "reflector"
+finality_lag = 120
+fee = 549
+start = 100000
+daily_bps = 500
+trail_bps = 1000
+fee_ppm = 450
+max_positions = 5
+max_fill_delay_ticks = 3
+markets = ["BTC", "ETH", "SOL", "XLM"]
+leverage = [5, 5, 2, 2]
+p1_bps = 800
+p2_bps = 1300
+split_bps = 8000
+cap_bps = 1000
+buffer_bps = 100
+claim_gap_secs = 604800
 
 # Local network only (end-to-end tests): any fill breaks its floor, so the
 # keeper's release of failed challenges can be tested deterministically.

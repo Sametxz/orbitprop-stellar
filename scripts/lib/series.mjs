@@ -10,7 +10,7 @@ export const DECIMALS = 14;
 /** Ticks in each series; the oracle plays it forward and backward. */
 export const TICKS = 720;
 /** Start price and seed per asset. */
-export const ASSETS = { BTC: [100_000, 1], ETH: [3_000, 2], XLM: [0.2, 3] };
+export const ASSETS = { BTC: [100_000, 1], ETH: [3_000, 2], XLM: [0.2, 3], SOL: [60, 4] };
 
 /** Seeded random walk, scaled to DECIMALS, as decimal strings. */
 export function syntheticSeries(start, seed) {

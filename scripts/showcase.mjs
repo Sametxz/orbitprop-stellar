@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // A sprint challenge from purchase to an on-chain payout, on testnet, with a
 // fresh friendbot key: phase 1 (+1 %), phase 2 (+2 % cumulative), a funded
-// account, +2 % there, and a claim of the payout in XLM. It prints a Stellar
+// account, +2 % there, and a claim of the payout in test USDC. It prints a Stellar
 // Expert link for every transaction.
 //
 // It trades with foresight. The demo oracle's series is public by design
 // (scripts/lib/series.mjs recomputes it; the script first checks it against
 // prices already on chain), so the script picks windows where the price
 // moves its way. That is why sprint is a practice product: its lifetime
-// payout cap (8 XLM) is below its fee (10 XLM), so knowing the future does
-// not pay. The standard product, on Reflector's prices, has no such shortcut.
+// payout cap (8) is below its fee (10), so knowing the future does not pay.
+// The 10K to 100K plans, on Reflector's prices, have no such shortcut.
 //
 //   pnpm showcase     # about 10 to 30 minutes, depending on the series
 //
@@ -60,6 +60,7 @@ async function tx(label, fn) {
 
 const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, signer);
 const venue = new Venue(network, deployment.contracts.venue.id, signer);
+const USDC = sdk.paymentAsset(deployment).code;
 const productId = deployment.contracts.prop_challenge.products.demo_sprint;
 const product = (await program.product(productId)).product;
 const oracle = new Oracle(network, product.oracle);
@@ -166,7 +167,7 @@ async function tradeTo(label, account, target) {
     log(`${label}: balance ${balance.toFixed(2)}; plan ${side} ${p.market.symbol} from ${iso(p.entry)} to ${iso(p.exit)} (+${p.gain.toFixed(2)} at least)`);
     // Placed while tick entry-1 is the newest final one: fills at entry (or entry+1).
     await until(p.entry - RES);
-    const open = await tx(`${label}: ${side} ${p.market.symbol} ${NOTIONAL} XLM notional`, () =>
+    const open = await tx(`${label}: ${side} ${p.market.symbol} ${NOTIONAL} ${USDC} notional`, () =>
       venue.openMarket(account, { market: p.market.index, side: p.side, notional: toUnits(String(NOTIONAL)) }),
     );
     await until(p.exit - 2n * RES);
@@ -184,7 +185,8 @@ const iso = (t) => new Date(Number(t) * 1000).toISOString().slice(11, 19);
 log(`fresh key ${kp.publicKey()}; funding it with the testnet friendbot`);
 await fund(network, kp.publicKey());
 await checkSeries();
-const id = await tx("join sprint (fee 10 XLM)", () => program.join(productId));
+await tx(`buy the fee in ${USDC} with XLM`, () => sdk.ensurePayment(network, deployment, signer, product.fee));
+const id = await tx(`join sprint (fee ${formatUnits(product.fee)} ${USDC})`, () => program.join(productId));
 let ch = await program.challenge(id);
 log(`challenge ${id} on venue account ${ch.account}; targets +${product.rules.p1_bps / 100} % and +${product.rules.p2_bps / 100} %`);
 
@@ -205,7 +207,7 @@ if ((await chainTime()) < gapEnd) log(`waiting for the claim gap (until ${iso(ga
 await until(gapEnd);
 const paid = await tx("claim the payout", () => program.claim(id));
 const v = await program.vault();
-log(`paid ${formatUnits(paid)} XLM to ${kp.publicKey()}; the vault has paid ${formatUnits(v.total_paid)} XLM in total`);
+log(`paid ${formatUnits(paid)} ${USDC} to ${kp.publicKey()}; the vault has paid ${formatUnits(v.total_paid)} ${USDC} in total`);
 const e = await program.evaluate(id);
 log(`challenge ${id}: stage ${Stage[e.stage]}`);
 

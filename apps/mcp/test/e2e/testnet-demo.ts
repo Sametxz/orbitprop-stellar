@@ -1,7 +1,7 @@
-// One-off check on testnet: a fresh owner joins Standard (Reflector prices),
+// One-off check on testnet: a fresh owner buys a 10K plan (Reflector prices),
 // makes a fresh agent key its delegate, and the demo agent trades through
 // the MCP server. Keys are friendbot-funded and thrown away.
-import { Keypair, PropChallenge, Venue, fund, keypairSigner, rpcServer } from "@orbitprop/sdk";
+import { Keypair, PropChallenge, Venue, ensurePayment, fund, keypairSigner, rpcServer } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { runDemo } from "../../src/demo-agent.js";
 
@@ -12,7 +12,9 @@ const agent = Keypair.random();
 await Promise.all([fund(network, owner.publicKey()), fund(network, agent.publicKey())]);
 const signer = keypairSigner(owner, network.networkPassphrase);
 const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, signer);
-const account = await program.join(deployment.contracts.prop_challenge.products.standard!);
+const plan = deployment.contracts.prop_challenge.products["10k"]!;
+await ensurePayment(network, deployment, signer, (await program.product(plan)).product.fee);
+const account = await program.join(plan);
 const latest = await rpcServer(network).getLatestLedger();
 await new Venue(network, deployment.contracts.venue.id, signer).setDelegate(account, agent.publicKey(), latest.sequence + 2_000);
 console.log(`account ${account}, delegate ${agent.publicKey()}`);

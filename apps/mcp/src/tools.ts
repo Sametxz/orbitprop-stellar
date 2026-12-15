@@ -29,6 +29,7 @@ import {
   type OrderReq,
   type Placed,
   type Signer,
+  paymentAsset,
 } from "@orbitprop/sdk";
 
 type Asset = AccountInfo["markets"][number]["asset"];
@@ -163,7 +164,8 @@ export class OrbitTools {
       name: p.product.name,
       active: p.active,
       sold: p.sold,
-      fee_xlm: tokens(p.product.fee),
+      fee: tokens(p.product.fee),
+      fee_asset: paymentAsset(this.deployment).code,
       account_size: tokens(p.product.limits.start),
       profit_targets_pct: [p.product.rules.p1_bps / 100, p.product.rules.p2_bps / 100],
       daily_loss_pct: p.product.limits.daily_bps / 100,
