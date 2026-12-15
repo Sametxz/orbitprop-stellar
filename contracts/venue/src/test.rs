@@ -360,20 +360,20 @@ fn bounded_work_and_settle_on_touch() {
     let id = s.open();
     let c = s.client();
     c.place(&s.owner, &id, &long_btc(100));
-    let now = START_TIME + 200 * RES + 4;
+    let now = START_TIME + 300 * RES + 4;
     s.at(now);
-    // Too many ticks for one call: the call advances 64 and queues the intent.
+    // Too many ticks for one call: the call advances MAX_TICKS and queues the intent.
     let p = c.place(&s.owner, &id, &long_btc(1));
     assert_eq!(
         p,
         Placement {
             order: 0,
-            active_from: START_TIME + 201 * RES,
+            active_from: START_TIME + 301 * RES,
             queued: true
         }
     );
     let st = c.state(&id);
-    assert_eq!(st.cursor, START_TIME + 64 * RES);
+    assert_eq!(st.cursor, START_TIME + u64::from(MAX_TICKS) * RES);
     assert_eq!(st.intents.len(), 1);
     let v = c.view(&id);
     assert!(!v.settled);
@@ -386,13 +386,13 @@ fn bounded_work_and_settle_on_touch() {
             break;
         }
     }
-    assert_eq!(calls, 3); // the remaining 136 ticks at 64 per call
-                          // The last advance reached the intent and placed the order.
+    assert_eq!(calls, (300 - MAX_TICKS).div_ceil(MAX_TICKS)); // the remaining ticks
+                                                              // The last advance reached the intent and placed the order.
     let placed = OrderPlaced {
         account: id,
         order: 2,
         req: long_btc(1),
-        active_from: START_TIME + 201 * RES,
+        active_from: START_TIME + 301 * RES,
     };
     assert!(s
         .env
@@ -405,7 +405,50 @@ fn bounded_work_and_settle_on_touch() {
     assert_eq!(st.orders.len(), 1);
     assert_eq!(
         st.orders.get(0).unwrap().active_from,
-        START_TIME + 201 * RES
+        START_TIME + 301 * RES
+    );
+}
+
+#[test]
+fn advance_many_shares_one_budget_and_changes_no_outcome() {
+    let s = Setup::new(&path(100, 1, 1_000), &flat(1_000));
+    let c = s.client();
+    let (a, b, single) = (s.open(), s.open(), s.open());
+    for id in [a, b, single] {
+        c.place(&s.owner, &id, &long_btc(100));
+    }
+    s.at(START_TIME + 300 * RES);
+    // Batched: never more ticks per call than one advance may process.
+    let mut calls = 0;
+    loop {
+        calls += 1;
+        let reports = c.advance_many(&vec![&s.env, a, b], &u64::MAX);
+        assert!(!reports.is_empty());
+        assert!(reports.iter().map(|r| r.ticks).sum::<u32>() <= MAX_TICKS);
+        if c.state(&a).cursor == START_TIME + 300 * RES
+            && c.state(&b).cursor == START_TIME + 300 * RES
+        {
+            break;
+        }
+    }
+    assert_eq!(calls, (2 * 300u32).div_ceil(MAX_TICKS));
+    while c.advance(&single, &u64::MAX).more {}
+    assert_eq!(c.state(&a), c.state(&single));
+    assert_eq!(c.state(&b), c.state(&single));
+    // Nothing left to do: every account reports no ticks.
+    let idle = c.advance_many(&vec![&s.env, a, b], &u64::MAX);
+    assert_eq!(idle.len(), 2);
+    assert!(idle.iter().all(|r| r.ticks == 0 && !r.more));
+    assert!(s.env.auths().is_empty(), "permissionless");
+
+    let nine = vec![&s.env, a, a, a, a, a, a, a, a, a];
+    assert_eq!(
+        c.try_advance_many(&nine, &u64::MAX),
+        Err(Ok(Error::BatchTooLarge))
+    );
+    assert_eq!(
+        c.try_advance_many(&vec![&s.env, a, 99], &u64::MAX),
+        Err(Ok(Error::AccountNotFound))
     );
 }
 
@@ -444,12 +487,12 @@ fn exit_timing_does_not_depend_on_keepers() {
 
 #[test]
 fn queued_intents_are_bounded_and_rejections_are_reported() {
-    let s = Setup::new(&flat(1_000), &flat(1_000));
+    let s = Setup::new(&flat(2_000), &flat(2_000));
     let id = s.open();
     let c = s.client();
     c.place(&s.owner, &id, &long_btc(100));
-    // 500 ticks behind: each call advances 64 and queues its intent.
-    let t = START_TIME + 500 * RES;
+    // 1,000 ticks behind: each call advances MAX_TICKS and queues its intent.
+    let t = START_TIME + 1_000 * RES;
     s.at(t);
     for _ in 0..MAX_INTENTS {
         assert!(c.cancel(&s.owner, &id, &9));

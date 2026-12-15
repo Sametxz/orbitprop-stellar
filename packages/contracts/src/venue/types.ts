@@ -59,7 +59,11 @@ export const Error = {
   /**
    * A delegation that ends in the past or too far ahead, or names the owner.
    */
-  18 : { message: "BadDelegate" }
+  18 : { message: "BadDelegate" },
+  /**
+   * More than `MAX_BATCH` accounts in one `advance_many` call.
+   */
+  19 : { message: "BatchTooLarge" }
 }
 
 /**

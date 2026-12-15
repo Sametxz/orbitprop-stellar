@@ -17,7 +17,8 @@
 //!   one account until a ledger (one-click trading, agents). A delegate can
 //!   never move money and cannot change delegation.
 //! - `advance`: anyone may move an account's cursor forward. Callers choose
-//!   only when work happens, never its outcome.
+//!   only when work happens, never its outcome. `advance_many` does the same
+//!   for several accounts in one call, sharing one tick and event budget.
 //! - `view`: the account as of now, computed in memory without writing.
 //!   `summary` is the same, reduced to the numbers a manager decides on.
 //!
@@ -43,8 +44,11 @@ use soroban_sdk::{
 };
 
 /// Most ticks one call processes one by one (idle stretches are free).
-/// To be tuned with a CPU benchmark.
-pub const MAX_TICKS: u32 = 64;
+/// Set from the release-WASM CPU test: a full call stays under a quarter of
+/// the 400M-instruction transaction limit.
+pub const MAX_TICKS: u32 = 128;
+/// Most accounts one `advance_many` call takes.
+pub const MAX_BATCH: u32 = 8;
 /// Event budget per call (the network allows ~16 KiB of events per tx).
 pub const MAX_EVENTS: u32 = 64;
 /// Events left for the intent of a trader call after advancing.
@@ -352,6 +356,8 @@ pub enum Error {
     BracketsCrossed = 17,
     /// A delegation that ends in the past or too far ahead, or names the owner.
     BadDelegate = 18,
+    /// More than `MAX_BATCH` accounts in one `advance_many` call.
+    BatchTooLarge = 19,
 }
 
 impl From<EngineError> for Error {
@@ -656,18 +662,33 @@ impl Venue {
 
     /// Process final ticks up to `min(until, now - finality_lag)`. Anyone may call it.
     pub fn advance(env: Env, account: u64, until: u64) -> Result<AdvanceReport, Error> {
-        let info = load_info(&env, account)?;
-        let config = config_of(&info)?;
-        let mut acc = load_state(&env, account)?;
-        let report = run(&env, account, &info, &config, &mut acc, until, true)?;
-        save_state(&env, account, &acc);
-        Ok(AdvanceReport {
-            ticks: report.ticks,
-            fills: report.fills,
-            halted: report.halted,
-            more: report.more,
-            cursor: acc.cursor,
-        })
+        let (report, _) = advance_one(&env, account, until, Budget::full())?;
+        Ok(report)
+    }
+
+    /// `advance` for several accounts in one call. They share one budget of
+    /// ticks and events, so a call costs at most what one `advance` does.
+    /// Returns a report per account in order, stopping early once the budget
+    /// is spent: accounts without a report are left for a later call.
+    pub fn advance_many(
+        env: Env,
+        accounts: Vec<u64>,
+        until: u64,
+    ) -> Result<Vec<AdvanceReport>, Error> {
+        if accounts.len() > MAX_BATCH {
+            return Err(Error::BatchTooLarge);
+        }
+        let mut budget = Budget::full();
+        let mut out = Vec::new(&env);
+        for account in accounts.iter() {
+            if budget.ticks == 0 || budget.events == 0 {
+                break;
+            }
+            let (report, used) = advance_one(&env, account, until, budget)?;
+            budget = budget.minus(&used);
+            out.push_back(report);
+        }
+        Ok(out)
     }
 
     /// The account as of now, advanced in memory. Writes nothing.
@@ -746,10 +767,67 @@ fn current(
     let config = config_of(&info)?;
     let mut acc = load_state(env, account)?;
     let now = env.ledger().timestamp();
-    let report = run(env, account, &info, &config, &mut acc, now, false)?;
+    let report = run(
+        env,
+        account,
+        &info,
+        &config,
+        &mut acc,
+        now,
+        Budget::full(),
+        false,
+    )?;
     let mut prices = Prices::new(env, &info, acc.cursor);
     let equity = acc.equity_at(acc.cursor, &mut |m, t| prices.get(m, t))?;
     Ok((info, config, acc, equity, !report.more))
+}
+
+/// Ticks and events one call may still spend.
+#[derive(Clone, Copy)]
+struct Budget {
+    ticks: u32,
+    events: u32,
+}
+
+impl Budget {
+    /// One call's budget; events leave room for a trader call's own intent.
+    fn full() -> Self {
+        Budget {
+            ticks: MAX_TICKS,
+            events: MAX_EVENTS - INTENT_EVENTS,
+        }
+    }
+
+    fn minus(self, used: &engine::Report) -> Self {
+        Budget {
+            ticks: self.ticks.saturating_sub(used.ticks),
+            events: self.events.saturating_sub(used.events),
+        }
+    }
+}
+
+/// Advance one account within `budget` and save it.
+fn advance_one(
+    env: &Env,
+    account: u64,
+    until: u64,
+    budget: Budget,
+) -> Result<(AdvanceReport, engine::Report), Error> {
+    let info = load_info(env, account)?;
+    let config = config_of(&info)?;
+    let mut acc = load_state(env, account)?;
+    let report = run(env, account, &info, &config, &mut acc, until, budget, true)?;
+    save_state(env, account, &acc);
+    Ok((
+        AdvanceReport {
+            ticks: report.ticks,
+            fills: report.fills,
+            halted: report.halted,
+            more: report.more,
+            cursor: acc.cursor,
+        },
+        report,
+    ))
 }
 
 /// Latest time whose ticks are final: `now - finality_lag`.
@@ -759,6 +837,7 @@ fn final_until(env: &Env, info: &AccountInfo) -> u64 {
 
 /// Advance to `min(until, final_until)`, publishing events when `publish_events` is set.
 /// The only place ticks are processed.
+#[allow(clippy::too_many_arguments)]
 fn run(
     env: &Env,
     account: u64,
@@ -766,6 +845,7 @@ fn run(
     config: &Config,
     acc: &mut Account,
     until: u64,
+    budget: Budget,
     publish_events: bool,
 ) -> Result<engine::Report, Error> {
     let until = until.min(final_until(env, info));
@@ -773,8 +853,8 @@ fn run(
     let report = acc.advance(
         config,
         until,
-        MAX_TICKS,
-        MAX_EVENTS - INTENT_EVENTS,
+        budget.ticks,
+        budget.events,
         |m, t| prices.get(m, t),
         |e| {
             if publish_events {
@@ -800,7 +880,16 @@ fn touch(
     let mut acc = load_state(env, account)?;
     let now = env.ledger().timestamp();
     let valid_at = final_until(env, &info);
-    run(env, account, &info, &config, &mut acc, now, true)?;
+    run(
+        env,
+        account,
+        &info,
+        &config,
+        &mut acc,
+        now,
+        Budget::full(),
+        true,
+    )?;
     let submitted = acc.submit(&config, kind, now, valid_at)?;
     save_state(env, account, &acc);
     if let Submitted::Queued { active_from } = submitted {
