@@ -1,5 +1,5 @@
 import * as gen from "@orbitprop/contracts/venue";
-import { clientOptions, type Network } from "./net.js";
+import { clientOptions, rpcServer, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
 import { read, readPlain, requireSigner, write, type ContractRef } from "./tx.js";
 
@@ -21,6 +21,29 @@ export type {
   Delegate,
   ContractEvent as VenueEvent,
 } from "@orbitprop/contracts/venue";
+
+/**
+ * Seconds a trader write may take from its simulation to the ledger that
+ * includes it (a ledger closes about every 5 s; it usually lands in the
+ * first or second).
+ */
+export const LANDING_SECS = 7;
+
+/**
+ * How long to wait before simulating a trader write at ledger time `now`,
+ * so that no tick becomes final between the simulation and the ledger the
+ * write lands in. A trader write first settles the account to the newest
+ * final tick; when that changes in between, the write needs oracle entries
+ * its simulated footprint lacks and fails as a whole. 0 when the next tick
+ * becomes final more than `landing` seconds from now; otherwise the
+ * seconds until it does.
+ */
+export function quietWait(now: bigint, resolution: bigint, finalityLag: bigint, landing = BigInt(LANDING_SECS)): bigint {
+  if (resolution <= 0n || now < finalityLag) return 0n;
+  const nextFinal = ((now - finalityLag) / resolution + 1n) * resolution + finalityLag;
+  const wait = nextFinal - now;
+  return wait > landing ? 0n : wait;
+}
 
 /** `until` that means "as far as is final now". */
 export const U64_MAX = 18_446_744_073_709_551_615n;
@@ -59,9 +82,11 @@ export interface Brackets {
 export class Venue {
   readonly client: gen.Client;
   private readonly reader: gen.Client;
+  /** Account infos never change; kept to time trader writes. */
+  private readonly infos = new Map<bigint, gen.AccountInfo>();
 
   constructor(
-    network: Network,
+    readonly network: Network,
     readonly contractId: string,
     readonly signer?: Signer,
   ) {
@@ -139,8 +164,9 @@ export class Venue {
   }
 
   /** Cancel an order from the next tick on. Returns true if the cancel was queued. */
-  cancel(account: bigint, order: number): Promise<boolean> {
+  async cancel(account: bigint, order: number): Promise<boolean> {
     const caller = requireSigner(C.name, this.signer).address;
+    await this.quietMoment(account);
     return write(C, () => this.client.cancel({ caller, account, order }));
   }
 
@@ -165,9 +191,45 @@ export class Venue {
     return (await readPlain(this.reader.delegate({ account }))) ?? undefined;
   }
 
+  /**
+   * Wait, if needed, until a write to an account with positions or orders
+   * is not about to straddle a tick becoming final (see {@link quietWait}).
+   * An account without them reads no prices when it settles, so it never
+   * waits. Best effort: a failed read just skips the wait, and the send
+   * path still resends a write that failed this way.
+   */
+  private async quietMoment(account: bigint): Promise<void> {
+    try {
+      let info = this.infos.get(account);
+      if (!info) {
+        info = await this.info(account);
+        this.infos.set(account, info);
+      }
+      const st = await this.state(account);
+      if (st.positions.length === 0 && st.orders.length === 0 && st.intents.length === 0) return;
+      const server = rpcServer(this.network);
+      const res = BigInt(info.resolution);
+      const lag = BigInt(info.finality_lag);
+      const start = BigInt((await server.getLatestLedger()).closeTime);
+      let wait = quietWait(start, res, lag);
+      if (wait === 0n) return;
+      const target = start + wait;
+      // Wait for a ledger at or past the moment the tick becomes final.
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, Number(wait) * 1000 + 500));
+        const now = BigInt((await server.getLatestLedger()).closeTime);
+        if (now >= target) return;
+        wait = target - now > 1n ? 1n : target - now;
+      }
+    } catch {
+      // Timing only; never block a write on it.
+    }
+  }
+
   /** Orders are signed by the owner or by its delegate. */
   private async place(account: bigint, req: gen.OrderReq): Promise<Placed> {
     const caller = requireSigner(C.name, this.signer).address;
+    await this.quietMoment(account);
     const p = await write(C, () => this.client.place({ caller, account, req }));
     return { order: p.order, activeFrom: p.active_from, queued: p.queued };
   }
