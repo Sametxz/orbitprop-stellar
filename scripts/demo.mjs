@@ -41,7 +41,7 @@ const signer = {
   ...base,
   async signTransaction(xdr, opts) {
     const r = await base.signTransaction(xdr, opts);
-    signed.push(TransactionBuilder.fromXDR(r.signedTxXdr, network.networkPassphrase).hash().toString("hex"));
+    signed.push(Buffer.from(TransactionBuilder.fromXDR(r.signedTxXdr, network.networkPassphrase).hash()).toString("hex"));
     return r;
   },
 };
@@ -53,7 +53,8 @@ async function tx(label, fn) {
   const out = await fn();
   const hash = signed.at(-1);
   links.push([label, hash]);
-  log(`${label}${hash ? `  ${EXPERT}/tx/${hash}` : ""}`);
+  const retried = signed.length > 1 ? ` (landed on attempt ${signed.length})` : "";
+  log(`${label}${retried}${hash ? `  ${EXPERT}/tx/${hash}` : ""}`);
   return out;
 }
 
@@ -131,6 +132,6 @@ await loop("demo_sprint", { brackets: true });
 if (WITH_STANDARD) await loop("standard", { brackets: false });
 
 console.log(`\nDone in ${((Date.now() - t0) / 1000).toFixed(0)} s. Everything above is on testnet:`);
-console.log(`  you          ${EXPERT}/account/${kp.publicKey()}`);
-for (const [k, c] of Object.entries(deployment.contracts)) console.log(`  ${k.padEnd(12)} ${EXPERT}/contract/${c.id}`);
+console.log(`  ${"you".padEnd(18)} ${EXPERT}/account/${kp.publicKey()}`);
+for (const [k, c] of Object.entries(deployment.contracts)) console.log(`  ${k.padEnd(18)} ${EXPERT}/contract/${c.id}`);
 console.log(`Check any account: the Verify page of the web app, or \`pnpm mcp\` (verify_account).`);
