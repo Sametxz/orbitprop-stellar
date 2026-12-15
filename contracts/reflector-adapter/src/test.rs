@@ -32,6 +32,10 @@ pub struct MockSource;
 
 #[contractimpl]
 impl MockSource {
+    pub fn base(_env: Env) -> Asset {
+        Asset::Other(symbol_short!("USD"))
+    }
+
     pub fn resolution(_env: Env) -> u32 {
         RES as u32
     }
@@ -178,6 +182,41 @@ fn reads_come_only_from_the_archive_up_to_its_head() {
     assert!(v.iter().all(|p| p.is_none()));
     // Before the archive started: never served.
     assert_eq!(a.price(&btc(), &T0), None);
+}
+
+#[test]
+fn the_latest_prices_come_newest_first_without_gaps() {
+    let s = Setup::new(40);
+    let a = s.adapter();
+    assert_eq!(a.base(), Asset::Other(symbol_short!("USD")));
+    assert_eq!(a.assets(), vec![&s.env, btc(), eth()]);
+    // Nothing is archived yet.
+    assert_eq!(a.prices(&btc(), &5), None);
+
+    // Tick 2 is missing at the source: a gap.
+    s.src().set(&btc(), &tick(2), &0);
+    a.record(&4);
+    let times = |n: u32| -> std::vec::Vec<u64> {
+        let got = a.prices(&btc(), &n).unwrap();
+        for p in got.iter() {
+            assert_eq!(a.price(&btc(), &p.timestamp), Some(p));
+        }
+        got.iter().map(|p| p.timestamp).collect()
+    };
+    assert_eq!(times(1), [tick(4)]);
+    assert_eq!(times(3), [tick(4), tick(3)]);
+    assert_eq!(times(10), [tick(4), tick(3), tick(1)]);
+    assert_eq!(a.prices(&btc(), &0), None);
+    // An asset without prices, and one that is not archived.
+    assert_eq!(a.prices(&eth(), &5), None);
+    assert_eq!(a.prices(&Asset::Other(symbol_short!("DOGE")), &5), None);
+
+    // Across two archive entries, and never more than the cap.
+    s.record_all();
+    let all = times(u32::MAX);
+    assert_eq!(all.len() as u32, MAX_RANGE);
+    assert_eq!(all[0], a.last_timestamp());
+    assert!(all.windows(2).all(|w| w[0] == w[1] + RES));
 }
 
 #[test]
