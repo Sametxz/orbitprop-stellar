@@ -810,10 +810,38 @@ dialog .wallets li {
 .estimate dd {
   font-weight: 600;
 }
-.one-click {
+.access {
   margin-top: 24px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
+}
+.access .link + .small,
+.access .link + .link,
+.access .link + .agent-form {
+  margin-top: 16px;
+}
+.access > .link {
+  display: block;
+}
+.agent-form .field {
+  margin-top: 16px;
+}
+.agent-form .btn {
+  width: 100%;
+  margin-top: 18px;
+}
+.agent-form h3 + p {
+  margin-top: 8px;
+}
+.secret {
+  margin-top: 12px;
+  padding-left: 14px;
+  border-left: 3px solid var(--line);
+}
+.secret code {
+  display: block;
+  margin-top: 8px;
+  font-size: 15px;
 }
 .books {
   margin-top: 40px;

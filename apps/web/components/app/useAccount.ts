@@ -85,6 +85,9 @@ export interface Account {
   lastTx?: string;
   act(label: string, f: () => Promise<string>): Promise<void>;
   setOneClick(on: boolean): Promise<void>;
+  /** Let `key` trade the account for `ledgers`; resolves to whether it worked. */
+  giveAccess(key: string, ledgers: number, prepare: () => Promise<void>): Promise<boolean>;
+  removeAccess(): Promise<void>;
   catchUp(): Promise<void>;
 }
 
@@ -253,6 +256,29 @@ export function useAccount(challengeId: bigint): Account {
     [act, network, contracts, signer, account, scope],
   );
 
+  const giveAccess = useCallback(
+    async (key: string, ledgers: number, prepare: () => Promise<void>) => {
+      let done = false;
+      await act("Giving the agent access…", async () => {
+        await prepare();
+        const { sequence } = await rpcServer(network).getLatestLedger();
+        await new Venue(network, contracts.venue.id, signer).setDelegate(account!, key, sequence + ledgers);
+        done = true;
+        return "The agent can trade this account now.";
+      });
+      return done;
+    },
+    [act, network, contracts, signer, account],
+  );
+  const removeAccess = useCallback(
+    () =>
+      act("Removing the access…", async () => {
+        await new Venue(network, contracts.venue.id, signer).revokeDelegate(account!);
+        return "Only you can trade this account now.";
+      }),
+    [act, network, contracts, signer, account],
+  );
+
   // ---------- keeping up ----------
   // When the keeper falls behind, this page writes the account's ticks itself
   // with a key that signs without asking (a guest key, or the one-click key).
@@ -300,7 +326,7 @@ export function useAccount(challengeId: bigint): Account {
     [act, advance, signer, owner],
   );
 
-  return { id: challengeId, setup, live, fresh, mine, trader, program, oneClick, separate, dropped, forgetDropped, cancel, helps: !!helper, locked, busy, notice, error, loadError, lastTx, act, setOneClick, catchUp };
+  return { id: challengeId, setup, live, fresh, mine, trader, program, oneClick, separate, dropped, forgetDropped, cancel, helps: !!helper, locked, busy, notice, error, loadError, lastTx, act, setOneClick, giveAccess, removeAccess, catchUp };
 }
 
 /**

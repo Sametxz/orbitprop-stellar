@@ -17,11 +17,14 @@ challenge account as its delegate.
 ## Safety
 
 - Trading tools act only on accounts whose live delegate is the server's
-  key (`ORBIT_AGENT_SECRET`). The owner sets it with `set_delegate` (the
-  web app's one-click trading does this) and can revoke it at any time.
+  key (`ORBIT_AGENT_SECRET`). The owner gives it access on the account's
+  page in the web app ("Let an AI agent trade this account") or with
+  `set_delegate`, for at most 30 days, and can revoke it at any time. An
+  account has one such key: turning on one-click trading replaces it.
 - A delegate can place, change and cancel orders. It cannot claim payouts,
   withdraw or move funds; the venue enforces this, not the server.
-- `ORBIT_AGENT_MAX_NOTIONAL` caps the size of one order.
+- An agent can lose the challenge it trades. `ORBIT_AGENT_MAX_NOTIONAL` caps
+  the size of one order; this server enforces it, not the contract.
 - Use a key made for the agent, never the owner's key.
 
 ## Run

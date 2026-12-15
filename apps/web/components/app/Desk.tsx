@@ -6,6 +6,7 @@ import { Side, Stage, type OrderData, type Product } from "@orbitprop/sdk";
 import { assetName, displayName, percent } from "@/lib/catalog";
 import { assetLabel, clock, dateTime, price, short, signed, tokens } from "@/lib/format";
 import { STAGES, standing } from "@/lib/standing";
+import { Access } from "./Access";
 import { History } from "./History";
 import { Orders, Positions } from "./Positions";
 import { PriceChart, usePrices } from "./PriceChart";
@@ -93,7 +94,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
                 <p className="last">
                   <b>{last ? price(last.price, setup.decimals) : "–"}</b>
                   <span className="soft small">{last ? `at ${clock(last.tick)}` : (priceError ?? "reading prices…")}</span>
-                  {last && !failed && <NextPrice last={last.tick} resolution={setup.info.resolution} lag={setup.info.finality_lag} asOf={view.as_of} />}
+                  {last && a.mine && !failed && <NextFill resolution={setup.info.resolution} lag={setup.info.finality_lag} asOf={view.as_of} />}
                 </p>
               </div>
               <PriceChart setup={setup} live={live} market={market} points={points} />
@@ -101,7 +102,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
             {a.mine && !failed && (
               <div className="side">
                 <Ticket a={a} setup={setup} live={live} market={market} last={last?.price} />
-                <OneClick a={a} live={live} />
+                <Access a={a} live={live} />
               </div>
             )}
           </div>
@@ -139,7 +140,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
           </div>
 
           <p className="soft small fine">
-            Prices come from {setup.info.oracle === deployment.contracts.reflector_adapter?.id ? "Reflector through the price adapter" : "the sealed demo replay"}, one every{" "}
+            Prices come from {setup.info.oracle === deployment.contracts.reflector_adapter?.id ? "Reflector through the price adapter" : "a demo replay that is public in advance"}, one every{" "}
             {setup.info.resolution.toString()} seconds{setup.info.finality_lag > 0n && `, each final ${setup.info.finality_lag.toString()} seconds later`}.
             The account is computed up to {clock(view.state.cursor)}. <Link href={`/verify?account=${c.account}`}>Verify this account yourself</Link>
           </p>
@@ -323,8 +324,8 @@ function entryName(o: OrderData, setup: AccountSetup): string {
   return `${assetLabel(setup.info.markets[r.market]!.asset)} ${r.side === Side.Long ? "long" : "short"} #${o.id}`;
 }
 
-/** Time until the venue can use the next price: its tick, plus the wait until it is final. */
-function NextPrice({ last, resolution, lag, asOf }: { last: bigint; resolution: bigint; lag: bigint; asOf: bigint }) {
+/** How long a market order placed now takes: to the next tick, plus the wait until its price is final. */
+function NextFill({ resolution, lag, asOf }: { resolution: bigint; lag: bigint; asOf: bigint }) {
   const [now, setNow] = useState(Number(asOf));
   useEffect(() => {
     // Chain time now: the last reading, plus what this clock says has passed since.
@@ -334,10 +335,11 @@ function NextPrice({ last, resolution, lag, asOf }: { last: bigint; resolution: 
     const t = setInterval(tick, 1000);
     return () => clearInterval(t);
   }, [asOf]);
-  const left = Number(last + resolution + lag) - now;
+  const res = Number(resolution);
+  const left = (Math.floor(now / res) + 1) * res + Number(lag) - now;
   return (
     <span className="soft small next">
-      {left > 0 ? `next counts in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "next one due"}
+      an order now fills in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
     </span>
   );
 }
@@ -366,22 +368,5 @@ function Freshness({ a }: { a: Account }) {
         ))
         : "Anyone can bring it up to date; the keeper usually does."}
     </p>
-  );
-}
-
-function OneClick({ a, live }: { a: Account; live: AccountLive }) {
-  const { connection } = useSession();
-  if (!connection || connection.signer.silent) return null;
-  return (
-    <div className="one-click">
-      <p className="small soft">
-        {a.oneClick
-          ? `One-click trading is on until ledger ${live.delegate!.until_ledger}. Its key can only place and cancel orders.`
-          : "Every order asks your wallet. One-click trading lets a key in this browser place and cancel orders for a day. It can never move money."}
-      </p>
-      <button type="button" className="link" disabled={a.locked} onClick={() => void a.setOneClick(!a.oneClick)}>
-        {a.oneClick ? "Turn it off" : "Turn on one-click trading"}
-      </button>
-    </div>
   );
 }

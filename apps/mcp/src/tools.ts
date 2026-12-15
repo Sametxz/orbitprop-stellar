@@ -292,7 +292,7 @@ export class OrbitTools {
     if (d?.key !== this.agent) {
       throw new Error(
         `this server's key ${this.agent} is not the live delegate of account ${account}; ` +
-          "the owner must call set_delegate for it first (the app's one-click trading does this)",
+          "the owner must give it access first, on the account's page in the web app or with set_delegate",
       );
     }
     return this.trader;
