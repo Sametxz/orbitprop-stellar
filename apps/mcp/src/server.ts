@@ -6,10 +6,17 @@ import { OrbitTools, describeError, parseId } from "./tools.js";
 
 const json = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2);
 
-/** Run a tool; a failure comes back as a tool error the model can read, not a protocol error. */
+/**
+ * Run a tool; a failure comes back as a tool error the model can read, not a
+ * protocol error. A result is given as text and as structured content (an
+ * object; a list is wrapped as `{ items }`).
+ */
 async function run(f: () => Promise<unknown>) {
   try {
-    return { content: [{ type: "text" as const, text: json(await f()) }] };
+    const text = json(await f());
+    const value = JSON.parse(text) as unknown;
+    const structuredContent = (value !== null && typeof value === "object" && !Array.isArray(value) ? value : { items: value }) as Record<string, unknown>;
+    return { content: [{ type: "text" as const, text }], structuredContent };
   } catch (e) {
     return { content: [{ type: "text" as const, text: describeError(e) }], isError: true };
   }
@@ -19,6 +26,8 @@ const account = z.union([z.string(), z.number()]).describe("Venue account number
 const amount = z.union([z.string(), z.number()]);
 const READ = { readOnlyHint: true, openWorldHint: true } as const;
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
+/** Writes that cannot be undone: closing a position, replacing brackets, cancelling an order. */
+const IRREVERSIBLE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true } as const;
 
 export const INSTRUCTIONS = `OrbitProp runs prop-trading challenges on Stellar (testnet). An account trades
 simulated positions priced by an on-chain oracle; its rules (profit targets,
@@ -127,7 +136,7 @@ export function createServer(tools: OrbitTools): McpServer {
       title: "Set stop loss / take profit",
       description: "Set or replace the stop loss and take profit of an open position (or of a pending entry, by its order id).",
       inputSchema: { account, position: z.number().int().positive(), stop_loss: amount.optional(), take_profit: amount.optional() },
-      annotations: WRITE,
+      annotations: IRREVERSIBLE,
     },
     (a) =>
       run(() =>
@@ -141,7 +150,7 @@ export function createServer(tools: OrbitTools): McpServer {
       title: "Close a position",
       description: "Close an open position at the next final tick's price.",
       inputSchema: { account, position: z.number().int().positive() },
-      annotations: WRITE,
+      annotations: IRREVERSIBLE,
     },
     (a) => run(() => tools.closePosition({ account: parseId(a.account, "account"), position: a.position })),
   );
@@ -152,7 +161,7 @@ export function createServer(tools: OrbitTools): McpServer {
       title: "Cancel an order",
       description: "Cancel a pending order (an entry cancels its brackets too).",
       inputSchema: { account, order: z.number().int().positive() },
-      annotations: { ...WRITE, idempotentHint: true },
+      annotations: { ...IRREVERSIBLE, idempotentHint: true },
     },
     (a) => run(() => tools.cancelOrder({ account: parseId(a.account, "account"), order: a.order })),
   );

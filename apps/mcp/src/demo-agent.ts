@@ -90,29 +90,56 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
     });
     log(`  order #${placed.order} active from ${placed.active_from}${placed.queued ? " (queued)" : ""}`);
 
-    // Filled once the fill is written on chain (by this agent's advance or a keeper).
+    type Verification = {
+      result: string;
+      problems: string[];
+      fills: number;
+      fill_list: Array<{ order: number; position: number; closing: boolean; price: string; tick: string }>;
+    };
+    const known = new Set([...before.orders.map((x) => x.order), ...before.positions.map((x) => x.position)]);
+    // A queued order has no id until an advance applies it: it is the id that
+    // was not there before.
+    let order = placed.queued ? 0 : placed.order;
     let filled = false;
+    let gone = false;
     const deadline = Date.now() + o.waitSecs * 1000;
     while (Date.now() < deadline) {
       await sleep(o.pollMs ?? 15_000);
+      // Filled once the fill is written on chain (by this agent's advance or a keeper).
       await call("advance", { account: o.account }).catch((e: Error) => log(`  advance: ${e.message}`));
       const now = await call<Account>("get_account", { account: o.account });
-      if (now.on_chain_positions.includes(placed.order)) {
-        const pos = now.positions.find((x) => x.position === placed.order);
+      if (order === 0) {
+        const fresh = [...now.orders.map((x) => x.order), ...now.positions.map((x) => x.position)].find((id) => !known.has(id));
+        if (fresh === undefined) continue; // still queued
+        order = fresh;
+        log(`  the queued order is #${order}`);
+      }
+      if (now.on_chain_positions.includes(order)) {
+        const pos = now.positions.find((x) => x.position === order);
         log(`  filled on chain: long ${pos?.market} at ${pos?.entry}; equity ${now.equity}`);
         filled = true;
         break;
       }
-      if (!now.orders.some((x) => x.order === placed.order) && !now.positions.some((x) => x.position === placed.order)) {
-        log(`  order #${placed.order} left the book unfilled`);
+      if (!now.orders.some((x) => x.order === order) && !now.positions.some((x) => x.position === order)) {
+        gone = true; // filled and already closed by a bracket, or cancelled: the fills tell
         break;
       }
     }
-    if (!filled) log("  not filled before the wait ran out");
 
-    const v = await call<{ result: string; problems: string[]; fills: number }>("verify_account", { account: o.account });
+    const v = await call<Verification>("verify_account", { account: o.account });
+    if (gone && order !== 0) {
+      const entry = v.fill_list.find((f) => f.order === order && !f.closing);
+      if (entry) {
+        const exit = v.fill_list.find((f) => f.closing && f.position === entry.position);
+        log(`  filled at ${entry.price} (${entry.tick})${exit ? `, then closed at ${exit.price} by a bracket` : ""}`);
+        filled = true;
+      } else {
+        log(`  order #${order} left the book unfilled`);
+      }
+    }
+    if (!filled && !gone) log(order === 0 ? "  the order was still queued when the wait ran out" : "  not filled before the wait ran out");
     log(`  verification: ${v.result} (${v.fills} fills)`);
-    return { order: placed.order, filled, verification: v };
+    return { order, filled, verification: { result: v.result, problems: v.problems, fills: v.fills } };
   } finally {
     await client.close();
   }

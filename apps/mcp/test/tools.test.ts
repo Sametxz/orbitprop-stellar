@@ -76,6 +76,11 @@ test("the server lists every tool, read tools marked read-only", async () => {
     const read = ["get_account", "get_prices", "list_products", "verify_account", "verify_deployment"].includes(t.name);
     assert.equal(t.annotations?.readOnlyHint, read, t.name);
   }
+  // Closing, replacing brackets and cancelling cannot be undone; opening adds.
+  for (const t of tools) {
+    const destructive = ["cancel_order", "close_position", "set_brackets"].includes(t.name);
+    if (!t.annotations?.readOnlyHint) assert.equal(t.annotations?.destructiveHint, destructive, t.name);
+  }
   const place = tools.find((t) => t.name === "place_order")!;
   assert.deepEqual((place.inputSchema as { required?: string[] }).required?.sort(), ["account", "market", "notional", "side"]);
   await client.close();
@@ -127,4 +132,18 @@ test("errors tell the model when a send may still land", () => {
   assert.match(describeError(new OrbitError("venue", "NotOwner")), /expired or been revoked/);
   assert.equal(describeError(new OrbitError("venue", "QueueFull")), "venue: QueueFull");
   assert.equal(describeError("plain"), "plain");
+});
+
+test("results come as text and as structured content", async () => {
+  const tools = new OrbitTools(network, deployment);
+  // No RPC here: answer list_products from memory.
+  (tools as unknown as { listProducts: () => Promise<unknown> }).listProducts = async () => [{ name: "sprint", fee: "10" }];
+  const client = await connect(tools);
+  const r = (await client.callTool({ name: "list_products", arguments: {} })) as {
+    content: Array<{ text?: string }>;
+    structuredContent?: { items: Array<{ name: string }> };
+  };
+  assert.deepEqual(JSON.parse(r.content[0]!.text!), [{ name: "sprint", fee: "10" }]);
+  assert.equal(r.structuredContent?.items[0]?.name, "sprint");
+  await client.close();
 });

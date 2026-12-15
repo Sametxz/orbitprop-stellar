@@ -245,10 +245,23 @@ export class OrbitTools {
 
   async verifyAccount(account: bigint) {
     const a = await verifyAccount(this.network, this.deployment, account);
+    const info = await this.venue.info(account);
+    const d = await this.priceDecimals(info.oracle);
     return {
       account: account.toString(),
       result: a.problems.length > 0 ? "problems" : a.unverified.length > 0 ? "no rule broken, some checks not made" : "clean",
       fills: a.fills.length,
+      /** Each fill: the order it filled, the position it opened or closed, at which tick and price. */
+      fill_list: a.fills.map((f) => ({
+        order: f.order,
+        position: f.position,
+        market: info.markets[f.market] ? assetSymbol(info.markets[f.market]!.asset) : String(f.market),
+        side: sideName(f.side),
+        closing: f.closing,
+        tick: new Date(Number(f.tick) * 1000).toISOString(),
+        price: formatUnits(f.price, d),
+        ok: f.problems.length === 0,
+      })),
       balance_on_chain: tokens(a.balance),
       balance_from_fills: a.expectedBalance === undefined ? null : tokens(a.expectedBalance),
       problems: a.problems,
