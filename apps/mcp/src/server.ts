@@ -2,8 +2,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { OrbitError } from "@orbitprop/sdk";
-import { OrbitTools, parseId } from "./tools.js";
+import { OrbitTools, describeError, parseId } from "./tools.js";
 
 const json = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2);
 
@@ -12,8 +11,7 @@ async function run(f: () => Promise<unknown>) {
   try {
     return { content: [{ type: "text" as const, text: json(await f()) }] };
   } catch (e) {
-    const text = e instanceof OrbitError ? `${e.contract}: ${e.code}${e.detail ? ` (${e.detail})` : ""}` : (e as Error).message;
-    return { content: [{ type: "text" as const, text }], isError: true };
+    return { content: [{ type: "text" as const, text: describeError(e) }], isError: true };
   }
 }
 

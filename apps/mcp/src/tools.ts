@@ -9,8 +9,10 @@
 // trade badly within the challenge's rules.
 
 import {
+  OrbitError,
   Oracle,
   PropChallenge,
+  TxPendingError,
   Side,
   Venue,
   bringUpToDate,
@@ -40,6 +42,20 @@ export function assetSymbol(a: Asset): string {
 }
 
 /** A whole number, as a bigint account or order id. */
+/** A failure in words a model can act on (no retry blindly after a pending send). */
+export function describeError(e: unknown): string {
+  if (e instanceof TxPendingError) {
+    return `${e.contract}: the transaction ${e.hash} was sent but its outcome is unknown; it may still land. Re-read the account with get_account before trying again, or the action may happen twice.`;
+  }
+  if (e instanceof OrbitError) {
+    if (e.code === "NotOwner") {
+      return `${e.contract}: NotOwner (this key is not, or no longer, the account's delegate: it may have expired or been revoked; get_account shows the delegate)`;
+    }
+    return `${e.contract}: ${e.code}${e.detail ? ` (${e.detail})` : ""}`;
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
 export function parseId(v: string | number, what: string): bigint {
   const s = String(v).trim();
   if (!/^\d{1,19}$/.test(s)) throw new Error(`${what} must be a whole number, got "${v}"`);
@@ -302,26 +318,28 @@ export class OrbitTools {
     const notional = parseAmount(input.notional, 7, "notional");
     this.checkNotional(notional);
     const type = input.type ?? "market";
+    // Check every input before anything is sent: a bad bracket must not
+    // leave an entry behind that a retry would place twice.
+    if (type === "market" && input.price !== undefined) throw new Error("a market order takes no price");
+    if (type !== "market" && input.price === undefined) throw new Error(`a ${type} order needs a price`);
+    const price = input.price === undefined ? undefined : parseAmount(input.price, d, "price");
+    const stopLoss = input.stop_loss === undefined ? undefined : parseAmount(input.stop_loss, d, "stop_loss");
+    const takeProfit = input.take_profit === undefined ? undefined : parseAmount(input.take_profit, d, "take_profit");
     let p: Placed;
-    if (type === "market") {
-      if (input.price !== undefined) throw new Error("a market order takes no price");
-      p = await by.openMarket(input.account, { market, side, notional });
-    } else {
-      if (input.price === undefined) throw new Error(`a ${type} order needs a price`);
-      const price = parseAmount(input.price, d, "price");
-      p = type === "limit"
-        ? await by.openLimit(input.account, { market, side, notional, price })
-        : await by.openStop(input.account, { market, side, notional, price });
-    }
+    if (type === "market") p = await by.openMarket(input.account, { market, side, notional });
+    else if (type === "limit") p = await by.openLimit(input.account, { market, side, notional, price: price! });
+    else p = await by.openStop(input.account, { market, side, notional, price: price! });
     const out: Record<string, unknown> = this.placed(p);
-    if ((input.stop_loss !== undefined || input.take_profit !== undefined) && p.order !== 0) {
-      const b = await by.setBrackets(input.account, p.order, {
-        stopLoss: input.stop_loss === undefined ? undefined : parseAmount(input.stop_loss, d, "stop_loss"),
-        takeProfit: input.take_profit === undefined ? undefined : parseAmount(input.take_profit, d, "take_profit"),
-      });
-      out.brackets = this.placed(b);
-    } else if (input.stop_loss !== undefined || input.take_profit !== undefined) {
-      out.brackets = "not set: the entry is queued, so set them with set_brackets once it has an order id";
+    if ((stopLoss !== undefined || takeProfit !== undefined) && p.order !== 0) {
+      try {
+        out.brackets = this.placed(await by.setBrackets(input.account, p.order, { stopLoss, takeProfit }));
+      } catch (e) {
+        // The entry stands; say so, so that a retry does not place it again.
+        out.brackets = `not set (${describeError(e)}). The entry order ${p.order} is placed: do not place it again; call set_brackets with position ${p.order}.`;
+      }
+    } else if (stopLoss !== undefined || takeProfit !== undefined) {
+      out.brackets =
+        "not set: the entry is queued. Call advance, then get_account: the entry's order id is in its orders; then call set_brackets with it.";
     }
     return out;
   }

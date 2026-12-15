@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Side, type AccountInfo, type Deployment, type Network } from "@orbitprop/sdk";
+import { OrbitError, Side, TxPendingError, type AccountInfo, type Deployment, type Network } from "@orbitprop/sdk";
 import { createServer } from "../src/server.js";
-import { OrbitTools, parseAmount, parseId, resolveMarket, sideOf } from "../src/tools.js";
+import { OrbitTools, describeError, parseAmount, parseId, resolveMarket, sideOf } from "../src/tools.js";
 
 const network = {
   name: "unit",
@@ -93,4 +93,38 @@ test("without a key, trading tools refuse with a readable error", async () => {
   assert.equal(bad.isError, true);
   assert.match(bad.content[0]!.text!, /whole number/);
   await client.close();
+});
+
+test("a bad bracket price is refused before the entry is sent", async () => {
+  const tools = new OrbitTools(network, deployment);
+  const sent: string[] = [];
+  const fake = {
+    openMarket: async () => (sent.push("open"), { order: 1, activeFrom: 0n, queued: false }),
+    setBrackets: async () => (sent.push("brackets"), { order: 2, activeFrom: 0n, queued: false }),
+  };
+  const t = tools as unknown as Record<string, unknown>;
+  t.delegateFor = async () => fake;
+  t.venue = { info: async () => info };
+  t.priceDecimals = async () => 14;
+  await assert.rejects(
+    tools.placeOrder({ account: 1n, market: "BTC", side: "long", notional: "10", stop_loss: "abc" }),
+    /stop_loss/,
+  );
+  assert.deepEqual(sent, []);
+  // A bracket that fails after the entry landed is reported with the entry.
+  fake.setBrackets = async () => {
+    throw new OrbitError("venue", "QueueFull");
+  };
+  const out = (await tools.placeOrder({ account: 1n, market: "BTC", side: "long", notional: "10", stop_loss: "1" })) as Record<string, unknown>;
+  assert.equal(out.order, 1);
+  assert.match(String(out.brackets), /do not place it again/);
+});
+
+test("errors tell the model when a send may still land", () => {
+  const pending = describeError(new TxPendingError("venue", "ab12"));
+  assert.match(pending, /ab12/);
+  assert.match(pending, /get_account before trying again/);
+  assert.match(describeError(new OrbitError("venue", "NotOwner")), /expired or been revoked/);
+  assert.equal(describeError(new OrbitError("venue", "QueueFull")), "venue: QueueFull");
+  assert.equal(describeError("plain"), "plain");
 });
