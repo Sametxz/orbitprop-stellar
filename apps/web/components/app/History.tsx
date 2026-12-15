@@ -126,9 +126,9 @@ function Balance({ start, h }: { start: bigint; h: AccountHistory }) {
   const hi = values.reduce((a, b) => (b > a ? b : a));
   const span = hi > lo ? hi - lo : 1n;
   const y = (v: bigint) => Number(((hi - v) * 10_000n) / span) / 100;
-  const n = values.length - 1;
+  const n = values.length; // the last level gets a step of its own
   const x = (i: number) => ((i / n) * 100).toFixed(2);
-  const path = values.map((v, i) => (i === 0 ? `M0 ${y(v)}` : `H${x(i)}V${y(v)}`)).join("");
+  const path = values.map((v, i) => (i === 0 ? `M0 ${y(v)}` : `H${x(i)}V${y(v)}`)).join("") + "H100";
   return (
     <figure className="curve" aria-label={`Balance after each fill: from ${tokens(start)} to ${tokens(values.at(-1)!)}, between ${tokens(lo)} and ${tokens(hi)}.`}>
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">

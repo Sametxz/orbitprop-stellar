@@ -25,6 +25,15 @@ export default async function TransparencyPage() {
   const href = explorer(network, "contract", contract);
   const rewards = challenges.filter((c) => c.paid > 0n).sort((a, b) => (a.last_claim_at > b.last_claim_at ? -1 : 1));
   const planName = new Map(plans.map((p) => [p.id, p.name]));
+  const rows = plans.map((p) => ({
+    key: p.id,
+    name: p.name,
+    note: p.demo ? "demo prices" : "",
+    t: challengeTotals(challenges.filter((c) => c.product === p.id)),
+  }));
+  // Plans kept off the catalogue, so that the table adds up.
+  const others = challenges.filter((c) => !planName.has(c.product));
+  if (others.length > 0) rows.push({ key: -1, name: "Others", note: "used by our tests", t: challengeTotals(others) });
   const covered = held >= vault.reserved;
   const share = (v: bigint) => (held > 0n ? `${Number((v * 10_000n) / held) / 100}%` : "0%");
 
@@ -106,13 +115,12 @@ export default async function TransparencyPage() {
               </tr>
             </thead>
             <tbody>
-              {plans.map((p) => {
-                const t = challengeTotals(challenges.filter((c) => c.product === p.id));
+              {rows.map(({ key, name, note, t }) => {
                 return (
-                  <tr key={p.id}>
+                  <tr key={key}>
                     <th scope="row">
-                      <b>{p.name}</b>
-                      {p.demo && <span className="soft"> demo prices</span>}
+                      <b>{name}</b>
+                      {note && <span className="soft"> {note}</span>}
                     </th>
                     <td className="num">{t.challenges}</td>
                     <td className="num">{t.stages[Stage.Phase1] + t.stages[Stage.Phase2]}</td>

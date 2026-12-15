@@ -337,10 +337,11 @@ h2 {
 }
 .seg input:checked + span {
   color: var(--text);
-  box-shadow: inset 0 -4px var(--sulphur);
+  /* A 4px rule under the word. (An inset shadow leaves hairlines at its sides on scaled displays.) */
+  background: linear-gradient(var(--sulphur), var(--sulphur)) bottom / 100% 4px no-repeat;
 }
 .bars .seg input:checked + span {
-  box-shadow: none;
+  background: none;
 }
 .seg input:focus-visible + span {
   outline: 3px solid var(--focus);

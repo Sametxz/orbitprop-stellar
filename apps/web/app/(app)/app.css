@@ -76,7 +76,7 @@ h1 {
   color: var(--text-ink);
 }
 .on-light .seg input:checked + span {
-  box-shadow: inset 0 -4px var(--ink);
+  background-image: linear-gradient(var(--ink), var(--ink));
 }
 .link:disabled {
   opacity: 0.5;

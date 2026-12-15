@@ -157,6 +157,7 @@ export const stills = (() => {
   };
   function add(el, need, run, zone = el) {
     /* zone: the block whose approach starts the drawing */
+    if (!el) return; /* the section is left out, or sells fewer plans */
     const j = { el, need, run, near: false, done: false };
     let timer = 0;
     nearby((es) => {
