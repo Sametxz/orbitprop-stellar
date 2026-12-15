@@ -5,8 +5,8 @@
 // there is no friendbot; otherwise a key is kept in .orbit/), ORBIT_POLL_MS
 // (default 2000), ORBIT_SWEEP_SECS (default 60), ORBIT_MAX_SWEEPS per pass
 // (default 5; due orders are always served first), ORBIT_WATCHDOG_SECS
-// (default 300: a longer pass exits the process, to be restarted). Flag
-// --once: one pass, exit.
+// (default 300: that long without progress, the process exits to be
+// restarted). Flag --once: one pass, exit.
 
 import { Keypair, keypairSigner } from "@orbitprop/sdk";
 import { defaultNetworkName, loadDeployment, loadNetwork, localKey } from "@orbitprop/sdk/node";
@@ -48,25 +48,33 @@ async function main() {
   let stop = false;
   process.on("SIGINT", () => (stop = true));
   process.on("SIGTERM", () => (stop = true));
-  while (!stop) {
-    // Watchdog: a pass that hangs (despite the RPC timeouts) ends the
-    // process, and the host restarts it; a stuck keeper looks alive.
-    const watchdog = setTimeout(() => {
-      console.error(JSON.stringify({ alert: "watchdog", error: `a pass took over ${WATCHDOG_MS / 1000}s; exiting to be restarted` }));
+  // Watchdog: a pass stuck without progress (despite the RPC timeouts) ends
+  // the process, and the host restarts it; a stuck keeper looks alive. A long
+  // pass that keeps reading or sending is progress, not a hang.
+  let passing = false;
+  const watchdog = setInterval(() => {
+    const idle = Date.now() - keeper.lastProgress;
+    if (passing && idle > WATCHDOG_MS) {
+      console.error(JSON.stringify({ alert: "watchdog", error: `no progress for ${Math.round(idle / 1000)}s; exiting to be restarted` }));
       process.exit(1);
-    }, WATCHDOG_MS);
+    }
+  }, 5_000);
+  while (!stop) {
+    passing = true;
+    keeper.lastProgress = Date.now();
     try {
       await keeper.tick();
     } catch (e) {
       console.error(JSON.stringify({ error: String((e as Error).message ?? e) }));
     } finally {
-      clearTimeout(watchdog);
+      passing = false;
     }
     await new Promise((r) => setTimeout(r, pollMs));
   }
+  clearInterval(watchdog);
 }
 
-/** Longest one keeper pass may take before the process exits (env ORBIT_WATCHDOG_SECS). */
+/** Longest a keeper pass may go without progress before the process exits (env ORBIT_WATCHDOG_SECS). */
 const WATCHDOG_MS = intEnv("ORBIT_WATCHDOG_SECS", 300, 30) * 1000;
 
 main().catch((e) => {

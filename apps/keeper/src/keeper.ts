@@ -58,6 +58,10 @@ export class Keeper {
   private readonly program: PropChallenge;
   /** The Reflector archive, when the deployment has one. */
   private readonly archive?: PriceArchive;
+  /** Wall-clock ms of the last sign of progress: an account read, an event page or a transaction signed. */
+  lastProgress = Date.now();
+  /** Ledger time of the last archive-behind alert (one every ARCHIVE_BEHIND_REPEAT_SECS). */
+  private behindAlertAt = -Infinity;
 
   constructor(
     network: Network,
@@ -66,12 +70,27 @@ export class Keeper {
     private readonly opts: KeeperOptions,
   ) {
     this.reader = new EventReader(network, deployment);
+    // Every transaction the keeper signs counts as progress for the watchdog.
+    const inner = signer;
+    signer = {
+      ...inner,
+      signTransaction: async (...a: Parameters<Signer["signTransaction"]>) => {
+        this.beat();
+        const out = await inner.signTransaction(...a);
+        this.beat();
+        return out;
+      },
+    };
     this.venue = new Venue(network, deployment.contracts.venue.id, signer);
     this.programId = deployment.contracts.prop_challenge.id;
     this.program = new PropChallenge(network, this.programId, signer);
     const adapter = deployment.contracts.reflector_adapter;
     if (adapter) this.archive = new PriceArchive(network, adapter.id, signer);
     this.log = opts.log ?? ((e) => console.log(JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
+  }
+
+  private beat(): void {
+    this.lastProgress = Date.now();
   }
 
   /** Read every account's stored state, ids 1, 2, ... until one is missing. */
@@ -86,6 +105,7 @@ export class Keeper {
         try {
           seed(this.tracks, id, await this.venue.state(id));
           seeded++;
+          this.beat();
         } catch (e) {
           if (e instanceof OrbitError && e.code === "AccountNotFound") done = true;
           else throw e;
@@ -119,6 +139,7 @@ export class Keeper {
         this.cursor = undefined;
         throw e;
       }
+      this.beat();
       for (const e of page.events) apply(this.tracks, e);
       applied += page.events.length;
       this.cursor = page.cursor;
@@ -238,19 +259,26 @@ export class Keeper {
     try {
       const before = await this.archive.lastTimestamp();
       const n = await this.archive.catchUp();
+      const head = await this.archive.lastTimestamp();
       if (n > 0) {
-        const head = await this.archive.lastTimestamp();
         this.log({ at: this.now, archived: n, head });
         // A gap is permanent; say so loudly, it is what a long outage costs.
-        const gaps = await this.archive.gaps(before, head);
-        if (gaps.length > 0) {
-          this.log({ at: this.now, alert: "archive-gaps", gaps: gaps.map((g) => ({ tick: g.tick, assets: g.assets })) });
+        try {
+          const gaps = await this.archive.gaps(before, head);
+          if (gaps.length > 0) {
+            this.log({ at: this.now, alert: "archive-gaps", gaps: gaps.map((g) => ({ tick: g.tick, assets: g.assets })) });
+          }
+        } catch (e) {
+          this.log({ at: this.now, step: "gap-scan", from: before, to: head, error: message(e) });
         }
       }
       // The feed keeps about a day of history; a tick not archived by then
-      // becomes a gap. Warn well before that.
-      const behind = this.now - Number(await this.archive.lastTimestamp());
-      if (behind > ARCHIVE_BEHIND_ALERT_SECS) this.log({ at: this.now, alert: "archive-behind", seconds: behind });
+      // becomes a gap. Warn well before that, and again every so often.
+      const behind = this.now - Number(head);
+      if (behind > ARCHIVE_BEHIND_ALERT_SECS && this.now - this.behindAlertAt >= ARCHIVE_BEHIND_REPEAT_SECS) {
+        this.behindAlertAt = this.now;
+        this.log({ at: this.now, alert: "archive-behind", seconds: behind });
+      }
       return n;
     } catch (e) {
       this.log({ at: this.now, step: "record", error: message(e) });
@@ -262,6 +290,8 @@ export class Keeper {
 
 /** Seconds the archive's head may trail the clock before the keeper warns (feed stalled or archive not kept up). */
 export const ARCHIVE_BEHIND_ALERT_SECS = 3_600;
+/** Seconds between repeated archive-behind alerts. */
+export const ARCHIVE_BEHIND_REPEAT_SECS = 600;
 
 function message(e: unknown): string {
   return String((e as Error)?.message ?? e);
