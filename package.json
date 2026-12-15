@@ -13,7 +13,9 @@
     "deploy:testnet": "node scripts/deploy.mjs testnet",
     "gen:clients": "node scripts/gen-clients.mjs",
     "e2e": "turbo run e2e --concurrency=1",
-    "keeper": "pnpm --filter @orbitprop/keeper start"
+    "keeper": "pnpm --filter @orbitprop/keeper start",
+    "mcp": "pnpm --filter @orbitprop/mcp start",
+    "demo:agent": "pnpm --filter @orbitprop/mcp demo:agent"
   },
   "devDependencies": {
     "turbo": "2.11.14"

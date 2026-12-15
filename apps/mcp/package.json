@@ -1,0 +1,25 @@
+{
+  "name": "@orbitprop/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "MCP server: read OrbitProp products, accounts and verification; trade as an account's delegate.",
+  "type": "module",
+  "bin": { "orbit-mcp": "dist/src/main.js" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"dist/test/*.test.js\"",
+    "start": "node dist/src/main.js",
+    "demo:agent": "node dist/src/demo-agent.js",
+    "e2e": "node dist/test/e2e/local.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@orbitprop/sdk": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.0.2"
+  }
+}

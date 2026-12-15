@@ -1,0 +1,53 @@
+// End-to-end: an agent trades through the MCP server as the account's
+// delegate. The owner joins and makes the agent's key its delegate; the
+// demo agent then reads, places a bracketed market order over MCP, waits
+// for the fill and verifies the account. Also checks that a key which is
+// not the delegate cannot trade. Needs the local network and
+// `pnpm deploy:local`.
+
+import assert from "node:assert/strict";
+import { Keypair, PropChallenge, Venue, fund, keypairSigner, rpcServer } from "@orbitprop/sdk";
+import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { runDemo } from "../../src/demo-agent.js";
+
+async function main() {
+  const network = loadNetwork("local");
+  const deployment = loadDeployment(network);
+  const owner = Keypair.random();
+  const agent = Keypair.random();
+  const stranger = Keypair.random();
+  await Promise.all([owner, agent, stranger].map((k) => fund(network, k.publicKey())));
+  const signer = keypairSigner(owner, network.networkPassphrase);
+  const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, signer);
+  const venue = new Venue(network, deployment.contracts.venue.id, signer);
+
+  const account = await program.join(deployment.contracts.prop_challenge.products.demo_sprint!);
+  const latest = await rpcServer(network).getLatestLedger();
+  await venue.setDelegate(account, agent.publicKey(), latest.sequence + 1_000);
+  console.log(`owner joined account ${account} and made ${agent.publicKey()} its delegate`);
+
+  const base = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
+  const env = (key: Keypair) => ({ ...base, ORBIT_NETWORK: "local", ORBIT_AGENT_SECRET: key.secret() });
+
+  // A key that is not the delegate is refused before anything is sent.
+  await assert.rejects(
+    runDemo({ account: account.toString(), market: "BTC", notional: "100", waitSecs: 60, env: env(stranger), log: () => {} }),
+    /not the account's delegate/,
+  );
+
+  const r = await runDemo({ account: account.toString(), market: "BTC", notional: "100", waitSecs: 120, pollMs: 4_000, env: env(agent) });
+  assert.ok(r.filled, "the agent's order did not fill");
+  assert.deepEqual(r.verification.problems, []);
+  assert.equal(r.verification.result, "clean");
+  assert.ok(r.verification.fills >= 1, "verification read the agent's fill from events");
+  const v = await venue.view(account);
+  const pos = v.state.positions.find((p) => p.id === r.order);
+  assert.ok(pos, "position opened by the agent");
+  assert.equal(v.state.orders.filter((o) => o.req.tag === "Brackets").length, 1, "brackets set by the agent");
+  console.log("mcp e2e ok");
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

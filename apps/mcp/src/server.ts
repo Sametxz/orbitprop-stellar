@@ -1,0 +1,175 @@
+// The MCP server: describes each OrbitProp tool and routes calls to tools.ts.
+
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import * as z from "zod";
+import { OrbitError } from "@orbitprop/sdk";
+import { OrbitTools, parseId } from "./tools.js";
+
+const json = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2);
+
+/** Run a tool; a failure comes back as a tool error the model can read, not a protocol error. */
+async function run(f: () => Promise<unknown>) {
+  try {
+    return { content: [{ type: "text" as const, text: json(await f()) }] };
+  } catch (e) {
+    const text = e instanceof OrbitError ? `${e.contract}: ${e.code}${e.detail ? ` (${e.detail})` : ""}` : (e as Error).message;
+    return { content: [{ type: "text" as const, text }], isError: true };
+  }
+}
+
+const account = z.union([z.string(), z.number()]).describe("Venue account number, e.g. \"2\"");
+const amount = z.union([z.string(), z.number()]);
+const READ = { readOnlyHint: true, openWorldHint: true } as const;
+const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
+
+export const INSTRUCTIONS = `OrbitProp runs prop-trading challenges on Stellar (testnet). An account trades
+simulated positions priced by an on-chain oracle; its rules (profit targets,
+daily loss and trailing drawdown floors, fees) are enforced by contracts with
+no admin. Prices are in the oracle's units (shown as decimals); notionals and
+balances in tokens. Orders fill at the first final tick from their
+active_from time: Reflector-priced products tick every 300 s with a 120 s
+finality lag, so a market order fills a few minutes later. Breaking a floor
+halts the account and fails the challenge. Trading tools act as the
+account's delegate: they can place and cancel orders but never move funds.`;
+
+export function createServer(tools: OrbitTools): McpServer {
+  const server = new McpServer({ name: "orbitprop", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+
+  server.registerTool(
+    "list_products",
+    {
+      title: "List challenge products",
+      description: "Every challenge product: fee, account size, profit targets, loss floors, markets and leverage, price source.",
+      annotations: READ,
+    },
+    () => run(() => tools.listProducts()),
+  );
+
+  server.registerTool(
+    "get_account",
+    {
+      title: "Get an account",
+      description:
+        "An account as of now: status, equity, balance, halt floor, open positions, pending orders, freshness, and whether this server may trade it.",
+      inputSchema: { account },
+      annotations: READ,
+    },
+    (a) => run(() => tools.getAccount(parseId(a.account, "account"))),
+  );
+
+  server.registerTool(
+    "get_prices",
+    {
+      title: "Get prices",
+      description: "The latest final oracle price of each market the account trades.",
+      inputSchema: { account },
+      annotations: READ,
+    },
+    (a) => run(() => tools.getPrices(parseId(a.account, "account"))),
+  );
+
+  server.registerTool(
+    "verify_account",
+    {
+      title: "Verify an account",
+      description:
+        "Replay the account's fills from public events against the oracle and the engine's fill rules, and reconcile its balance. Independent of the app and the keeper.",
+      inputSchema: { account },
+      annotations: READ,
+    },
+    (a) => run(() => tools.verifyAccount(parseId(a.account, "account"))),
+  );
+
+  server.registerTool(
+    "verify_deployment",
+    {
+      title: "Verify the deployment",
+      description: "Check each contract's on-chain WASM hash against the recorded one, and how the contracts point at each other.",
+      annotations: READ,
+    },
+    () => run(() => tools.verifyDeployment()),
+  );
+
+  server.registerTool(
+    "place_order",
+    {
+      title: "Place an order",
+      description:
+        "Open a position: a market order, or a limit or stop entry at a price. Optional stop_loss and take_profit set brackets on it. Needs this server's key to be the account's delegate.",
+      inputSchema: {
+        account,
+        market: z.union([z.string(), z.number()]).describe('Market symbol such as "BTC", or its index'),
+        side: z.enum(["long", "short"]),
+        notional: amount.describe("Position size in tokens, e.g. \"500\""),
+        type: z.enum(["market", "limit", "stop"]).optional().describe("Default market"),
+        price: amount.optional().describe("Limit or stop price"),
+        stop_loss: amount.optional(),
+        take_profit: amount.optional(),
+      },
+      annotations: WRITE,
+    },
+    (a) =>
+      run(() =>
+        tools.placeOrder({
+          account: parseId(a.account, "account"),
+          market: a.market,
+          side: a.side,
+          notional: a.notional,
+          type: a.type,
+          price: a.price,
+          stop_loss: a.stop_loss,
+          take_profit: a.take_profit,
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "set_brackets",
+    {
+      title: "Set stop loss / take profit",
+      description: "Set or replace the stop loss and take profit of an open position (or of a pending entry, by its order id).",
+      inputSchema: { account, position: z.number().int().positive(), stop_loss: amount.optional(), take_profit: amount.optional() },
+      annotations: WRITE,
+    },
+    (a) =>
+      run(() =>
+        tools.setBrackets({ account: parseId(a.account, "account"), position: a.position, stop_loss: a.stop_loss, take_profit: a.take_profit }),
+      ),
+  );
+
+  server.registerTool(
+    "close_position",
+    {
+      title: "Close a position",
+      description: "Close an open position at the next final tick's price.",
+      inputSchema: { account, position: z.number().int().positive() },
+      annotations: WRITE,
+    },
+    (a) => run(() => tools.closePosition({ account: parseId(a.account, "account"), position: a.position })),
+  );
+
+  server.registerTool(
+    "cancel_order",
+    {
+      title: "Cancel an order",
+      description: "Cancel a pending order (an entry cancels its brackets too).",
+      inputSchema: { account, order: z.number().int().positive() },
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    (a) => run(() => tools.cancelOrder({ account: parseId(a.account, "account"), order: a.order })),
+  );
+
+  server.registerTool(
+    "advance",
+    {
+      title: "Advance an account",
+      description:
+        "Write the account's final ticks on chain (fills, halts). Anyone may; the outcome is the same whoever does it and when. Useful when no keeper runs.",
+      inputSchema: { account },
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    (a) => run(() => tools.advance(parseId(a.account, "account"))),
+  );
+
+  return server;
+}
