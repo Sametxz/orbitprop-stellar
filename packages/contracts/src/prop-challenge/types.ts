@@ -77,7 +77,8 @@ export interface Rules {
    */
   buffer_bps: number;
   /**
-   * Payout cap: `start * cap_bps * split_bps / 10^8`, reserved at join.
+   * Lifetime payout cap per challenge: `start * cap_bps * split_bps / 10^8`,
+   * reserved at join and never topped up.
    */
   cap_bps: number;
   /**
@@ -257,9 +258,9 @@ export interface PayoutSentEvent {
     trader?: string;
     amount?: bigint;
     /**
-     * Moved from free funds back into this challenge's reserve.
+     * What the challenge may still be paid, in total.
      */
-    relocked?: bigint;
+    remaining?: bigint;
   };
 }
 

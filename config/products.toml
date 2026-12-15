@@ -18,9 +18,12 @@ leverage = [5, 5, 2]
 p1_bps = 100              # phase 1 profit target (+1 %)
 p2_bps = 200              # phase 2 target, cumulative on the same account (+2 %)
 split_bps = 8000          # trader's share of funded profit
-cap_bps = 1000            # payout cap = start * 10 % * split, reserved at join
+# The demo oracle's series is public, so every future price is known: the
+# lifetime payout cap (start * 1 % * split = 8) stays below the fee (10), and
+# the deploy script refuses a demo_oracle product where it does not.
+cap_bps = 100             # lifetime payout cap per challenge, reserved at join
 buffer_bps = 100          # only profit above start + 1 % is paid
-claim_gap_secs = 0        # seconds between payouts
+claim_gap_secs = 300      # seconds between payouts
 
 # Real prices: Reflector's public CEX/DEX feed (5-minute ticks) through the
 # reflector-adapter contract. Deployed only where config/networks.json names a
@@ -43,7 +46,7 @@ leverage = [5, 5, 2]
 p1_bps = 500              # phase 1 target (+5 %)
 p2_bps = 1000             # phase 2 target, cumulative (+10 %)
 split_bps = 8000
-cap_bps = 500             # payout cap = start * 5 % * split, reserved at join
+cap_bps = 500             # lifetime payout cap = start * 5 % * split, reserved at join
 buffer_bps = 100
 claim_gap_secs = 86400    # one day between payouts
 
@@ -66,6 +69,6 @@ leverage = [5]
 p1_bps = 100
 p2_bps = 200
 split_bps = 8000
-cap_bps = 1000
+cap_bps = 1                # demo_oracle: the cap stays below the fee
 buffer_bps = 100
 claim_gap_secs = 0

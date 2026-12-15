@@ -4,7 +4,12 @@
 // from config/products.toml, fund the payout vault, then join one product and
 // run a smoke trade.
 //
-//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>]
+//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--program-only]
+//
+// --program-only replaces only prop-challenge in an existing deployment: the
+// oracles and the venue stay, a new program is deployed with the products,
+// the old program's products are switched off and its free vault funds move
+// to the new vault. Challenges bought from the old program stay on it.
 //
 // --wasm-from-ci deploys the release WASMs a CI run built (its
 // `release-wasm` artifact, fetched with the GitHub CLI) instead of building
@@ -30,6 +35,7 @@ const args = process.argv.slice(2);
 const ciFlag = args.indexOf("--wasm-from-ci");
 const CI_RUN = ciFlag >= 0 ? args[ciFlag + 1] : undefined;
 if (ciFlag >= 0 && !/^\d+$/.test(CI_RUN ?? "")) throw new Error("--wasm-from-ci needs a GitHub Actions run id");
+const PROGRAM_ONLY = args.includes("--program-only");
 const NETWORK = args.find((a, i) => !a.startsWith("--") && (ciFlag < 0 || i !== ciFlag + 1)) ?? "local";
 const networks = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8"));
 const network = networks[NETWORK];
@@ -127,11 +133,20 @@ function sha256File(path) {
 }
 
 async function latestLedger() {
-  const res = await fetch(network.rpcUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" }),
-  });
+  let res;
+  try {
+    res = await fetch(network.rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" }),
+    });
+  } catch (e) {
+    throw new Error(
+      NETWORK === "local"
+        ? `The local network's RPC at ${network.rpcUrl} is not reachable. Start it with \`stellar container start local\` (needs Docker running), or use testnet: the contracts are already deployed there (see README, "How to run").`
+        : `RPC ${network.rpcUrl} is not reachable: ${e.cause?.message ?? e.message}`,
+    );
+  }
   if (!res.ok) throw new Error(`RPC ${network.rpcUrl}: ${res.status}${NETWORK === "local" ? "; is the local network running?" : ""}`);
   const body = await res.json();
   const seq = body?.result?.sequence;
@@ -171,6 +186,13 @@ function checkProduct(key, p) {
   int("cap_bps", 1, 10_000);
   int("buffer_bps", 0, 10_000);
   int("claim_gap_secs", 0, 365 * 86_400);
+  // The demo oracle's whole series is public, so a trader can know every
+  // future price. Its products must not be worth gaming: the most a
+  // challenge can ever be paid stays below its fee.
+  if (p.oracle === "demo_oracle") {
+    const cap = (p.start * p.cap_bps * p.split_bps) / 1e8;
+    if (cap >= p.fee) fail(`a demo_oracle product's payout cap (${cap}) must stay below its fee (${p.fee}); its prices are public in advance`);
+  }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -192,23 +214,180 @@ async function fundedKey(name) {
   }
 }
 
+/** Add the products of config/products.toml this network gets; returns their ids. */
+function addProducts(program, oracles, products) {
+  const productIds = {};
+  for (const [key, p] of Object.entries(products)) {
+    if (p.networks && !p.networks.includes(NETWORK)) {
+      console.log(`   skip product ${key}: only for ${p.networks.join(", ")}`);
+      continue;
+    }
+    if (!oracles[p.oracle]) {
+      console.log(`   skip product ${key}: oracle ${p.oracle} is not deployed by this script`);
+      continue;
+    }
+    productIds[key] = invoke(program, "add_product", {
+      product: {
+        name: p.name,
+        oracle: oracles[p.oracle],
+        finality_lag: p.finality_lag ?? 0,
+        markets: p.markets.map((sym, i) => ({ asset: { Other: sym }, leverage: p.leverage[i] })),
+        limits: {
+          start: (BigInt(p.start) * TOKEN).toString(),
+          daily_bps: p.daily_bps,
+          trail_bps: p.trail_bps,
+          fee_ppm: p.fee_ppm,
+          max_positions: p.max_positions,
+          max_fill_delay_ticks: p.max_fill_delay_ticks,
+        },
+        rules: {
+          p1_bps: p.p1_bps,
+          p2_bps: p.p2_bps,
+          split_bps: p.split_bps,
+          cap_bps: p.cap_bps,
+          buffer_bps: p.buffer_bps,
+          claim_gap_secs: p.claim_gap_secs,
+        },
+        fee: (BigInt(Math.round(p.fee * 1e7))).toString(),
+      },
+      active: true,
+    });
+  }
+
+  return productIds;
+}
+
+/** Join demo_sprint, place a market order, wait for the fill. */
+async function smoke(venue, program, productIds, deployer) {
+  console.log("   smoke: join demo_sprint (fee in XLM) and place a market order");
+  const account = invoke(program, "join", { trader: deployer, product: productIds.demo_sprint });
+  const placed = invoke(venue, "place", {
+    caller: deployer,
+    account,
+    req: { Open: { market: 0, side: 0, notional: (100n * TOKEN).toString() } },
+  });
+  const activeFrom = placed.active_from;
+  console.log(`   account ${account}, order ${placed.order} active from ${activeFrom}`);
+
+  console.log("   wait for the next tick, advance, view");
+  // Polling. A call simulated just before the tick becomes final can land
+  // just after it and fail (its footprint lacks the oracle prices it now
+  // reads); that call is simply retried. The SDK avoids this by pinning
+  // `until` to an already final tick.
+  let report;
+  let lastError;
+  for (let i = 0; i < 30; i++) {
+    await sleep(2_000);
+    try {
+      report = invoke(venue, "advance", { account, until: "18446744073709551615" });
+    } catch (e) {
+      lastError = e;
+      continue;
+    }
+    if (report.fills > 0 || report.cursor >= activeFrom) break;
+  }
+  if (!report && lastError) throw lastError;
+  const view = invoke(venue, "view", { account }, { send: "no" });
+  const pos = view.state.positions[0];
+  if (!pos) throw new Error(`smoke failed: no position (report ${JSON.stringify(report)})`);
+  const vault = invoke(program, "vault", {}, { send: "no" });
+  console.log(`   filled: position ${pos.id} entry ${pos.entry}; equity ${view.equity}; vault ${JSON.stringify(vault)}`);
+}
+
+/** Replace prop-challenge in an existing deployment; the rest stays. */
+async function redeployProgram() {
+  const file = join(root, "deployments", `${NETWORK}.json`);
+  const old = JSON.parse(readFileSync(file, "utf8"));
+  const c = old.contracts;
+  const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
+  for (const [key, p] of Object.entries(products)) checkProduct(key, p);
+
+  if (CI_RUN) {
+    console.log("1/5 fetch the contracts CI built");
+    wasmFromCi(CI_RUN);
+  } else {
+    console.log("1/5 build contracts");
+    stellar(["contract", "build"], { quiet: true });
+  }
+  console.log(`2/5 deployer key on ${NETWORK} (in .orbit/)`);
+  const deployer = await fundedKey(DEPLOYER);
+
+  console.log(`3/5 deploy prop-challenge on venue ${c.venue.id}`);
+  const programWasm = join(wasmDir, "prop_challenge.wasm");
+  const program = stellar(
+    [
+      "contract", "deploy", "--wasm", programWasm, "--source", DEPLOYER, "--",
+      "--admin", deployer, "--venue", c.venue.id, "--token", c.prop_challenge.token,
+    ],
+    { quiet: true },
+  );
+  const oracles = {
+    demo_oracle: c.demo_oracle.id,
+    ...(c.reflector_adapter ? { reflector: c.reflector_adapter.id } : {}),
+  };
+  const productIds = addProducts(program, oracles, products);
+
+  console.log(`4/5 switch off the old program's products and move its free funds`);
+  const oldProgram = c.prop_challenge.id;
+  for (const id of Object.values(c.prop_challenge.products)) {
+    invoke(oldProgram, "set_active", { id, active: false });
+  }
+  const oldVault = invoke(oldProgram, "vault", {}, { send: "no" });
+  const free = BigInt(oldVault.free);
+  if (free > 0n) {
+    invoke(oldProgram, "withdraw_free", { to: deployer, amount: free.toString() });
+    invoke(program, "fund_vault", { from: deployer, amount: free.toString() });
+  }
+  console.log(`   moved ${free / TOKEN} XLM; ${BigInt(oldVault.reserved) / TOKEN} XLM stays reserved for the old program's challenges`);
+
+  // The build record names one CI run; keep it only if every contract that
+  // stays was built by that run too.
+  const sameBuild =
+    build &&
+    ["demo_oracle", "reflector_adapter", "venue"].every(
+      (k) => !c[k] || c[k].wasmSha256 === sha256File(join(wasmDir, `${k}.wasm`)),
+    );
+  const { build: _oldBuild, ...rest } = old;
+  const deployment = {
+    ...rest,
+    deployedAt: new Date().toISOString(),
+    ...(sameBuild ? { build } : {}),
+    contracts: {
+      ...c,
+      prop_challenge: {
+        id: program,
+        wasmSha256: sha256File(programWasm),
+        token: c.prop_challenge.token,
+        products: productIds,
+        ...(build && !sameBuild ? { build } : {}),
+        replaces: oldProgram,
+      },
+    },
+  };
+  writeFileSync(file, JSON.stringify(deployment, null, 2) + "\n");
+
+  console.log("5/5 smoke trade");
+  await smoke(c.venue.id, program, productIds, deployer);
+  console.log(`\nDone. Wrote deployments/${NETWORK}.json\n  prop_challenge ${program} (replaces ${oldProgram})`);
+}
+
 async function main() {
   // Event readers (SDK, keeper) start scanning here.
   const startLedger = await latestLedger();
 
   if (CI_RUN) {
-    console.log("1/7 fetch the contracts CI built");
+    console.log("1/6 fetch the contracts CI built");
     wasmFromCi(CI_RUN);
   } else {
-    console.log("1/7 build contracts");
+    console.log("1/6 build contracts");
     stellar(["contract", "build"], { quiet: true });
   }
 
-  console.log(`2/7 deployer key on ${NETWORK} (in .orbit/)`);
+  console.log(`2/6 deployer key on ${NETWORK} (in .orbit/)`);
   mkdirSync(configDir, { recursive: true });
   const deployer = await fundedKey(DEPLOYER);
 
-  console.log("3/7 deploy demo-oracle and load a synthetic series");
+  console.log("3/6 deploy demo-oracle and load a synthetic series");
   const oracleWasm = join(wasmDir, "demo_oracle.wasm");
   const adapterWasm = join(wasmDir, "reflector_adapter.wasm");
   const oracle = stellar(
@@ -260,13 +439,13 @@ async function main() {
     );
   }
 
-  console.log("4/7 deploy venue");
+  console.log("4/6 deploy venue");
   const venueWasm = join(wasmDir, "venue.wasm");
   const venue = stellar(["contract", "deploy", "--wasm", venueWasm, "--source", DEPLOYER], {
     quiet: true,
   });
 
-  console.log("5/7 native XLM token (SAC) and prop-challenge");
+  console.log("5/6 native XLM token (SAC) and prop-challenge");
   const xlm = stellar(["contract", "id", "asset", "--asset", "native"], { quiet: true });
   try {
     stellar(["contract", "asset", "deploy", "--asset", "native", "--source", DEPLOYER], { quiet: true });
@@ -283,43 +462,7 @@ async function main() {
     { quiet: true },
   );
   const oracles = { demo_oracle: oracle, ...(adapter ? { reflector: adapter } : {}) };
-  const productIds = {};
-  for (const [key, p] of Object.entries(products)) {
-    if (p.networks && !p.networks.includes(NETWORK)) {
-      console.log(`   skip product ${key}: only for ${p.networks.join(", ")}`);
-      continue;
-    }
-    if (!oracles[p.oracle]) {
-      console.log(`   skip product ${key}: oracle ${p.oracle} is not deployed by this script`);
-      continue;
-    }
-    productIds[key] = invoke(program, "add_product", {
-      product: {
-        name: p.name,
-        oracle: oracles[p.oracle],
-        finality_lag: p.finality_lag ?? 0,
-        markets: p.markets.map((sym, i) => ({ asset: { Other: sym }, leverage: p.leverage[i] })),
-        limits: {
-          start: (BigInt(p.start) * TOKEN).toString(),
-          daily_bps: p.daily_bps,
-          trail_bps: p.trail_bps,
-          fee_ppm: p.fee_ppm,
-          max_positions: p.max_positions,
-          max_fill_delay_ticks: p.max_fill_delay_ticks,
-        },
-        rules: {
-          p1_bps: p.p1_bps,
-          p2_bps: p.p2_bps,
-          split_bps: p.split_bps,
-          cap_bps: p.cap_bps,
-          buffer_bps: p.buffer_bps,
-          claim_gap_secs: p.claim_gap_secs,
-        },
-        fee: (BigInt(Math.round(p.fee * 1e7))).toString(),
-      },
-      active: true,
-    });
-  }
+  const productIds = addProducts(program, oracles, products);
 
   // join reserves each product's payout cap, so the vault needs free funds.
   invoke(program, "fund_vault", { from: deployer, amount: (VAULT_SEED * TOKEN).toString() });
@@ -348,45 +491,14 @@ async function main() {
   mkdirSync(join(root, "deployments"), { recursive: true });
   writeFileSync(join(root, "deployments", `${NETWORK}.json`), JSON.stringify(deployment, null, 2) + "\n");
 
-  console.log("6/7 smoke: join demo_sprint (fee in XLM) and place a market order");
-  const account = invoke(program, "join", { trader: deployer, product: productIds.demo_sprint });
-  const placed = invoke(venue, "place", {
-    caller: deployer,
-    account,
-    req: { Open: { market: 0, side: 0, notional: (100n * TOKEN).toString() } },
-  });
-  const activeFrom = placed.active_from;
-  console.log(`   account ${account}, order ${placed.order} active from ${activeFrom}`);
-
-  console.log("7/7 wait for the next tick, advance, view");
-  // Polling. A call simulated just before the tick becomes final can land
-  // just after it and fail (its footprint lacks the oracle prices it now
-  // reads); that call is simply retried. The SDK avoids this by pinning
-  // `until` to an already final tick.
-  let report;
-  let lastError;
-  for (let i = 0; i < 30; i++) {
-    await sleep(2_000);
-    try {
-      report = invoke(venue, "advance", { account, until: "18446744073709551615" });
-    } catch (e) {
-      lastError = e;
-      continue;
-    }
-    if (report.fills > 0 || report.cursor >= activeFrom) break;
-  }
-  if (!report && lastError) throw lastError;
-  const view = invoke(venue, "view", { account }, { send: "no" });
-  const pos = view.state.positions[0];
-  if (!pos) throw new Error(`smoke failed: no position (report ${JSON.stringify(report)})`);
-  const vault = invoke(program, "vault", {}, { send: "no" });
-  console.log(`   filled: position ${pos.id} entry ${pos.entry}; equity ${view.equity}; vault ${JSON.stringify(vault)}`);
+  console.log("6/6 smoke trade");
+  await smoke(venue, program, productIds, deployer);
   console.log(
     `\nDone. Wrote deployments/${NETWORK}.json\n  demo_oracle    ${oracle}\n${adapter ? `  reflector_adapter ${adapter}\n` : ""}  venue          ${venue}\n  prop_challenge ${program}\n  xlm (SAC)      ${xlm}`,
   );
 }
 
-main().catch((e) => {
+(PROGRAM_ONLY ? redeployProgram() : main()).catch((e) => {
   console.error(e.message);
   process.exit(1);
 });

@@ -4,8 +4,10 @@
 //!   phase targets and payout terms. The admin adds products and switches
 //!   sales on or off; a product that has been sold is frozen.
 //! - **join** takes the fee, reserves the product's payout cap in the vault
-//!   and opens a venue account for the trader. Sales stop when the vault
-//!   cannot reserve the cap, so every funded trader's next payout is covered.
+//!   and opens a venue account for the trader. The cap is the most one
+//!   challenge can ever be paid, in total: it is reserved once, at join, and
+//!   never topped up. Sales stop when the vault cannot reserve it, so every
+//!   challenge's remaining payouts are always covered.
 //! - **Phases.** Phase 1 and phase 2 run on the same venue account with
 //!   cumulative profit targets. The trader moves on with `progress` once the
 //!   account is flat and at the target; passing phase 2 opens a fresh funded
@@ -15,8 +17,8 @@
 //!   reserve to the vault. A halt is final, so anyone may record it with
 //!   `release`; trader calls record it too.
 //! - **Payouts.** On the funded account the trader claims `split` of the
-//!   realised profit above `start + buffer`, up to what is reserved; the
-//!   reserve is then topped up from free funds as far as they go. The venue
+//!   realised profit above `start + buffer`, up to what is left of the
+//!   challenge's reserve, at most once per `claim_gap_secs`. The venue
 //!   balance is not reduced: the program counts the profit already paid for,
 //!   so the same profit is never paid twice.
 //! - **evaluate** describes a challenge as generic metrics plus the calls
@@ -118,7 +120,8 @@ pub struct Rules {
     pub p2_bps: u32,
     /// Trader's share of funded profit.
     pub split_bps: u32,
-    /// Payout cap: `start * cap_bps * split_bps / 10^8`, reserved at join.
+    /// Lifetime payout cap per challenge: `start * cap_bps * split_bps / 10^8`,
+    /// reserved at join and never topped up.
     pub cap_bps: u32,
     /// Only profit above `start * (1 + buffer_bps / 10^4)` is paid.
     pub buffer_bps: u32,
@@ -325,8 +328,8 @@ pub struct PayoutSent {
     pub challenge: u64,
     pub trader: Address,
     pub amount: i128,
-    /// Moved from free funds back into this challenge's reserve.
-    pub relocked: i128,
+    /// What the challenge may still be paid, in total.
+    pub remaining: i128,
 }
 
 #[contractevent(topics = ["vault_funded"])]
@@ -596,18 +599,8 @@ impl PropChallenge {
         let mut vault = read_vault(&env);
         vault.reserved = vault.reserved.checked_sub(paid).ok_or(Error::Overflow)?;
         vault.total_paid = vault.total_paid.checked_add(paid).ok_or(Error::Overflow)?;
-        // Top the reserve up again from free funds, as far as they go.
-        let relocked = cap_amount(&p)?
-            .checked_sub(ch.reserved)
-            .ok_or(Error::Overflow)?
-            .min(vault.free)
-            .max(0);
-        vault.free = vault.free.checked_sub(relocked).ok_or(Error::Overflow)?;
-        vault.reserved = vault
-            .reserved
-            .checked_add(relocked)
-            .ok_or(Error::Overflow)?;
-        ch.reserved = ch.reserved.checked_add(relocked).ok_or(Error::Overflow)?;
+        // The reserve is never topped up: the cap bounds all payouts of a
+        // challenge together, not each payout.
         save_vault(&env, &vault);
         save_challenge(&env, &ch);
         token::Client::new(&env, &token_address(&env)).transfer(
@@ -619,7 +612,7 @@ impl PropChallenge {
             challenge,
             trader: ch.trader.clone(),
             amount: paid,
-            relocked,
+            remaining: ch.reserved,
         }
         .publish(&env);
         Ok(paid)
@@ -829,7 +822,7 @@ fn target_of(start: i128, bps: u32) -> Result<i128, Error> {
     start.checked_add(up).ok_or(Error::Overflow)
 }
 
-/// Payout cap: `floor(start * cap_bps * split_bps / 10^8)`.
+/// Lifetime payout cap: `floor(start * cap_bps * split_bps / 10^8)`.
 fn cap_amount(p: &Product) -> Result<i128, Error> {
     let r = &p.rules;
     let n = p

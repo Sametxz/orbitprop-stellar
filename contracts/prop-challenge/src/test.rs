@@ -468,12 +468,12 @@ fn a_challenge_passes_both_phases_and_is_paid() {
     assert_eq!(s.balance(&s.trader), before + expected);
     let ch = c.challenge(&id);
     assert_eq!(ch.paid, expected);
-    // The reserve was topped back up to the cap from free funds.
-    assert_eq!(ch.reserved, CAP);
+    // The payout comes out of the reserve, which is never topped up.
+    assert_eq!(ch.reserved, CAP - expected);
     let vault = c.vault();
     assert_eq!(vault.total_paid, expected);
-    assert_eq!(vault.reserved, CAP);
-    assert_eq!(vault.free, SEED + 10 * TOKEN - CAP - expected);
+    assert_eq!(vault.reserved, CAP - expected);
+    assert_eq!(vault.free, SEED + 10 * TOKEN - CAP);
     assert_eq!(s.balance(&s.program), vault.free + vault.reserved);
 
     // The same profit is never paid twice.
@@ -482,7 +482,7 @@ fn a_challenge_passes_both_phases_and_is_paid() {
 }
 
 #[test]
-fn payouts_are_capped_by_the_reserve_and_wait_for_the_gap() {
+fn payouts_stop_at_the_lifetime_cap_and_wait_for_the_gap() {
     let s = Setup::with_btc(&path(100, 200));
     let c = s.client();
     let mut p = s.demo_sprint();
@@ -504,16 +504,65 @@ fn payouts_are_capped_by_the_reserve_and_wait_for_the_gap() {
     s.at(funded_at + 86_400);
     assert_eq!(c.claim(&s.trader, &id), 8 * TOKEN);
     let ch = c.challenge(&id);
-    // 8 tokens at an 80 % split use up 10 tokens of profit.
+    // 8 tokens at an 80 % split use up 10 tokens of profit, and the whole
+    // lifetime cap.
     assert_eq!(
         (ch.paid, ch.claimed, ch.reserved),
-        (8 * TOKEN, 10 * TOKEN, 8 * TOKEN)
+        (8 * TOKEN, 10 * TOKEN, 0)
     );
     assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::ClaimTooEarly)));
     s.at(funded_at + 2 * 86_400);
-    // More than 10 tokens of profit are left, so the cap applies again.
-    assert_eq!(c.claim(&s.trader, &id), 8 * TOKEN);
-    assert_eq!(c.challenge(&id).claimed, 20 * TOKEN);
+    // More profit is left, but the challenge has been paid its cap.
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::NothingToClaim)));
+    let vault = c.vault();
+    assert_eq!((vault.reserved, vault.total_paid), (0, 8 * TOKEN));
+    assert_eq!(vault.free, SEED + 10 * TOKEN - 8 * TOKEN);
+}
+
+/// A trader who knows every future price (the demo oracle's series is
+/// public) can take at most the lifetime cap from one challenge; the vault's
+/// free funds are untouched and others can still join.
+#[test]
+fn a_known_series_cannot_take_more_than_the_cap() {
+    // BTC rises 1 % per tick (known in advance).
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    s.round_trip(id, 2);
+    c.progress(&s.trader, &id);
+    s.round_trip(id, 2);
+    c.progress(&s.trader, &id);
+    let funded = c.challenge(&id).account;
+    let free = c.vault().free;
+    for _ in 0..15 {
+        // A 4,000-token long (4x the start) for 2 ticks, then claim.
+        let t = s.now();
+        s.venue().place(
+            &s.trader,
+            &funded,
+            &OrderReq::Open(OpenReq {
+                market: 0,
+                side: VenueSide::Long,
+                notional: 4_000 * TOKEN,
+            }),
+        );
+        s.at(t + 2 * RES + 5);
+        let pos = s.venue().view(&funded).state.positions.get(0).unwrap().id;
+        s.venue().place(&s.trader, &funded, &OrderReq::Close(pos));
+        s.at(t + 3 * RES);
+        let _ = c.try_claim(&s.trader, &id);
+    }
+    let ch = c.challenge(&id);
+    assert_eq!((ch.paid, ch.reserved), (CAP, 0));
+    let vault = c.vault();
+    assert_eq!(
+        (vault.free, vault.reserved, vault.total_paid),
+        (free, 0, CAP)
+    );
+    let other = Address::generate(&s.env);
+    StellarAssetClient::new(&s.env, &s.token).mint(&other, &(100 * TOKEN));
+    assert!(c.try_join(&other, &0).is_ok());
 }
 
 #[test]
