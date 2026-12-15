@@ -4,12 +4,15 @@
 // from config/products.toml, fund the payout vault, then join one product and
 // run a smoke trade.
 //
-//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--program-only]
+//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--program-only | --retire]
 //
 // --program-only replaces only prop-challenge in an existing deployment: the
 // oracles and the venue stay, a new program is deployed with the products,
 // the old program's products are switched off and its free vault funds move
-// to the new vault. Challenges bought from the old program stay on it.
+// to the new vault. Challenges bought from the old program stay on it. The
+// deployment file is written as soon as the new program is live and lists
+// every replaced program; if a later step fails, --retire repeats the
+// switch-off and the move of free funds (both safe to repeat).
 //
 // --wasm-from-ci deploys the release WASMs a CI run built (its
 // `release-wasm` artifact, fetched with the GitHub CLI) instead of building
@@ -39,6 +42,7 @@ const ciFlag = args.indexOf("--wasm-from-ci");
 const CI_RUN = ciFlag >= 0 ? args[ciFlag + 1] : undefined;
 if (ciFlag >= 0 && !/^\d+$/.test(CI_RUN ?? "")) throw new Error("--wasm-from-ci needs a GitHub Actions run id");
 const PROGRAM_ONLY = args.includes("--program-only");
+const RETIRE = args.includes("--retire");
 const NETWORK = args.find((a, i) => !a.startsWith("--") && (ciFlag < 0 || i !== ciFlag + 1)) ?? "local";
 const networks = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8"));
 const network = networks[NETWORK];
@@ -296,6 +300,38 @@ async function smoke(venue, program, productIds, deployer) {
 }
 
 /** Replace prop-challenge in an existing deployment; the rest stays. */
+/**
+ * Switch off the replaced program's products and move its free vault funds
+ * to the current program. Safe to run again: products already off stay off,
+ * and only what is free is moved. Reserved funds stay with the old program's
+ * challenges.
+ */
+function retire(deployment, oldProducts, deployer) {
+  const program = deployment.contracts.prop_challenge.id;
+  const oldProgram = [deployment.contracts.prop_challenge.replaces ?? []].flat()[0];
+  if (!oldProgram) throw new Error("this deployment replaced no program");
+  for (const id of Object.values(oldProducts)) {
+    invoke(oldProgram, "set_active", { id, active: false });
+  }
+  const oldVault = invoke(oldProgram, "vault", {}, { send: "no" });
+  const free = BigInt(oldVault.free);
+  if (free > 0n) {
+    invoke(oldProgram, "withdraw_free", { to: deployer, amount: free.toString() });
+    invoke(program, "fund_vault", { from: deployer, amount: free.toString() });
+  }
+  console.log(`   moved ${free / TOKEN} XLM; ${BigInt(oldVault.reserved) / TOKEN} XLM stays reserved for the old program's challenges`);
+}
+
+/** `--retire`: finish a --program-only run that stopped after writing the file. */
+async function retireOnly() {
+  const deployment = JSON.parse(readFileSync(join(root, "deployments", `${NETWORK}.json`), "utf8"));
+  const deployer = await fundedKey(DEPLOYER);
+  const oldProgram = [deployment.contracts.prop_challenge.replaces ?? []].flat()[0];
+  if (!oldProgram) throw new Error("this deployment replaced no program");
+  const oldProducts = invoke(oldProgram, "products", {}, { send: "no" }).map((_, i) => i);
+  retire(deployment, oldProducts, deployer);
+}
+
 async function redeployProgram() {
   const file = join(root, "deployments", `${NETWORK}.json`);
   const old = JSON.parse(readFileSync(file, "utf8"));
@@ -327,19 +363,7 @@ async function redeployProgram() {
     ...(c.reflector_adapter ? { reflector: c.reflector_adapter.id } : {}),
   };
   const productIds = addProducts(program, oracles, products);
-
-  console.log(`4/5 switch off the old program's products and move its free funds`);
   const oldProgram = c.prop_challenge.id;
-  for (const id of Object.values(c.prop_challenge.products)) {
-    invoke(oldProgram, "set_active", { id, active: false });
-  }
-  const oldVault = invoke(oldProgram, "vault", {}, { send: "no" });
-  const free = BigInt(oldVault.free);
-  if (free > 0n) {
-    invoke(oldProgram, "withdraw_free", { to: deployer, amount: free.toString() });
-    invoke(program, "fund_vault", { from: deployer, amount: free.toString() });
-  }
-  console.log(`   moved ${free / TOKEN} XLM; ${BigInt(oldVault.reserved) / TOKEN} XLM stays reserved for the old program's challenges`);
 
   // The build record names one CI run; keep it only if every contract that
   // stays was built by that run too.
@@ -361,11 +385,17 @@ async function redeployProgram() {
         token: c.prop_challenge.token,
         products: productIds,
         ...(build && !sameBuild ? { build } : {}),
-        replaces: oldProgram,
+        // Every program this one replaced, newest first.
+        replaces: [oldProgram, ...[c.prop_challenge.replaces ?? []].flat()],
       },
     },
   };
+  // Written as soon as the new program is live, so that a failure below
+  // leaves the file pointing at it; `--retire` finishes the next step.
   writeFileSync(file, JSON.stringify(deployment, null, 2) + "\n");
+
+  console.log(`4/5 switch off the old program's products and move its free funds`);
+  retire(deployment, c.prop_challenge.products, deployer);
 
   console.log("5/5 smoke trade");
   await smoke(c.venue.id, program, productIds, deployer);
@@ -498,7 +528,7 @@ async function main() {
   );
 }
 
-(PROGRAM_ONLY ? redeployProgram() : main()).catch((e) => {
+(RETIRE ? retireOnly() : PROGRAM_ONLY ? redeployProgram() : main()).catch((e) => {
   console.error(e.message);
   process.exit(1);
 });

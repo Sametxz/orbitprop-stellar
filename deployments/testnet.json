@@ -32,7 +32,9 @@
         "commit": "2e11bc244f10144b3af542f507249a0a49023888",
         "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49555639565"
       },
-      "replaces": "CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM"
+      "replaces": [
+        "CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM"
+      ]
     }
   }
 }

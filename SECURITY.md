@@ -19,9 +19,9 @@ anyone can check it. Here is who can affect what.
 | Party | Can | Cannot | Check it with |
 |---|---|---|---|
 | `venue` contract | Run accounts by fixed rules | Be changed: it has no admin and no upgrade function | `/verify` (WASM hash, exported functions) |
-| `prop_challenge` admin | Add products; change a product (including its oracle) until the first is sold; switch products on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a sold product; touch reserved payout funds; change any account's rules or outcome. Each challenge's payouts are bounded by its lifetime cap, reserved at join | `/verify` (hash, wiring), product list |
-| Anyone | Fund the vault; advance any account; extend the Reflector archive; open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written | Core property tests; `verify_account` |
-| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead | The account page advances by itself when the keeper falls behind (guest and one-click keys; with Freighter it offers a button) |
+| `prop_challenge` admin | Add products; change a product (including its oracle) until the first is sold; switch products on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a sold product; touch reserved payout funds; change any account's rules or outcome. Each challenge's payouts are bounded by its lifetime cap, reserved at join (in the current program; see "Replaced programs") | `/verify` (hash, wiring, vault, cap below fee on the demo product) |
+| Anyone | Fund the vault; advance any account; extend the Reflector archive; open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written. Not archiving a tick within the feed's history does lose that price for everyone (see "Trust window") | Core property tests; `verify_account` |
+| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with Freighter it offers a button) |
 | Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke. The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract | `get_account` shows the delegate and its last ledger |
 | Reflector's operators | Publish the prices of the `standard` product | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
 | `demo_oracle` (sprint product) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: sprint is a fast practice product, and its lifetime payout cap (8 XLM) is below its fee (10 XLM), so knowing the future does not pay. `standard` on Reflector is the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
@@ -50,6 +50,23 @@ anyone can check it. Here is who can affect what.
 - Archived prices live in persistent storage extended to the network's
   maximum TTL on each write. If an entry expires, reads fail until someone
   restores it; an expired price is never read as missing.
+
+## Replaced programs
+
+`prop_challenge` has no upgrade function, so a fix ships as a new program on
+the same venue (`deploy.mjs --program-only`). The old program's products are
+switched off and its free vault funds move to the new one; funds reserved
+for challenges already bought stay with the old program, and those
+challenges keep running under the old code. `deployments/<network>.json`
+lists every replaced program (`prop_challenge.replaces`).
+
+On testnet the program deployed before 15 Dec 2026
+(`CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM`) predates the
+lifetime cap: its claims top a challenge's reserve back up from free funds.
+Its free funds are 0 and its products are off; it holds 480 XLM reserved
+for challenges bought by the project's own test keys. Our keeper serves
+only the current program's accounts; anyone can still advance the old
+ones, and the web app lists challenges through the current program only.
 
 ## Keys
 

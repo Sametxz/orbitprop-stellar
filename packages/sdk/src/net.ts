@@ -37,8 +37,8 @@ export interface Deployment {
       wasmSha256?: string;
       /** The CI run that built this contract, when only it was redeployed. */
       build?: CiBuild;
-      /** The program it replaced; challenges bought there stay there. */
-      replaces?: string;
+      /** Programs it replaced, newest first; challenges bought there stay there. */
+      replaces?: string[];
     };
   };
 }

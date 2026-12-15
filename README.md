@@ -64,11 +64,14 @@ hash on chain against this file and against the build.
 | `reflector_adapter` | [`CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY`](https://stellar.expert/explorer/testnet/contract/CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY) | Archive of Reflector's feed for the standard product | `c3269e756476…` |
 | `demo_oracle` | [`CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA`](https://stellar.expert/explorer/testnet/contract/CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA) | Sealed synthetic series for the sprint product | `419981b2b598…` |
 
-`prop_challenge` was built by [CI run 49555639565](https://github.com/Sametxz/orbitprop-stellar/actions/runs/49555639565);
-`venue` and `demo_oracle` have the same hashes as that run's build. The
-deployed `reflector_adapter` was built from the source before commit
-5829955 (which adds a constructor check for an empty feed and checked
-arithmetic in an event), so a build of the current source differs from it.
+`prop_challenge` was built by [CI run 49555639565](https://github.com/Sametxz/orbitprop-stellar/actions/runs/49555639565)
+(commit 2e11bc2); `venue` and `demo_oracle` have the same hashes as that
+run's build. The deployed `reflector_adapter` was built from the source
+before commit 5829955 (a constructor check for an empty feed and checked
+arithmetic in an event). So a build of the current source matches only
+`venue`: commit 5121367 later replaced `unwrap()` calls in
+`prop_challenge` and `demo_oracle` with error codes (no change in
+behaviour), and the adapter differs as above.
 
 One `pnpm demo` run (15 Dec 2026):
 - join (fee 10 XLM, 8 XLM reserved for payouts): [`d371aa7fae…`](https://stellar.expert/explorer/testnet/tx/d371aa7fae529c6fd5169649a7087fd381910263df52ccf0bb53e98b4ee79179)
@@ -130,6 +133,7 @@ pnpm deploy:local   # deploys all contracts, adds config/products.toml, joins an
 pnpm deploy:testnet # the same on testnet (friendbot-funded keys in .orbit/); writes deployments/testnet.json
 pnpm deploy:testnet -- --wasm-from-ci <run id>   # deploy the release WASMs a CI run built, after checking their hashes
 pnpm deploy:testnet -- --program-only            # replace only prop-challenge (venue and oracles stay)
+pnpm deploy:testnet -- --retire                  # finish one that stopped: old products off, free funds moved
 
 # TypeScript
 pnpm i
