@@ -30,7 +30,8 @@ soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/
 ## Commands (keep this list current as they are added)
 - `cargo test --workspace`, `cargo clippy --workspace -- -D warnings`
 - `stellar contract build`, then `cargo test -p venue -- --ignored` (CPU budget of one full advance with the release WASM)
-- `stellar container start local`, `pnpm deploy:local` (deploys demo-oracle, venue and prop-challenge locally, adds `config/products.toml`, joins and trades, writes `deployments/local.json`)
+- `stellar container start local`, `pnpm deploy:local` (deploys demo-oracle, venue and prop-challenge locally, adds `config/products.toml`, funds the vault, joins and trades, writes `deployments/local.json`); `pnpm deploy:testnet` does the same on testnet and writes the tracked `deployments/testnet.json`
+- Web on testnet locally: `ORBIT_NETWORK=testnet` with the web dev server. Hosting: `apps/web/vercel.json` (Vercel project root `apps/web`, env `ORBIT_NETWORK=testnet`); keeper on Fly.io with `fly deploy . --config apps/keeper/fly.toml --dockerfile apps/keeper/Dockerfile` (secret `ORBIT_KEEPER_SECRET`)
 - `pnpm gen:clients` (regenerates `packages/contracts/src` from the release WASM; commit the result, CI checks it)
 - `pnpm e2e` (SDK and keeper end-to-end on the local network, one at a time; needs `pnpm deploy:local`)
 - `pnpm keeper` (keeper loop; env `ORBIT_NETWORK`, `ORBIT_KEEPER_SECRET`, `ORBIT_POLL_MS`, `ORBIT_SWEEP_SECS`, `ORBIT_MAX_SWEEPS`; `--once` for one pass)

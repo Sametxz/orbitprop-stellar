@@ -1,0 +1,17 @@
+# Fly.io app for the keeper (no HTTP service: one always-on worker machine).
+# Deploy from the repository root:
+#   fly deploy . --config apps/keeper/fly.toml --dockerfile apps/keeper/Dockerfile
+# Secret: fly secrets set ORBIT_KEEPER_SECRET=... (a testnet key).
+app = "orbitprop-keeper"
+primary_region = "fra"
+
+[build]
+
+[env]
+  ORBIT_NETWORK = "testnet"
+  ORBIT_POLL_MS = "3000"
+  ORBIT_SWEEP_SECS = "60"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

@@ -1,0 +1,12 @@
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+target
+legacy
+planning
+.orbit
+.claude
+.git
+*.log
+deployments/local.json
