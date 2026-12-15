@@ -85,17 +85,28 @@ export class PriceArchive {
    */
   async record(n = MAX_RECORD_TICKS): Promise<number> {
     requireSigner(A.name, this.signer);
-    if ((await readPlain(this.reader.record({ n }))) === 0) return 0;
-    return writePlain(A, () => this.client.record({ n }));
+    // A call that is too big for one transaction (many assets, many ticks)
+    // fails; ask for half as many ticks until one fits.
+    for (let want = Math.max(1, Math.min(n, MAX_RECORD_TICKS)); ; want = Math.ceil(want / 2)) {
+      try {
+        const ticks = await readPlain(this.reader.record({ n: want }));
+        if (ticks === 0) return 0;
+        // Send exactly what the simulation archived.
+        return await writePlain(A, () => this.client.record({ n: ticks }));
+      } catch (e) {
+        if (want === 1) throw e;
+      }
+    }
   }
 
   /** Record until the archive has every tick the feed published, at most `calls` transactions. */
   async catchUp(calls = 10): Promise<number> {
     let total = 0;
     for (let i = 0; i < calls; i++) {
+      const head = await this.lastTimestamp();
       const n = await this.record();
       total += n;
-      if (n < MAX_RECORD_TICKS) break;
+      if (n === 0 || (await this.lastTimestamp()) === head) break;
     }
     return total;
   }

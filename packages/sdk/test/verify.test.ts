@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, checkFill, engineFill, fillFee, type Fill, type FillContext, type OrderReq } from "../src/index.js";
+import { Side, checkFill, engineFill, fillFee, firstTrigger, type Fill, type FillContext, type OrderReq } from "../src/index.js";
 
 const RES = 10n;
 const N = 1_000_0000000n; // 1,000 tokens
@@ -116,7 +116,27 @@ test("missing data is reported as unverified, not as a broken rule", () => {
   assert.match(orphan.unverified[0]!, /placed before the events read/);
 });
 
-test("an entry that would have filled earlier is reported for the caller to confirm", () => {
-  const v = checkFill(fill(), ctx(open(), marks(undefined, 98n, 100n)));
-  assert.equal(v.early?.tick, 40n);
+test("an entry may wait while another open position has no price", () => {
+  // Its own market traded through at tick 40, but another market was unpriced then.
+  const waited = ctx(open(), marks(undefined, 98n, 100n), 30n, { othersPriced: (t) => t !== 40n });
+  ok(checkFill(fill(), waited));
+  // Priced at 40: a late fill.
+  bad(checkFill(fill(), ctx(open(), marks(undefined, 98n, 100n), 30n, { othersPriced: () => true })), /already have filled at tick 40/);
+  // Later early ticks are still found after a waited one.
+  const limitWait = ctx(limit(101n), marks(100n, 100n, 100n), 30n, { othersPriced: (t) => t !== 30n });
+  bad(checkFill(fill({ price: 101n }), limitWait), /already have filled at tick 40/);
+});
+
+test("a market order fills within its wait, and never after a cancel", () => {
+  const late = ctx(open(), marks(undefined, undefined, 100n), 30n, { maxFillDelayTicks: 1 });
+  bad(checkFill(fill(), late), /wait for a price ended \(40\)/);
+  ok(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n), 30n, { maxFillDelayTicks: 2 })));
+  bad(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n), 30n, { cancelledAt: 50n })), /cancelled at tick 50/);
+});
+
+test("firstTrigger finds a missed trigger and says when earlier ticks were not read", () => {
+  const m = marks(100n, 99n, 94n);
+  assert.deepEqual(firstTrigger(brackets(95n, 120n), Side.Long, m, 30n, 50n), { tick: 50n, fromRead: true });
+  assert.equal(firstTrigger(brackets(95n, 120n), Side.Long, m, 30n, 40n).tick, undefined);
+  assert.equal(firstTrigger(stop(99n, Side.Short), Side.Short, m, 10n, 50n).fromRead, false);
 });

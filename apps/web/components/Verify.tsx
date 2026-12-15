@@ -174,9 +174,11 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
           Reads the account&apos;s events and replays the engine&apos;s fill rules against the oracle: each fill matches
           its order (market, side, size); market, close, stop and stop-loss fills at the tick price; limit and
           take-profit fills at their own price, once the tick price reaches it; no earlier tick since the order was
-          active would have filled it; the product&apos;s fee; a close realizes exactly the PnL from its entry; and the
+          active would have filled it (an entry may wait while another open position has no price); a market order fills
+          within its wait for a price and nothing fills after a cancel; no pending, cancelled or bracket order met its
+          trigger without filling; the product&apos;s fee; a close realizes exactly the PnL from its entry; and the
           balance on chain equals the start plus realized PnL minus fees. It does not re-check margin or the daily
-          and trailing limits; checks it could not make are listed as not verified.
+          and trailing limits (halts); checks it could not make are listed as not verified.
         </p>
         <form onSubmit={check} className="row">
           <label>
