@@ -8,3 +8,4 @@ export * from "./events.js";
 export * from "./oracle.js";
 export * from "./pnl.js";
 export * from "./wallets.js";
+export * from "./freshness.js";
