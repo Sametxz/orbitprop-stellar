@@ -42,3 +42,25 @@ export function errorText(e: unknown): string {
   }
   return e instanceof Error ? e.message : String(e);
 }
+
+/** "7 days", "5 minutes", "45 seconds": the largest unit that divides it. */
+export function duration(secs: bigint | number): string {
+  const n = Number(secs);
+  for (const [size, unit] of [[86_400, "day"], [3_600, "hour"], [60, "minute"]] as const) {
+    if (n >= size && n % size === 0) return `${n / size} ${unit}${n === size ? "" : "s"}`;
+  }
+  return `${n} second${n === 1 ? "" : "s"}`;
+}
+
+/** "16 Dec 2026, 14:05 UTC". */
+export function dateTime(unix: bigint | number): string {
+  const d = new Date(Number(unix) * 1000);
+  return `${day(unix)}, ${d.toISOString().slice(11, 16)} UTC`;
+}
+
+/** "16 Dec 2026". */
+export function day(unix: bigint | number): string {
+  const d = new Date(Number(unix) * 1000);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

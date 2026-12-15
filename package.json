@@ -22,5 +22,23 @@
   },
   "devDependencies": {
     "turbo": "2.11.14"
+  },
+  "pnpm": {
+    "overrides": {
+      "@creit.tech/stellar-wallets-kit>@hot-wallet/sdk": "-",
+      "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-app-str": "-",
+      "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-transport": "-",
+      "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-transport-webusb": "-",
+      "@creit.tech/stellar-wallets-kit>@lobstrco/signer-extension-api": "-",
+      "@creit.tech/stellar-wallets-kit>@metamask/connect-stellar": "-",
+      "@creit.tech/stellar-wallets-kit>@reown/appkit": "-",
+      "@creit.tech/stellar-wallets-kit>@trezor/connect-web": "-",
+      "@creit.tech/stellar-wallets-kit>@twind/core": "-",
+      "@creit.tech/stellar-wallets-kit>@twind/preset-autoprefix": "-",
+      "@creit.tech/stellar-wallets-kit>@twind/preset-tailwind": "-",
+      "@creit.tech/stellar-wallets-kit>@walletconnect/sign-client": "-",
+      "@creit.tech/stellar-wallets-kit>@walletconnect/types": "-",
+      "@creit.tech/stellar-wallets-kit>htm": "-"
+    }
   }
 }
