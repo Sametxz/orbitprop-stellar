@@ -25,13 +25,15 @@ source are on-chain and verifiable.
 
 | Part | Planned |
 |---|---|
-| `venue` extras | `preview_*`; `advance_many`; recent-fills ring; order expiry. |
-| Program extras | Inactivity expiry, payout history list, keeper calling `release` for halted challenges. |
+| `venue` extras | `advance_many` (batched advances for the keeper). |
+| Live price source | Reflector adapter contract (SEP-40 `price` → `prices_range`, write-once archive) and a product priced by it; a real historical replay series for the demo product. |
+| Program extras | Keeper calling `release` for halted challenges. |
 | `mock-program` contract | Test-only second program. |
-| MCP server, CLI | `apps/mcp`, `apps/cli`. |
-| Web beyond the slice | History and charts, testnet deployment, tested Freighter flow. |
-| Keeper v1 | Batching, fee budget, metrics. |
-| Deployments | Testnet deployment, `pnpm demo`, real replay series (`data/replay-series.json`). Local deploys use a synthetic series. |
+| MCP server | `apps/mcp` and a `demo:agent` script trading through a delegated key. |
+| Web beyond the slice | Testnet guest wallet, price chart with fills, a "verify it yourself" page, tested Freighter flow, hosted deployment. |
+| Keeper v1 | Batching, only accounts opened by the program, hosted 24/7. |
+| Deployments | Testnet deployment, `pnpm demo`. Local deploys use a synthetic series. |
+| Verification | Release WASMs built and attested in CI, deployed from the same files; `SECURITY.md`. |
 
 ## Develop
 

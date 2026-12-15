@@ -22,7 +22,7 @@ soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/
 - Release profile `overflow-checks = true`. Use checked arithmetic. No `panic!` with strings; use `#[contracterror]` enums, append-only.
 - Events use `#[contractevent]`. Each contract has its own error enum.
 - No secrets in the repo. Keys live in a gitignored `.orbit/`; there are no `NEXT_PUBLIC_` secrets.
-- Network IDs and contract addresses come from `config/` and `deployments/`, never hard-coded. The testnet resets on 16 Dec 2026 17:00 UTC; before then, work against the local network (`stellar container start local`).
+- Network IDs and contract addresses come from `config/` and `deployments/`, never hard-coded. No testnet reset is scheduled for 2026 (the 16 Dec reset was cancelled; checked 15 Dec 2026), so testnet deployments are durable; develop and run e2e on the local network (`stellar container start local`).
 - Never claim something works without a test or a run that shows it. The README lists only what is built; everything else goes in a "NOT BUILT" table.
 - Commit small and often with clear messages (conventional commits). Every commit must build and pass `cargo test` / `pnpm test` for what it touches.
 - At the end of every session, update `planning/PROGRESS.md` (local only, like the rest of `planning/`): done, decisions and why, blocked, next. Newest session first.
