@@ -59,6 +59,17 @@ export async function txStatus(network: Network, hash: string): Promise<"SUCCESS
 /** Passphrase of a local standalone network. */
 export const STANDALONE_PASSPHRASE = "Standalone Network ; February 2017";
 
+/** Passphrase of the public SDF test network. */
+export const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
+
+/**
+ * A network whose coins are free: a local standalone network on this machine,
+ * or the SDF test network. Throwaway browser keys are allowed only here.
+ */
+export function isTestNetwork(network: Network): boolean {
+  return isLocalNetwork(network) || network.networkPassphrase === TESTNET_PASSPHRASE;
+}
+
 /** A standalone network served from this machine. */
 export function isLocalNetwork(network: Network): boolean {
   let host: string;

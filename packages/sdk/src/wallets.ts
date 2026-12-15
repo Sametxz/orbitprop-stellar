@@ -1,7 +1,7 @@
 // Wallets for the browser. Each turns into a Signer. Kept free of Node APIs.
 
 import { Keypair } from "@stellar/stellar-sdk";
-import { ensureFunded, isLocalNetwork, type Network } from "./net.js";
+import { ensureFunded, isTestNetwork, type Network } from "./net.js";
 import { keypairSigner, type Signer } from "./signers.js";
 
 export interface Wallet {
@@ -57,21 +57,22 @@ export interface KeyStore {
 }
 
 /**
- * A throwaway key kept in the browser, funded by the friendbot whenever its
- * account does not exist (first use, or after the local network restarted).
- * Only for a local standalone network: it refuses to run anywhere else.
+ * A guest key kept in the browser, funded by the friendbot whenever its
+ * account does not exist (first use, or after a network reset). No extension,
+ * no coins needed, and no signing prompts. Only for networks whose coins are
+ * free (local, the SDF testnet): it refuses to run anywhere else.
  */
-export function localDevWallet(
+export function guestWallet(
   network: Network,
   store: KeyStore,
   exists?: (address: string) => Promise<boolean>,
 ): Wallet {
   return {
-    id: "local-dev",
-    name: "Local dev wallet",
+    id: "guest",
+    name: "Guest key",
     async connect() {
-      if (!isLocalNetwork(network)) throw new Error("the local dev wallet only works on the local network");
-      const key = `orbit:dev-wallet:${network.name}`;
+      if (!isTestNetwork(network)) throw new Error("a guest key only works on a test network");
+      const key = `orbit:guest:${network.name}`;
       const saved = store.getItem(key);
       const kp = saved ? Keypair.fromSecret(saved) : Keypair.random();
       await ensureFunded(network, kp.publicKey(), exists);

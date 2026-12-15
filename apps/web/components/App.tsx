@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   PropChallenge,
-  isLocalNetwork,
+  isTestNetwork,
   freighterWallet,
-  localDevWallet,
+  guestWallet,
   type Deployment,
   type Network,
   type ProductEntry,
@@ -27,11 +27,11 @@ export function App({ network, deployment }: { network: Network; deployment: Dep
   const pcId = deployment.contracts.prop_challenge.id;
   const program = useMemo(() => new PropChallenge(network, pcId, signer), [network, pcId, signer]);
 
-  // The dev wallet needs localStorage, so it is added after mount; the server
+  // The guest key needs localStorage, so it is added after mount; the server
   // and the first client render then show the same buttons.
   const [wallets, setWallets] = useState<Wallet[]>(() => [freighterWallet(network)]);
   useEffect(() => {
-    if (isLocalNetwork(network)) setWallets([freighterWallet(network), localDevWallet(network, window.localStorage)]);
+    if (isTestNetwork(network)) setWallets([guestWallet(network, window.localStorage), freighterWallet(network)]);
   }, [network]);
 
   useEffect(() => {

@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ensureFunded,
+  guestWallet,
   isLocalNetwork,
+  isTestNetwork,
   Keypair,
-  localDevWallet,
+  TESTNET_PASSPHRASE,
   sessionSigner,
   type KeyStore,
   type Network,
@@ -15,33 +17,40 @@ const memory = (): KeyStore & { data: Map<string, string> } => {
   return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
 };
 
-test("the local dev wallet refuses any network but local", async () => {
-  const testnet: Network = { name: "testnet", rpcUrl: "https://x", networkPassphrase: "Test SDF Network ; September 2015" };
-  await assert.rejects(localDevWallet(testnet, memory()).connect(), /only works on the local network/);
-});
-
 const local: Network = {
   name: "local",
   rpcUrl: "http://localhost:8000/rpc",
   networkPassphrase: "Standalone Network ; February 2017",
 };
 
-test("the local dev wallet needs a standalone network on this machine", async () => {
+test("a guest key refuses networks whose coins are not free", async () => {
+  const mainnet: Network = { name: "mainnet", rpcUrl: "https://x", networkPassphrase: "Public Global Stellar Network ; September 2015" };
+  await assert.rejects(guestWallet(mainnet, memory()).connect(), /only works on a test network/);
+  // A standalone passphrase served from another machine is not trusted either.
   const remote = { ...local, rpcUrl: "http://10.0.0.5:8000/rpc" };
-  await assert.rejects(localDevWallet(remote, memory()).connect(), /only works on the local network/);
-  const wrongPassphrase = { ...local, networkPassphrase: "Test SDF Network ; September 2015" };
-  await assert.rejects(localDevWallet(wrongPassphrase, memory()).connect(), /only works on the local network/);
+  await assert.rejects(guestWallet(remote, memory()).connect(), /only works on a test network/);
 });
 
-test("the local dev wallet reuses a saved key and funds it only if its account is gone", async () => {
+test("isTestNetwork: local standalone or the SDF testnet", () => {
+  assert.equal(isTestNetwork(local), true);
+  assert.equal(isTestNetwork({ name: "testnet", rpcUrl: "https://soroban-testnet.stellar.org", networkPassphrase: TESTNET_PASSPHRASE }), true);
+  assert.equal(isTestNetwork({ ...local, rpcUrl: "http://10.0.0.5:8000/rpc" }), false);
+  assert.equal(isTestNetwork({ name: "mainnet", rpcUrl: "https://x", networkPassphrase: "Public Global Stellar Network ; September 2015" }), false);
+});
+
+test("a guest key is reused per network and funded only if its account is gone", async () => {
   // No friendbotUrl: funding throws, so the first connect passes only if it is skipped.
   const store = memory();
   const kp = Keypair.random();
-  store.setItem("orbit:dev-wallet:local", kp.secret());
-  const signer = await localDevWallet(local, store, async () => true).connect();
+  store.setItem("orbit:guest:local", kp.secret());
+  const signer = await guestWallet(local, store, async () => true).connect();
   assert.equal(signer.address, kp.publicKey());
   // After a network reset the account is gone: funding is attempted again.
-  await assert.rejects(localDevWallet(local, store, async () => false).connect(), /has no friendbot/);
+  await assert.rejects(guestWallet(local, store, async () => false).connect(), /has no friendbot/);
+  // A new key is saved only once funded.
+  const empty = memory();
+  await assert.rejects(guestWallet(local, empty, async () => false).connect(), /has no friendbot/);
+  assert.equal(empty.data.size, 0);
 });
 
 test("ensureFunded funds only missing accounts", async () => {

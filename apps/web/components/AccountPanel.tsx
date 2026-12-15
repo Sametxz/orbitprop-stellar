@@ -267,7 +267,7 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
         <Stat label="Margin used" value={tokens(view.used_margin)} />
       </div>
 
-      {!halted && (
+      {!halted && !signer.silent && (
         <div className="row oneclick">
           {oneClick ? (
             <>
