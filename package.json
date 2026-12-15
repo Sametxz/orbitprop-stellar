@@ -9,6 +9,7 @@
     "build": "turbo run build",
     "lint": "turbo run lint",
     "test": "turbo run test && node --test scripts/lib/toml.test.mjs",
+    "demo": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/demo.mjs",
     "deploy:local": "node scripts/deploy.mjs local",
     "deploy:testnet": "node scripts/deploy.mjs testnet",
     "gen:clients": "node scripts/gen-clients.mjs",

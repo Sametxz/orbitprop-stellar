@@ -15,6 +15,17 @@ export function findRoot(start: string = process.cwd()): string {
   }
 }
 
+/**
+ * The network to use: ORBIT_NETWORK when set; otherwise `local` if a local
+ * deployment exists (deployments/local.json), else `testnet`, where the
+ * contracts are already deployed. So a fresh clone runs against testnet.
+ */
+export function defaultNetworkName(root: string = findRoot()): string {
+  const set = process.env.ORBIT_NETWORK;
+  if (set) return set;
+  return existsSync(join(root, "deployments", "local.json")) ? "local" : "testnet";
+}
+
 export function loadNetwork(name: string, root: string = findRoot()): Network {
   const all = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8"));
   const n = all[name];
@@ -24,7 +35,13 @@ export function loadNetwork(name: string, root: string = findRoot()): Network {
 
 export function loadDeployment(network: Network, root: string = findRoot()): Deployment {
   const file = join(root, "deployments", `${network.name}.json`);
-  if (!existsSync(file)) throw new Error(`${file} not found; deploy first`);
+  if (!existsSync(file)) {
+    throw new Error(
+      network.name === "local"
+        ? `${file} not found. Deploy to the local network first (stellar container start local, then pnpm deploy:local), or run against testnet: ORBIT_NETWORK=testnet`
+        : `${file} not found; deploy first`,
+    );
+  }
   return parseDeployment(JSON.parse(readFileSync(file, "utf8")), network);
 }
 

@@ -1,5 +1,5 @@
 import "server-only";
-import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { defaultNetworkName, loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import type { Deployment, Network } from "@orbitprop/sdk";
 
 export interface AppConfig {
@@ -10,9 +10,9 @@ export interface AppConfig {
 /**
  * Network and contract ids, read on the server from config/ and deployments/
  * (never hard-coded, never in NEXT_PUBLIC_ variables). ORBIT_NETWORK picks
- * the network; default local.
+ * the network; without it, local if deployed there, else testnet.
  */
 export function appConfig(): AppConfig {
-  const network = loadNetwork(process.env.ORBIT_NETWORK ?? "local");
+  const network = loadNetwork(defaultNetworkName());
   return { network, deployment: loadDeployment(network) };
 }

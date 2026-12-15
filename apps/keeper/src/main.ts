@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // orbit-keeper: advance venue accounts when their orders are due.
 //
-// Env: ORBIT_NETWORK (default local), ORBIT_KEEPER_SECRET (required where
+// Env: ORBIT_NETWORK (default: local if deployed there, else testnet), ORBIT_KEEPER_SECRET (required where
 // there is no friendbot; otherwise a key is kept in .orbit/), ORBIT_POLL_MS
 // (default 2000), ORBIT_SWEEP_SECS (default 60), ORBIT_MAX_SWEEPS per pass
 // (default 5; due orders are always served first). Flag --once: one pass, exit.
 
 import { Keypair, keypairSigner } from "@orbitprop/sdk";
-import { loadDeployment, loadNetwork, localKey } from "@orbitprop/sdk/node";
+import { defaultNetworkName, loadDeployment, loadNetwork, localKey } from "@orbitprop/sdk/node";
 import { Keeper } from "./keeper.js";
 
 const env = (k: string, d: string) => process.env[k] ?? d;
@@ -22,7 +22,7 @@ function intEnv(k: string, d: number, min: number): number {
 }
 
 async function main() {
-  const network = loadNetwork(env("ORBIT_NETWORK", "local"));
+  const network = loadNetwork(defaultNetworkName());
   const deployment = loadDeployment(network);
   const secret = process.env.ORBIT_KEEPER_SECRET;
   const keypair = secret
