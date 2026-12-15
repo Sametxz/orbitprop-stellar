@@ -4,7 +4,9 @@
 // Env: ORBIT_NETWORK (default: local if deployed there, else testnet), ORBIT_KEEPER_SECRET (required where
 // there is no friendbot; otherwise a key is kept in .orbit/), ORBIT_POLL_MS
 // (default 2000), ORBIT_SWEEP_SECS (default 60), ORBIT_MAX_SWEEPS per pass
-// (default 5; due orders are always served first). Flag --once: one pass, exit.
+// (default 5; due orders are always served first), ORBIT_WATCHDOG_SECS
+// (default 300: a longer pass exits the process, to be restarted). Flag
+// --once: one pass, exit.
 
 import { Keypair, keypairSigner } from "@orbitprop/sdk";
 import { defaultNetworkName, loadDeployment, loadNetwork, localKey } from "@orbitprop/sdk/node";
@@ -47,14 +49,25 @@ async function main() {
   process.on("SIGINT", () => (stop = true));
   process.on("SIGTERM", () => (stop = true));
   while (!stop) {
+    // Watchdog: a pass that hangs (despite the RPC timeouts) ends the
+    // process, and the host restarts it; a stuck keeper looks alive.
+    const watchdog = setTimeout(() => {
+      console.error(JSON.stringify({ alert: "watchdog", error: `a pass took over ${WATCHDOG_MS / 1000}s; exiting to be restarted` }));
+      process.exit(1);
+    }, WATCHDOG_MS);
     try {
       await keeper.tick();
     } catch (e) {
       console.error(JSON.stringify({ error: String((e as Error).message ?? e) }));
+    } finally {
+      clearTimeout(watchdog);
     }
     await new Promise((r) => setTimeout(r, pollMs));
   }
 }
+
+/** Longest one keeper pass may take before the process exits (env ORBIT_WATCHDOG_SECS). */
+const WATCHDOG_MS = intEnv("ORBIT_WATCHDOG_SECS", 300, 30) * 1000;
 
 main().catch((e) => {
   console.error(e);

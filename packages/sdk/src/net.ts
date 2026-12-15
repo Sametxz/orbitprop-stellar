@@ -40,16 +40,20 @@ export function parseDeployment(json: unknown, network: Network): Deployment {
   return d;
 }
 
+/** Longest one RPC request may take; without it a hung connection waits forever. */
+export const RPC_TIMEOUT_MS = 20_000;
+
 export function rpcServer(network: Network): rpc.Server {
-  return new rpc.Server(network.rpcUrl, { allowHttp: network.rpcUrl.startsWith("http://") });
+  return new rpc.Server(network.rpcUrl, { allowHttp: network.rpcUrl.startsWith("http://"), timeout: RPC_TIMEOUT_MS });
 }
 
-/** Options shared by every generated client. */
+/** Options shared by every generated client (requests time out, see {@link RPC_TIMEOUT_MS}). */
 export function clientOptions(network: Network) {
   return {
     rpcUrl: network.rpcUrl,
     networkPassphrase: network.networkPassphrase,
     allowHttp: network.rpcUrl.startsWith("http://"),
+    server: rpcServer(network),
   };
 }
 

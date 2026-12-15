@@ -12,6 +12,11 @@ primary_region = "fra"
   ORBIT_POLL_MS = "3000"
   ORBIT_SWEEP_SECS = "60"
 
+# The keeper exits when a pass hangs (watchdog) or fails to start; restart it.
+[[restart]]
+  policy = "always"
+  retries = 1000
+
 [[vm]]
   size = "shared-cpu-1x"
   memory = "256mb"
