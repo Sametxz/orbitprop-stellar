@@ -86,3 +86,6 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
+.oneclick { gap: 12px; align-items: center; margin-bottom: 10px; }
+.seg button.on { background: color-mix(in srgb, var(--text) 12%, transparent); }
+button.link { background: transparent; border: none; padding: 0 4px; text-decoration: underline; color: var(--muted); }

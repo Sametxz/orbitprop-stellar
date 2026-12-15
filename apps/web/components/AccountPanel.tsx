@@ -1,21 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Oracle,
   Side,
   Status,
   TxPendingError,
+  U64_MAX,
   Venue,
-  txStatus,
   dailyFloor,
+  formatUnits,
   positionPnl,
+  rpcServer,
+  sessionSigner,
   toUnits,
+  txStatus,
   type AccountInfo,
   type AccountState,
   type AccountView,
+  type Brackets,
+  type Delegate,
   type Deployment,
   type Network,
+  type OrderData,
+  type Placed,
   type Signer,
 } from "@orbitprop/sdk";
 import { assetLabel, clock, errorText, price, signed, tokens } from "@/lib/format";
@@ -23,10 +31,16 @@ import { assetLabel, clock, errorText, price, signed, tokens } from "@/lib/forma
 const POLL_MS = 2_000;
 /** Stop waiting for an unconfirmed transaction after this long (it has expired by then). */
 const PENDING_MAX_MS = 6 * 60_000;
+/** How long one-click trading lasts once turned on (one day of ~5 s ledgers). */
+const SESSION_LEDGERS = 17_280;
+
+type Kind = "market" | "limit" | "stop";
 
 interface Live {
   view: AccountView;
   stored: AccountState;
+  /** The account's delegate while it may act. */
+  delegate?: Delegate;
   /** Mark price per market at the view's cursor tick. */
   marks: Map<number, bigint | undefined>;
 }
@@ -45,6 +59,21 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
   const [notice, setNotice] = useState<string>();
   /** A sent transaction whose outcome is unknown: actions wait for it. */
   const [pendingTx, setPendingTx] = useState<{ hash: string; since: number }>();
+  /** This browser's session key for the account (one-click trading). */
+  const [session, setSession] = useState<Signer>();
+  const scope = `${deployment.contracts.venue.id}:${account}`;
+
+  // Reuse a session key this browser already holds for the account.
+  useEffect(() => {
+    if (!window.localStorage.getItem(`orbit:session:${network.name}:${scope}`)) return;
+    let cancelled = false;
+    sessionSigner(network, window.localStorage, scope)
+      .then((s) => !cancelled && setSession(s))
+      .catch((e) => !cancelled && setLoadError(errorText(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [network, scope]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,12 +96,16 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
 
   const refresh = useCallback(async () => {
     if (!info || !oracle) return;
-    const [view, stored] = await Promise.all([venue.view(account), venue.state(account)]);
+    const [view, stored, delegate] = await Promise.all([
+      venue.view(account),
+      venue.state(account),
+      venue.delegate(account),
+    ]);
     const markets = [...new Set(view.state.positions.map((p) => p.market))];
     const prices = await Promise.all(
       markets.map((m) => oracle.o.priceAt(info.markets[m]!.asset, view.state.cursor)),
     );
-    setLive({ view, stored, marks: new Map(markets.map((m, i) => [m, prices[i]])) });
+    setLive({ view, stored, delegate, marks: new Map(markets.map((m, i) => [m, prices[i]])) });
   }, [venue, account, info, oracle]);
 
   // Poll; skip a round while the previous one is still running.
@@ -130,6 +163,19 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
   const [market, setMarket] = useState(0);
   const [side, setSide] = useState<Side>(Side.Long);
   const [notional, setNotional] = useState("100");
+  const [kind, setKind] = useState<Kind>("market");
+  const [trigger, setTrigger] = useState("");
+  const [sl, setSl] = useState("");
+  const [tp, setTp] = useState("");
+  /** Position whose stop loss / take profit is being edited. */
+  const [editing, setEditing] = useState<number>();
+
+  // Orders go through the session key while it is the live delegate.
+  const oneClick = !!session && live?.delegate?.key === session.address;
+  const trader = useMemo(
+    () => (oneClick && session ? new Venue(network, deployment.contracts.venue.id, session) : venue),
+    [oneClick, session, network, deployment, venue],
+  );
 
   const locked = !!busy || !!pendingTx;
 
@@ -152,6 +198,39 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
   const toFloor = equity !== undefined ? equity - floor : undefined;
   const leverage = info.markets[market]?.leverage ?? 1;
   const keeperBehind = view.state.cursor - stored.cursor;
+  const px = (v: bigint) => price(v, oracle.decimals);
+  const parsePrice = (v: string) => (v.trim() === "" ? undefined : toUnits(v.trim(), oracle.decimals));
+  const label = (m: number) => assetLabel(info.markets[m]!.asset);
+
+  async function attachBrackets(target: number, b: Brackets): Promise<string> {
+    if (b.stopLoss === undefined && b.takeProfit === undefined) return "";
+    try {
+      const r = await trader.setBrackets(account, target, b);
+      return r.queued ? " Stop loss / take profit queued." : ` Stop loss / take profit #${r.order} set.`;
+    } catch (e) {
+      return ` Stop loss / take profit not set: ${errorText(e)}`;
+    }
+  }
+
+  function describe(o: OrderData): string {
+    const r = o.req;
+    switch (r.tag) {
+      case "Open": {
+        const v = r.values[0];
+        return `Market ${v.side === Side.Long ? "long" : "short"} ${label(v.market)} ${tokens(v.notional)}`;
+      }
+      case "Limit":
+      case "Stop": {
+        const v = r.values[0];
+        const when = (r.tag === "Limit") === (v.side === Side.Long) ? "≤" : "≥";
+        return `${r.tag} ${v.side === Side.Long ? "long" : "short"} ${label(v.market)} ${tokens(v.notional)} when ${when} ${px(v.price)}`;
+      }
+      case "Close":
+        return `Close position #${r.values[0]}`;
+      case "Brackets":
+        return `${bracketsText(r.values[0].stop_loss, r.values[0].take_profit, px)} for #${r.values[0].position}`;
+    }
+  }
 
   return (
     <div className="panel">
@@ -189,18 +268,81 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
       </div>
 
       {!halted && (
+        <div className="row oneclick">
+          {oneClick ? (
+            <>
+              <span className="small">
+                <span className="pill good">One-click on</span> orders are signed by a key in this browser until ledger{" "}
+                {live.delegate!.until_ledger}. It can place and cancel orders only, never move money.
+              </span>
+              <button
+                className="small"
+                disabled={locked}
+                onClick={() => act("Turning one-click trading off…", async () => {
+                  await venue.revokeDelegate(account);
+                  return "One-click trading is off.";
+                })}
+              >
+                Turn off
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="muted small">Each order asks your wallet to sign.</span>
+              <button
+                className="small"
+                disabled={locked}
+                onClick={() => act("Turning one-click trading on…", async () => {
+                  const key = await sessionSigner(network, window.localStorage, scope);
+                  const { sequence } = await rpcServer(network).getLatestLedger();
+                  await venue.setDelegate(account, key.address, sequence + SESSION_LEDGERS);
+                  setSession(key);
+                  return "One-click trading is on for about a day: a key kept in this browser signs orders on this account. It can place and cancel orders only, never move money.";
+                })}
+              >
+                One-click trading
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {!halted && (
         <form
           className="order"
           onSubmit={(e) => {
             e.preventDefault();
-            act("Placing market order…", async () => {
-              const p = await venue.openMarket(account, { market, side, notional: toUnits(notional) });
-              return p.queued
-                ? `Order queued: the account is catching up. It fills at the price of tick ${clock(p.activeFrom)}, once that tick is final.`
-                : `Order #${p.order} placed. It fills at the price of tick ${clock(p.activeFrom)}, once that tick is final.`;
+            const what = kind === "market" ? "market" : kind;
+            act(`Placing ${what} order…`, async () => {
+              const o = { market, side, notional: toUnits(notional) };
+              const level = kind === "market" ? undefined : parsePrice(trigger);
+              if (kind !== "market" && level === undefined) throw new Error(`Enter the ${kind} price.`);
+              const b: Brackets = { stopLoss: parsePrice(sl), takeProfit: parsePrice(tp) };
+              let p: Placed;
+              if (kind === "limit") p = await trader.openLimit(account, { ...o, price: level! });
+              else if (kind === "stop") p = await trader.openStop(account, { ...o, price: level! });
+              else p = await trader.openMarket(account, o);
+              const when =
+                kind === "market"
+                  ? `It fills at the price of tick ${clock(p.activeFrom)}, once that tick is final.`
+                  : kind === "limit"
+                    ? `From tick ${clock(p.activeFrom)} it fills at ${px(level!)} once the price reaches it.`
+                    : `From tick ${clock(p.activeFrom)} it fills at the tick price once the price crosses ${px(level!)}.`;
+              if (p.queued) {
+                const skipped = b.stopLoss !== undefined || b.takeProfit !== undefined;
+                return `Order queued: the account is catching up. ${when}${skipped ? " Set the stop loss / take profit once the order shows." : ""}`;
+              }
+              return `Order #${p.order} placed. ${when}${await attachBrackets(p.order, b)}`;
             });
           }}
         >
+          <div className="seg" role="radiogroup" aria-label="Order type">
+            {(["market", "limit", "stop"] as const).map((k) => (
+              <button key={k} type="button" className={kind === k ? "on" : ""} onClick={() => setKind(k)}>
+                {k[0]!.toUpperCase() + k.slice(1)}
+              </button>
+            ))}
+          </div>
           <label>
             Market
             <select value={market} onChange={(e) => setMarket(Number(e.target.value))}>
@@ -217,8 +359,24 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
             Notional
             <input inputMode="decimal" value={notional} onChange={(e) => setNotional(e.target.value)} aria-label="Notional" />
           </label>
+          {kind !== "market" && (
+            <label>
+              {kind === "limit" ? "Limit price" : "Stop price"}
+              <input inputMode="decimal" value={trigger} onChange={(e) => setTrigger(e.target.value)} aria-label="Trigger price" />
+            </label>
+          )}
+          <label>
+            Stop loss
+            <input inputMode="decimal" value={sl} placeholder="optional" onChange={(e) => setSl(e.target.value)} aria-label="Stop loss" />
+          </label>
+          <label>
+            Take profit
+            <input inputMode="decimal" value={tp} placeholder="optional" onChange={(e) => setTp(e.target.value)} aria-label="Take profit" />
+          </label>
           <span className="muted small">margin ≈ {safeMargin(notional, leverage)}</span>
-          <button type="submit" disabled={locked}>Market order</button>
+          <button type="submit" disabled={locked}>
+            {kind === "market" ? "Market order" : kind === "limit" ? "Limit order" : "Stop order"}
+          </button>
         </form>
       )}
 
@@ -228,15 +386,17 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
       ) : (
         <table>
           <thead>
-            <tr><th>#</th><th>Market</th><th>Side</th><th className="num">Notional</th><th className="num">Entry</th><th className="num">Mark</th><th className="num">PnL</th><th /></tr>
+            <tr><th>#</th><th>Market</th><th>Side</th><th className="num">Notional</th><th className="num">Entry</th><th className="num">Mark</th><th className="num">PnL</th><th>SL / TP</th><th /></tr>
           </thead>
           <tbody>
             {s.positions.map((p) => {
               const mark = marks.get(p.market);
               const pnl = mark !== undefined ? positionPnl(p.side, p.notional, p.entry, mark) : undefined;
               const closing = s.orders.some((o) => o.req.tag === "Close" && o.req.values[0] === p.id);
+              const b = liveBrackets(s.orders, p.id);
               return (
-                <tr key={p.id}>
+                <Fragment key={p.id}>
+                <tr>
                   <td>{p.id}</td>
                   <td>{assetLabel(info.markets[p.market]!.asset)}</td>
                   <td className={p.side === Side.Long ? "long" : "short"}>{p.side === Side.Long ? "Long" : "Short"}</td>
@@ -244,6 +404,12 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
                   <td className="num">{price(p.entry, oracle.decimals)}</td>
                   <td className="num">{mark !== undefined ? price(mark, oracle.decimals) : "–"}</td>
                   <td className={`num ${pnl === undefined || pnl === 0n ? "" : pnl > 0n ? "good" : "bad"}`}>{pnl !== undefined ? signed(pnl) : "–"}</td>
+                  <td className="small">
+                    {b ? bracketsText(b.stop_loss, b.take_profit, px) : <span className="muted">none</span>}{" "}
+                    <button className="small link" disabled={locked || halted} onClick={() => setEditing(editing === p.id ? undefined : p.id)}>
+                      {editing === p.id ? "close" : "edit"}
+                    </button>
+                  </td>
                   <td>
                     <button
                       className="small"
@@ -257,6 +423,34 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
                     </button>
                   </td>
                 </tr>
+                {editing === p.id && (
+                  <tr>
+                    <td colSpan={9}>
+                      <BracketsForm
+                        key={b?.id ?? 0}
+                        initial={b ? { sl: b.stop_loss, tp: b.take_profit } : undefined}
+                        format={(v) => formatUnits(v, oracle.decimals)}
+                        disabled={locked}
+                        onSubmit={(stopLoss, takeProfit) => act("Setting stop loss / take profit…", async () => {
+                          const r = await trader.setBrackets(account, p.id, {
+                            stopLoss: parsePrice(stopLoss),
+                            takeProfit: parsePrice(takeProfit),
+                          });
+                          setEditing(undefined);
+                          return r.queued
+                            ? "Stop loss / take profit queued: the account is catching up."
+                            : `Stop loss / take profit #${r.order} active from tick ${clock(r.activeFrom)}; earlier ones end there.`;
+                        })}
+                        onRemove={b ? () => act("Removing stop loss / take profit…", async () => {
+                          await trader.cancel(account, b.id);
+                          setEditing(undefined);
+                          return "Stop loss / take profit removed from the next tick.";
+                        }) : undefined}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
           </tbody>
@@ -268,20 +462,19 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
         <p className="muted">None.</p>
       ) : (
         <table>
-          <thead><tr><th>#</th><th>Order</th><th>Fills at tick</th><th /></tr></thead>
+          <thead><tr><th>#</th><th>Order</th><th>Active from</th><th /></tr></thead>
           <tbody>
             {s.orders.map((o) => (
               <tr key={o.id}>
                 <td>{o.id}</td>
+                <td>{describe(o)}</td>
                 <td>
-                  {o.req.tag === "Open"
-                    ? `${o.req.values[0].side === Side.Long ? "Long" : "Short"} ${assetLabel(info.markets[o.req.values[0].market]!.asset)} ${tokens(o.req.values[0].notional)}`
-                    : `Close position #${o.req.values[0]}`}
+                  {clock(o.active_from)}
+                  {o.cancel_from !== U64_MAX && <span className="muted small"> · ends {clock(o.cancel_from)}</span>}
                 </td>
-                <td>{clock(o.active_from)}</td>
                 <td>
-                  <button className="small" disabled={locked} onClick={() => act("Cancelling…", async () => {
-                    const queued = await venue.cancel(account, o.id);
+                  <button className="small" disabled={locked || o.cancel_from !== U64_MAX} onClick={() => act("Cancelling…", async () => {
+                    const queued = await trader.cancel(account, o.id);
                     return queued ? `Cancel of order #${o.id} queued.` : `Order #${o.id} cancelled from the next tick.`;
                   })}>Cancel</button>
                 </td>
@@ -306,6 +499,55 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
       <span className={`value ${tone ?? ""}`}>{value}</span>
       {hint && <span className="muted small">{hint}</span>}
     </div>
+  );
+}
+
+/** The position's brackets that are not being replaced or cancelled. */
+function liveBrackets(orders: OrderData[], position: number) {
+  for (const o of orders) {
+    if (o.req.tag === "Brackets" && o.req.values[0].position === position && o.cancel_from === U64_MAX) {
+      return { id: o.id, ...o.req.values[0] };
+    }
+  }
+  return undefined;
+}
+
+function bracketsText(sl: bigint | null, tp: bigint | null, px: (v: bigint) => string): string {
+  return [sl !== null ? `SL ${px(sl)}` : "", tp !== null ? `TP ${px(tp)}` : ""].filter(Boolean).join(" · ");
+}
+
+function BracketsForm(props: {
+  initial?: { sl: bigint | null; tp: bigint | null };
+  format: (v: bigint) => string;
+  disabled: boolean;
+  onSubmit: (stopLoss: string, takeProfit: string) => void;
+  onRemove?: () => void;
+}) {
+  const { initial, format } = props;
+  const [sl, setSl] = useState(initial?.sl != null ? format(initial.sl) : "");
+  const [tp, setTp] = useState(initial?.tp != null ? format(initial.tp) : "");
+  return (
+    <form
+      className="order"
+      onSubmit={(e) => {
+        e.preventDefault();
+        props.onSubmit(sl, tp);
+      }}
+    >
+      <label>
+        Stop loss
+        <input inputMode="decimal" value={sl} placeholder="none" onChange={(e) => setSl(e.target.value)} aria-label="Edit stop loss" />
+      </label>
+      <label>
+        Take profit
+        <input inputMode="decimal" value={tp} placeholder="none" onChange={(e) => setTp(e.target.value)} aria-label="Edit take profit" />
+      </label>
+      <button type="submit" disabled={props.disabled}>Save</button>
+      {props.onRemove && (
+        <button type="button" className="small" disabled={props.disabled} onClick={props.onRemove}>Remove</button>
+      )}
+      <span className="muted small">The stop loss fills at the tick price; the take profit at its own price.</span>
+    </form>
   );
 }
 
