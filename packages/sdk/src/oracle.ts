@@ -117,16 +117,20 @@ export class PriceArchive {
     requireSigner(A.name, this.signer);
     // A call that is too big for one transaction (many assets, many ticks)
     // fails; ask for half as many ticks until one fits.
+    // Only the simulation is retried with fewer ticks; a failed or pending
+    // send is reported as it is (resending a pending one could double it).
+    let ticks = 0;
     for (let want = Math.max(1, Math.min(n, MAX_RECORD_TICKS)); ; want = Math.ceil(want / 2)) {
       try {
-        const ticks = await readPlain(this.reader.record({ n: want }));
-        if (ticks === 0) return 0;
-        // Send exactly what the simulation archived.
-        return await writePlain(A, () => this.client.record({ n: ticks }));
+        ticks = await readPlain(this.reader.record({ n: want }));
+        break;
       } catch (e) {
         if (want === 1) throw e;
       }
     }
+    if (ticks === 0) return 0;
+    // Send exactly what the simulation archived.
+    return writePlain(A, () => this.client.record({ n: ticks }));
   }
 
   /** Record until the archive has every tick the feed published, at most `calls` transactions. */
