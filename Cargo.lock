@@ -1294,6 +1294,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mock-program"
+version = "0.1.0"
+dependencies = [
+ "demo-oracle",
+ "prop-challenge",
+ "soroban-sdk",
+ "venue",
+]
+
+[[package]]
 name = "module-lattice"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

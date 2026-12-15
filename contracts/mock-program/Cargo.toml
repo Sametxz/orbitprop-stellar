@@ -1,0 +1,22 @@
+[package]
+name = "mock-program"
+description = "Test-only second program on the venue (a trading competition), to show the venue is program-agnostic."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# rlib only: never built as a WASM, never deployed.
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+venue = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+demo-oracle = { workspace = true }
+prop-challenge = { path = "../prop-challenge" }

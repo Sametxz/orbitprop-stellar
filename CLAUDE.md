@@ -13,7 +13,8 @@ OrbitProp is a transparent prop-trading-challenge platform on Stellar/Soroban (t
 - `contracts/prop-challenge`: first program (products, phases, vault, lifetime payout cap, claim). It opens venue accounts as manager.
 - `contracts/reflector-adapter`: admin-less SEP-40 view of a Reflector feed served only from its append-only archive; `record` is permissionless.
 - `contracts/demo-oracle`: sealed SEP-40 replay series plus `prices_range`. Its series is public, so demo-oracle products keep their payout cap below their fee.
-- Not built yet: a second (mock) program, `apps/cli`.
+- `contracts/mock-program`: test-only second program (a competition, rlib, never deployed) that shows the venue is program-agnostic.
+- Not built yet: `apps/cli`.
 - `packages/sdk` is the only package that imports the generated clients (`packages/contracts`). `apps/web`, `apps/keeper` and `apps/mcp` depend only on the SDK.
 - Core invariant: an account's state is a pure function of (trader intents with their ledger times) + (oracle series). Callers and keepers affect timing only, never outcomes. Property-test it.
 
