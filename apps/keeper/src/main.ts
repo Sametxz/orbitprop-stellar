@@ -70,11 +70,18 @@ async function main() {
       failing = 0;
     } catch (e) {
       console.error(JSON.stringify({ error: String((e as Error).message ?? e) }));
-      // A pass fails as a whole when its RPC does: after a run of them, exit
-      // so that the restart picks an RPC again.
+      // A pass fails as a whole when its RPC does: after a run of them, ask
+      // which RPC to use; exit (and be restarted on it) only if that is
+      // another one, so an outage of every RPC, or a failure that is not the
+      // RPC's, does not restart the keeper over and over.
       if (++failing >= FAILED_PASSES_EXIT && configured.rpcFallbackUrls?.length) {
-        console.error(JSON.stringify({ alert: "rpc", error: `${failing} passes failed on ${network.rpcUrl}; exiting to pick an RPC again` }));
-        process.exit(1);
+        failing = 0;
+        const now = await pickRpc(configured);
+        if (now.rpcUrl !== network.rpcUrl) {
+          console.error(JSON.stringify({ alert: "rpc", error: `passes keep failing on ${network.rpcUrl}; exiting to use ${now.rpcUrl}` }));
+          process.exit(1);
+        }
+        console.error(JSON.stringify({ alert: "rpc", error: `${FAILED_PASSES_EXIT} passes failed; no other RPC serves the network better than ${network.rpcUrl}` }));
       }
     } finally {
       passing = false;
@@ -84,7 +91,7 @@ async function main() {
   clearInterval(watchdog);
 }
 
-/** Failed passes in a row after which the keeper exits to pick an RPC again. */
+/** Failed passes in a row after which the keeper asks which RPC to use (and exits if it is another). */
 const FAILED_PASSES_EXIT = 10;
 
 /** Longest a keeper pass may go without progress before the process exits (env ORBIT_WATCHDOG_SECS). */

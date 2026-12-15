@@ -17,19 +17,20 @@ export function appConfig(): AppConfig {
   return { network, deployment: loadDeployment(network) };
 }
 
-/** Seconds a chosen RPC is reused before the server asks again. */
+/** Milliseconds a chosen RPC is reused (per server instance) before the server asks again. */
 const RPC_PICK_TTL_MS = 60_000;
-let picked: { at: number; network: Network } | undefined;
+let picked: { at: number; name: string; network: Promise<Network> } | undefined;
 
 /**
- * {@link appConfig} with the RPC the page should use: the network's first
- * healthy RPC (see pickRpc), asked at most once a minute.
+ * {@link appConfig} with the RPC the page should use (see pickRpc), asked at
+ * most once a minute; requests arriving meanwhile share one answer. The
+ * browser keeps the RPC it was given until the page is loaded again.
  */
 export async function liveConfig(): Promise<AppConfig> {
   const config = appConfig();
   const now = Date.now();
-  if (!picked || picked.network.name !== config.network.name || now - picked.at > RPC_PICK_TTL_MS) {
-    picked = { at: now, network: await pickRpc(config.network, 3_000) };
+  if (!picked || picked.name !== config.network.name || now - picked.at > RPC_PICK_TTL_MS) {
+    picked = { at: now, name: config.network.name, network: pickRpc(config.network, 3_000) };
   }
-  return { ...config, network: picked.network };
+  return { ...config, network: await picked.network };
 }

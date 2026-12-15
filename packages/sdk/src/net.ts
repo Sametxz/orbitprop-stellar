@@ -87,41 +87,42 @@ export interface Proofs {
   attempts: ProofAttempt[];
 }
 
-/** Ledgers an RPC may trail the most advanced one answering and still be chosen. */
-export const RPC_MAX_LAG_LEDGERS = 5;
-
 /**
- * Index of the RPC to use, given each one's latest ledger (undefined: down
- * or unhealthy): the first in order of preference that is no more than
- * {@link RPC_MAX_LAG_LEDGERS} behind the best. 0 when none answered.
+ * Whether the RPC at `url` can serve `network` now: it reports itself
+ * healthy and serves the network's passphrase (a mainnet or local URL in the
+ * list is never used for testnet).
  */
-export function chooseRpc(latest: Array<number | undefined>): number {
-  const up = latest.filter((l): l is number => l !== undefined);
-  if (up.length === 0) return 0;
-  const best = Math.max(...up);
-  return latest.findIndex((l) => l !== undefined && best - l <= RPC_MAX_LAG_LEDGERS);
+export async function rpcServes(url: string, network: Network, timeoutMs: number): Promise<boolean> {
+  try {
+    const server = new rpc.Server(url, { allowHttp: url.startsWith("http://"), timeout: timeoutMs });
+    const [health, net] = await Promise.all([server.getHealth(), server.getNetwork()]);
+    return health.status === "healthy" && net.passphrase === network.networkPassphrase;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * The network with `rpcUrl` set to the RPC to use now: its own `rpcUrl`
- * unless that one is down, unhealthy or behind and a fallback is not (see
- * {@link chooseRpc}). All are asked at once, each for up to `timeoutMs`.
- * The network as given when it lists no fallbacks.
+ * whenever that one serves it (see {@link rpcServes}), else the first
+ * fallback that does, else its own again. A fallback is chosen only when the
+ * configured RPC fails, never because it reports a later ledger, so a
+ * fallback cannot take over a working primary. All are asked at once (each
+ * for up to `timeoutMs`), but a working primary is not kept waiting for the
+ * others. The network as given when it lists no fallbacks.
  */
-export async function pickRpc(network: Network, timeoutMs = 5_000): Promise<Network> {
+export async function pickRpc(
+  network: Network,
+  timeoutMs = 5_000,
+  serves: (url: string, network: Network, timeoutMs: number) => Promise<boolean> = rpcServes,
+): Promise<Network> {
   const urls = [network.rpcUrl, ...(network.rpcFallbackUrls ?? [])];
   if (urls.length === 1) return network;
-  const latest = await Promise.all(
-    urls.map(async (url) => {
-      try {
-        const h = await new rpc.Server(url, { allowHttp: url.startsWith("http://"), timeout: timeoutMs }).getHealth();
-        return h.status === "healthy" ? h.latestLedger : undefined;
-      } catch {
-        return undefined;
-      }
-    }),
-  );
-  return { ...network, rpcUrl: urls[chooseRpc(latest)]! };
+  const answers = urls.map((url) => serves(url, network, timeoutMs));
+  for (let i = 0; i < urls.length; i++) {
+    if (await answers[i]) return { ...network, rpcUrl: urls[i]! };
+  }
+  return network;
 }
 
 export function rpcServer(network: Network): rpc.Server {

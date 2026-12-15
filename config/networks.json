@@ -7,8 +7,7 @@
   "testnet": {
     "rpcUrl": "https://soroban-testnet.stellar.org",
     "rpcFallbackUrls": [
-      "https://rpc.ankr.com/stellar_testnet_soroban",
-      "https://soroban-rpc.testnet.stellar.gateway.fm"
+      "https://rpc.ankr.com/stellar_testnet_soroban"
     ],
     "networkPassphrase": "Test SDF Network ; September 2015",
     "friendbotUrl": "https://friendbot.stellar.org",
