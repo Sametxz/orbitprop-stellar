@@ -27,7 +27,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseToml } from "./lib/toml.mjs";
@@ -70,15 +70,19 @@ function wasmFromCi(runId) {
     }
   }
   const dir = join(configDir, "ci-wasm", runId);
+  // A fresh download each time (gh refuses to overwrite files).
+  rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   gh(["run", "download", runId, "--name", "release-wasm", "--dir", dir]);
   const lines = readFileSync(join(dir, "wasm-sha256.txt"), "utf8").trim().split("\n");
+  // The artifact keeps the files' path under the repository root.
+  const files = existsSync(join(dir, "venue.wasm")) ? dir : join(dir, "target", "wasm32v1-none", "release");
   for (const line of lines) {
     const [hash, name] = line.trim().split(/\s+\*?/);
-    if (sha256File(join(dir, name)) !== hash) throw new Error(`${name} does not match the hash CI recorded`);
+    if (sha256File(join(files, name)) !== hash) throw new Error(`${name} does not match the hash CI recorded`);
   }
   console.log(`   using the release WASMs of CI run ${runId} (${run.headSha.slice(0, 7)}), hashes checked`);
-  wasmDir = dir;
+  wasmDir = files;
   build = { ciRun: Number(runId), commit: run.headSha, url: run.url };
 }
 const DEPLOYER = `orbit-${NETWORK}-deployer`;
