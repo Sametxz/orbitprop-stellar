@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ensureFunded, isLocalNetwork, Keypair, localDevWallet, type KeyStore, type Network } from "../src/index.js";
+import {
+  ensureFunded,
+  isLocalNetwork,
+  Keypair,
+  localDevWallet,
+  sessionSigner,
+  type KeyStore,
+  type Network,
+} from "../src/index.js";
 
 const memory = (): KeyStore & { data: Map<string, string> } => {
   const data = new Map<string, string>();
@@ -48,4 +56,18 @@ test("isLocalNetwork", () => {
   assert.equal(isLocalNetwork({ ...local, rpcUrl: "http://127.0.0.1:8000/rpc" }), true);
   assert.equal(isLocalNetwork({ ...local, name: "testnet" }), false);
   assert.equal(isLocalNetwork({ ...local, rpcUrl: "not a url" }), false);
+});
+
+test("a session key is kept per scope and reused", async () => {
+  const store = memory();
+  const a = await sessionSigner(local, store, "C1:7", async () => true);
+  const again = await sessionSigner(local, store, "C1:7", async () => true);
+  const other = await sessionSigner(local, store, "C1:8", async () => true);
+  assert.equal(a.address, again.address);
+  assert.notEqual(a.address, other.address);
+  assert.equal(store.data.size, 2);
+  // A missing account is funded first; nothing is saved if that fails.
+  const fresh = memory();
+  await assert.rejects(sessionSigner(local, fresh, "x", async () => false), /has no friendbot/);
+  assert.equal(fresh.data.size, 0);
 });

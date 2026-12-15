@@ -80,3 +80,24 @@ export function localDevWallet(
     },
   };
 }
+
+/**
+ * A key kept in the browser for one-click trading. The owner delegates it,
+ * per account and for a while, to place and cancel orders
+ * (`Venue.setDelegate`); it can never move money. One key per `scope`, funded
+ * by the friendbot whenever its account does not exist, so only for networks
+ * that have one (local, testnet).
+ */
+export async function sessionSigner(
+  network: Network,
+  store: KeyStore,
+  scope: string,
+  exists?: (address: string) => Promise<boolean>,
+): Promise<Signer> {
+  const key = `orbit:session:${network.name}:${scope}`;
+  const saved = store.getItem(key);
+  const kp = saved ? Keypair.fromSecret(saved) : Keypair.random();
+  await ensureFunded(network, kp.publicKey(), exists);
+  if (!saved) store.setItem(key, kp.secret());
+  return keypairSigner(kp, network.networkPassphrase);
+}

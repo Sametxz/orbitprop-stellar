@@ -47,7 +47,19 @@ export const Error = {
   /**
    * Too many intents are waiting; call `advance` first.
    */
-  15 : { message: "QueueFull" }
+  15 : { message: "QueueFull" },
+  /**
+   * A limit, stop or bracket price out of range, or brackets with neither side.
+   */
+  16 : { message: "InvalidPrice" },
+  /**
+   * A stop loss on the wrong side of the take profit.
+   */
+  17 : { message: "BracketsCrossed" },
+  /**
+   * A delegation that ends in the past or too far ahead, or names the owner.
+   */
+  18 : { message: "BadDelegate" }
 }
 
 /**
@@ -115,6 +127,17 @@ export interface TickGapEvent {
 }
 
 /**
+ * A key that may place and cancel orders on an account.
+ */
+export interface Delegate {
+  key: string;
+  /**
+   * Last ledger sequence at which the key may act.
+   */
+  until_ledger: number;
+}
+
+/**
  * An order request.
  */
  export type OrderReq =
@@ -125,7 +148,21 @@ export interface TickGapEvent {
   /**
    * Close the position with this id at market.
    */
-  { tag: "Close"; values: readonly [number] };
+  { tag: "Close"; values: readonly [number] } |
+  /**
+   * Open once the price is at `price` or better; fills at exactly `price`.
+   */
+  { tag: "Limit"; values: readonly [PricedReq] } |
+  /**
+   * Open once the price crosses `price`; fills at the tick price.
+   */
+  { tag: "Stop"; values: readonly [PricedReq] } |
+  /**
+   * Set a position's stop loss (fills at the tick price) and take profit
+   * (fills at its price), replacing earlier brackets from the next tick on.
+   * Cancel the order to remove them.
+   */
+  { tag: "Brackets"; values: readonly [BracketsReq] };
 
 /**
  * A trader intent: an order or the cancel of one.
@@ -160,6 +197,16 @@ export interface Placement {
    */
   order: number;
   queued: boolean;
+}
+
+/**
+ * An entry that waits for a price.
+ */
+export interface PricedReq {
+  market: number;
+  notional: bigint;
+  price: bigint;
+  side: Side;
 }
 
 /**
@@ -224,6 +271,28 @@ export interface AccountView {
   settled: boolean;
   state: AccountState;
   used_margin: bigint;
+}
+
+/**
+ * Stop loss and take profit of a position, or of the position the pending
+ * entry with this id will open. At least one is set.
+ */
+export interface BracketsReq {
+  position: number;
+  stop_loss: bigint | null;
+  take_profit: bigint | null;
+}
+
+/**
+ * Event: DelegateSet
+ */
+export interface DelegateSetEvent {
+  name: "DelegateSet";
+  data: {
+    account: bigint;
+    key?: string;
+    until_ledger?: number;
+  };
 }
 
 /**
@@ -304,7 +373,11 @@ export enum CancelReason {
   /**
    * Enum Case: Halt
    */
-  Halt = 3
+  Halt = 3,
+  /**
+   * The position the order belonged to was closed.
+   */
+  PositionGone = 4
 }
 
 /**
@@ -430,4 +503,14 @@ export interface OrderCancelledEvent {
     tick?: bigint;
   };
 }
-    export type ContractEvent = TickGapEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | IntentRejectedEvent | OrderCancelledEvent;
+
+/**
+ * Event: DelegateRevoked
+ */
+export interface DelegateRevokedEvent {
+  name: "DelegateRevoked";
+  data: {
+    account: bigint;
+  };
+}
+    export type ContractEvent = TickGapEvent | DelegateSetEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | IntentRejectedEvent | OrderCancelledEvent | DelegateRevokedEvent;

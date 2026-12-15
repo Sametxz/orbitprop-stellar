@@ -1,7 +1,9 @@
 // End-to-end check of the SDK against the local network and the contracts
 // from `pnpm deploy:local`. A fresh trader joins Demo Sprint, opens a market
 // position and advances until it fills; the program's evaluation and stage
-// checks are exercised along the way, then the events are read back.
+// checks are exercised along the way. A delegated session key then sets
+// brackets and places and cancels a limit entry; the owner closes the
+// position, which drops the brackets. Last, the events are read back.
 //
 // Run: pnpm --filter @orbitprop/sdk e2e (needs `stellar container start local`
 // and `pnpm deploy:local`).
@@ -18,6 +20,7 @@ import {
   formatUnits,
   fund,
   keypairSigner,
+  rpcServer,
   toUnits,
   type OrbitEvent,
 } from "../../src/index.js";
@@ -83,6 +86,39 @@ async function main() {
   await assert.rejects(program.progress(account), (err: unknown) => err instanceof OrbitError && err.code === "NotFlat");
   assert.equal((await venue.summary(account)).positions, 1);
 
+  // One-click trading: the owner delegates a session key, which then trades
+  // on this account without the owner signing.
+  const session = Keypair.random();
+  await fund(network, session.publicKey());
+  const delegated = new Venue(network, deployment.contracts.venue.id, keypairSigner(session, network.networkPassphrase));
+  await assert.rejects(delegated.openMarket(account, { market: 0, side: Side.Long, notional: 1n }), (err: unknown) => err instanceof OrbitError && err.code === "NotOwner");
+  const { sequence } = await rpcServer(network).getLatestLedger();
+  await venue.setDelegate(account, session.publicKey(), sequence + 1_000);
+  assert.equal((await venue.delegate(account))?.key, session.publicKey());
+
+  const entry = view.state.positions[0]!.entry;
+  const brackets = await delegated.setBrackets(account, order, { stopLoss: entry / 2n, takeProfit: entry * 2n });
+  const limit = await delegated.openLimit(account, { market: 0, side: Side.Long, notional: toUnits("10"), price: entry / 3n });
+  await assert.rejects(delegated.setBrackets(account, order, { stopLoss: entry * 2n, takeProfit: entry / 2n }), (err: unknown) => err instanceof OrbitError && err.code === "BracketsCrossed");
+  let orders = (await venue.view(account)).state.orders.map((o) => o.req.tag);
+  assert.deepEqual(orders.sort(), ["Brackets", "Limit"]);
+  await delegated.cancel(account, limit.order);
+  console.log(`delegate set brackets #${brackets.order} and placed/cancelled limit #${limit.order}`);
+  await venue.revokeDelegate(account);
+  assert.equal(await venue.delegate(account), undefined);
+
+  // The owner closes; the brackets go with the position.
+  await venue.closeMarket(account, order);
+  for (let i = 0; i < 30; i++) {
+    await sleep(2_000);
+    await venue.advance(account);
+    const v = await venue.view(account);
+    if (v.state.positions.length === 0 && v.state.orders.length === 0) break;
+  }
+  const after = await venue.view(account);
+  assert.equal(after.state.positions.length, 0, "close did not fill");
+  assert.equal(after.state.orders.length, 0, "brackets were not dropped with the position");
+
   // Events for this account, read back and decoded.
   const reader = new EventReader(network, deployment);
   const mine: OrbitEvent[] = [];
@@ -93,7 +129,7 @@ async function main() {
     page = await reader.read({ cursor: page.cursor });
   }
   const names = mine.map((e) => e.event.name);
-  for (const n of ["AccountOpened", "Joined", "OrderPlaced", "OrderFilled"]) {
+  for (const n of ["AccountOpened", "Joined", "OrderPlaced", "OrderFilled", "OrderCancelled", "DelegateSet", "DelegateRevoked"]) {
     assert.ok(names.includes(n as never), `missing ${n} in ${names.join(",")}`);
   }
   console.log(`events: ${names.join(", ")}`);

@@ -249,7 +249,7 @@ async function main() {
   console.log("6/7 smoke: join demo_sprint (fee in XLM) and place a market order");
   const account = invoke(program, "join", { trader: deployer, product: productIds.demo_sprint });
   const placed = invoke(venue, "place", {
-    owner: deployer,
+    caller: deployer,
     account,
     req: { Open: { market: 0, side: 0, notional: (100n * TOKEN).toString() } },
   });

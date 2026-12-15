@@ -1,7 +1,7 @@
 import * as gen from "@orbitprop/contracts/venue";
 import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
-import { read, requireSigner, write, type ContractRef } from "./tx.js";
+import { read, readPlain, requireSigner, write, type ContractRef } from "./tx.js";
 
 export { Side, Status, CancelReason, Breach } from "@orbitprop/contracts/venue";
 export type {
@@ -16,6 +16,9 @@ export type {
   IntentReq,
   IntentData,
   Placement,
+  PricedReq,
+  BracketsReq,
+  Delegate,
   ContractEvent as VenueEvent,
 } from "@orbitprop/contracts/venue";
 
@@ -32,6 +35,21 @@ export interface Placed {
   activeFrom: bigint;
   /** The account was behind; a later advance applies the order. */
   queued: boolean;
+}
+
+/** An entry that waits for a price. */
+export interface PricedOrder {
+  market: number;
+  side: gen.Side;
+  notional: bigint;
+  /** Oracle units (14 decimals). */
+  price: bigint;
+}
+
+/** Stop loss and take profit in oracle units; leave one out to not set it. */
+export interface Brackets {
+  stopLoss?: bigint;
+  takeProfit?: bigint;
 }
 
 /**
@@ -92,15 +110,65 @@ export class Venue {
     return this.place(account, { tag: "Close", values: [position] });
   }
 
-  /** Cancel an order from the next tick on. Returns true if the cancel was queued. */
-  cancel(account: bigint, order: number): Promise<boolean> {
-    const owner = requireSigner(C.name, this.signer).address;
-    return write(C, () => this.client.cancel({ owner, account, order }));
+  /**
+   * Open once the price is at `price` or better (at most for a long, at
+   * least for a short). Fills at exactly `price`.
+   */
+  openLimit(account: bigint, o: PricedOrder): Promise<Placed> {
+    return this.place(account, { tag: "Limit", values: [o] });
   }
 
-  private async place(account: bigint, req: gen.OrderReq): Promise<Placed> {
+  /**
+   * Open once the price crosses `price` (at least for a long, at most for a
+   * short). Fills at the tick price.
+   */
+  openStop(account: bigint, o: PricedOrder): Promise<Placed> {
+    return this.place(account, { tag: "Stop", values: [o] });
+  }
+
+  /**
+   * Set the stop loss and take profit of a position, or of the position a
+   * pending entry will open (pass the entry's order id). Replaces earlier
+   * brackets from the next tick on; cancel the returned order to remove them.
+   */
+  setBrackets(account: bigint, position: number, b: Brackets): Promise<Placed> {
+    return this.place(account, {
+      tag: "Brackets",
+      values: [{ position, stop_loss: b.stopLoss ?? null, take_profit: b.takeProfit ?? null }],
+    });
+  }
+
+  /** Cancel an order from the next tick on. Returns true if the cancel was queued. */
+  cancel(account: bigint, order: number): Promise<boolean> {
+    const caller = requireSigner(C.name, this.signer).address;
+    return write(C, () => this.client.cancel({ caller, account, order }));
+  }
+
+  /**
+   * Let `key` place and cancel orders on the account until ledger
+   * `untilLedger` (at most ~30 days ahead). The key can never move money.
+   * Signed by the owner.
+   */
+  setDelegate(account: bigint, key: string, untilLedger: number): Promise<null> {
     const owner = requireSigner(C.name, this.signer).address;
-    const p = await write(C, () => this.client.place({ owner, account, req }));
+    return write(C, () => this.client.set_delegate({ owner, account, key, until_ledger: untilLedger }));
+  }
+
+  /** Remove the account's delegate. Signed by the owner. */
+  revokeDelegate(account: bigint): Promise<null> {
+    const owner = requireSigner(C.name, this.signer).address;
+    return write(C, () => this.client.revoke_delegate({ owner, account }));
+  }
+
+  /** The account's delegate while it may still act. */
+  async delegate(account: bigint): Promise<gen.Delegate | undefined> {
+    return (await readPlain(this.reader.delegate({ account }))) ?? undefined;
+  }
+
+  /** Orders are signed by the owner or by its delegate. */
+  private async place(account: bigint, req: gen.OrderReq): Promise<Placed> {
+    const caller = requireSigner(C.name, this.signer).address;
+    const p = await write(C, () => this.client.place({ caller, account, req }));
     return { order: p.order, activeFrom: p.active_from, queued: p.queued };
   }
 

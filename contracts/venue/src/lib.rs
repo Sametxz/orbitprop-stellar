@@ -7,11 +7,15 @@
 //!
 //! - `open_account`: a manager (a program) opens an account for an owner with
 //!   its risk limits as data.
-//! - `place` / `cancel`: the owner's intents. Each first advances the account
+//! - `place` / `cancel`: the trader's intents: market, limit and stop entries,
+//!   closes and brackets (stop loss / take profit). Each first advances the account
 //!   (settle-on-touch, bounded). If the account then stands at the last final
 //!   tick the intent is applied at once; otherwise it is queued and applied
 //!   by a later advance at exactly that point. Either way the result is the
 //!   same, and intents take effect from the next tick.
+//! - `set_delegate`: the owner lets another key place and cancel orders on
+//!   one account until a ledger (one-click trading, agents). A delegate can
+//!   never move money and cannot change delegation.
 //! - `advance`: anyone may move an account's cursor forward. Callers choose
 //!   only when work happens, never its outcome.
 //! - `view`: the account as of now, computed in memory without writing.
@@ -49,6 +53,8 @@ const INTENT_EVENTS: u32 = 2;
 const RANGE_CHUNK: u32 = 32;
 /// Largest accepted finality lag (one day).
 pub const MAX_FINALITY_LAG: u64 = 86_400;
+/// Longest delegation, in ledgers (about 30 days).
+pub const MAX_DELEGATE_LEDGERS: u32 = 30 * DAY_LEDGERS;
 
 // ---- Oracle interface (SEP-40 shape; `prices_range` is the demo extension) ----
 
@@ -98,6 +104,8 @@ pub enum CancelReason {
     NoPrice = 1,
     Margin = 2,
     Halt = 3,
+    /// The position the order belonged to was closed.
+    PositionGone = 4,
 }
 
 #[contracttype]
@@ -153,6 +161,26 @@ pub struct OpenReq {
     pub notional: i128,
 }
 
+/// An entry that waits for a price.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PricedReq {
+    pub market: u32,
+    pub side: Side,
+    pub notional: i128,
+    pub price: i128,
+}
+
+/// Stop loss and take profit of a position, or of the position the pending
+/// entry with this id will open. At least one is set.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BracketsReq {
+    pub position: u32,
+    pub stop_loss: Option<i128>,
+    pub take_profit: Option<i128>,
+}
+
 /// An order request.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -161,6 +189,23 @@ pub enum OrderReq {
     Open(OpenReq),
     /// Close the position with this id at market.
     Close(u32),
+    /// Open once the price is at `price` or better; fills at exactly `price`.
+    Limit(PricedReq),
+    /// Open once the price crosses `price`; fills at the tick price.
+    Stop(PricedReq),
+    /// Set a position's stop loss (fills at the tick price) and take profit
+    /// (fills at its price), replacing earlier brackets from the next tick on.
+    /// Cancel the order to remove them.
+    Brackets(BracketsReq),
+}
+
+/// A key that may place and cancel orders on an account.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Delegate {
+    pub key: Address,
+    /// Last ledger sequence at which the key may act.
+    pub until_ledger: u32,
 }
 
 /// A trader intent: an order or the cancel of one.
@@ -301,6 +346,12 @@ pub enum Error {
     Math = 14,
     /// Too many intents are waiting; call `advance` first.
     QueueFull = 15,
+    /// A limit, stop or bracket price out of range, or brackets with neither side.
+    InvalidPrice = 16,
+    /// A stop loss on the wrong side of the take profit.
+    BracketsCrossed = 17,
+    /// A delegation that ends in the past or too far ahead, or names the owner.
+    BadDelegate = 18,
 }
 
 impl From<EngineError> for Error {
@@ -318,6 +369,8 @@ impl From<EngineError> for Error {
             EngineError::OrderNotFound => Error::OrderNotFound,
             EngineError::CancelPending => Error::CancelPending,
             EngineError::QueueFull => Error::QueueFull,
+            EngineError::InvalidPrice => Error::InvalidPrice,
+            EngineError::BracketsCrossed => Error::BracketsCrossed,
         }
     }
 }
@@ -404,6 +457,22 @@ pub struct AccountHalted {
     pub breach: Breach,
 }
 
+#[contractevent(topics = ["delegate_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelegateSet {
+    #[topic]
+    pub account: u64,
+    pub key: Address,
+    pub until_ledger: u32,
+}
+
+#[contractevent(topics = ["delegate_revoked"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelegateRevoked {
+    #[topic]
+    pub account: u64,
+}
+
 #[contractevent(topics = ["tick_gap"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TickGap {
@@ -421,6 +490,7 @@ enum DataKey {
     NextAccount,
     Info(u64),
     State(u64),
+    Delegate(u64),
 }
 
 #[contract]
@@ -478,16 +548,17 @@ impl Venue {
         Ok(id)
     }
 
-    /// Place an order. It is checked against the account as of the last final
-    /// tick; if the account is not there yet the order is queued.
+    /// Place an order as the owner or its delegate. It is checked against the
+    /// account as of the last final tick; if the account is not there yet the
+    /// order is queued.
     pub fn place(
         env: Env,
-        owner: Address,
+        caller: Address,
         account: u64,
         req: OrderReq,
     ) -> Result<Placement, Error> {
         let kind = IntentKind::Place(order_kind(&req));
-        let placement = match touch(&env, &owner, account, kind, IntentReq::Place(req.clone()))? {
+        let placement = match touch(&env, &caller, account, kind, IntentReq::Place(req.clone()))? {
             Submitted::Placed { order, active_from } => {
                 OrderPlaced {
                     account,
@@ -512,10 +583,11 @@ impl Venue {
         Ok(placement)
     }
 
-    /// Cancel an order from the next tick on. Returns true if queued.
-    pub fn cancel(env: Env, owner: Address, account: u64, order: u32) -> Result<bool, Error> {
+    /// Cancel an order from the next tick on, as the owner or its delegate.
+    /// Returns true if queued.
+    pub fn cancel(env: Env, caller: Address, account: u64, order: u32) -> Result<bool, Error> {
         let kind = IntentKind::Cancel(order);
-        match touch(&env, &owner, account, kind, IntentReq::Cancel(order))? {
+        match touch(&env, &caller, account, kind, IntentReq::Cancel(order))? {
             Submitted::Cancelled(removed) => {
                 if let Some(e) = removed {
                     publish(&env, account, e);
@@ -525,6 +597,61 @@ impl Venue {
             Submitted::Queued { .. } => Ok(true),
             Submitted::Placed { .. } => Err(Error::Math),
         }
+    }
+
+    /// Let `key` place and cancel orders on the account up to ledger
+    /// `until_ledger`. Replaces an earlier delegate. Only the owner.
+    pub fn set_delegate(
+        env: Env,
+        owner: Address,
+        account: u64,
+        key: Address,
+        until_ledger: u32,
+    ) -> Result<(), Error> {
+        let info = load_info(&env, account)?;
+        if owner != info.owner {
+            return Err(Error::NotOwner);
+        }
+        owner.require_auth();
+        let now = env.ledger().sequence();
+        let latest = now.saturating_add(MAX_DELEGATE_LEDGERS);
+        if key == owner || until_ledger <= now || until_ledger > latest {
+            return Err(Error::BadDelegate);
+        }
+        let key_ = DataKey::Delegate(account);
+        let d = Delegate {
+            key: key.clone(),
+            until_ledger,
+        };
+        env.storage().persistent().set(&key_, &d);
+        let live = (until_ledger - now).min(env.storage().max_ttl());
+        env.storage().persistent().extend_ttl(&key_, live, live);
+        DelegateSet {
+            account,
+            key,
+            until_ledger,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Remove the account's delegate. Only the owner.
+    pub fn revoke_delegate(env: Env, owner: Address, account: u64) -> Result<(), Error> {
+        let info = load_info(&env, account)?;
+        if owner != info.owner {
+            return Err(Error::NotOwner);
+        }
+        owner.require_auth();
+        env.storage()
+            .persistent()
+            .remove(&DataKey::Delegate(account));
+        DelegateRevoked { account }.publish(&env);
+        Ok(())
+    }
+
+    /// The account's delegate while it may still act.
+    pub fn delegate(env: Env, account: u64) -> Option<Delegate> {
+        live_delegate(&env, account)
     }
 
     /// Process final ticks up to `min(until, now - finality_lag)`. Anyone may call it.
@@ -590,12 +717,22 @@ impl Venue {
 
 // ---- Helpers ----
 
-fn authorize(info: &AccountInfo, caller: &Address) -> Result<(), Error> {
-    if *caller != info.owner {
+/// The owner, or the account's delegate while it may act.
+fn authorize(env: &Env, account: u64, info: &AccountInfo, caller: &Address) -> Result<(), Error> {
+    let delegated = || live_delegate(env, account).is_some_and(|d| d.key == *caller);
+    if *caller != info.owner && !delegated() {
         return Err(Error::NotOwner);
     }
     caller.require_auth();
     Ok(())
+}
+
+fn live_delegate(env: &Env, account: u64) -> Option<Delegate> {
+    let d: Delegate = env
+        .storage()
+        .persistent()
+        .get(&DataKey::Delegate(account))?;
+    (env.ledger().sequence() <= d.until_ledger).then_some(d)
 }
 
 /// The account advanced in memory as far as one call allows, with its equity
@@ -652,13 +789,13 @@ fn run(
 /// then submit the intent as of the last final tick. Saves the state.
 fn touch(
     env: &Env,
-    owner: &Address,
+    caller: &Address,
     account: u64,
     kind: IntentKind,
     req: IntentReq,
 ) -> Result<Submitted, Error> {
     let info = load_info(env, account)?;
-    authorize(&info, owner)?;
+    authorize(env, account, &info, caller)?;
     let config = config_of(&info)?;
     let mut acc = load_state(env, account)?;
     let now = env.ledger().timestamp();
@@ -688,6 +825,23 @@ fn order_kind(req: &OrderReq) -> OrderKind {
         OrderReq::Close(position) => OrderKind::Close {
             position: *position,
         },
+        OrderReq::Limit(o) => OrderKind::Limit {
+            market: o.market,
+            side: o.side.into(),
+            notional: o.notional,
+            price: o.price,
+        },
+        OrderReq::Stop(o) => OrderKind::Stop {
+            market: o.market,
+            side: o.side.into(),
+            notional: o.notional,
+            price: o.price,
+        },
+        OrderReq::Brackets(b) => OrderKind::Brackets {
+            position: b.position,
+            stop_loss: b.stop_loss,
+            take_profit: b.take_profit,
+        },
     }
 }
 
@@ -703,6 +857,37 @@ fn order_req(kind: &OrderKind) -> OrderReq {
             notional,
         }),
         OrderKind::Close { position } => OrderReq::Close(position),
+        OrderKind::Limit {
+            market,
+            side,
+            notional,
+            price,
+        } => OrderReq::Limit(PricedReq {
+            market,
+            side: side.into(),
+            notional,
+            price,
+        }),
+        OrderKind::Stop {
+            market,
+            side,
+            notional,
+            price,
+        } => OrderReq::Stop(PricedReq {
+            market,
+            side: side.into(),
+            notional,
+            price,
+        }),
+        OrderKind::Brackets {
+            position,
+            stop_loss,
+            take_profit,
+        } => OrderReq::Brackets(BracketsReq {
+            position,
+            stop_loss,
+            take_profit,
+        }),
     }
 }
 
@@ -1035,6 +1220,7 @@ impl From<CoreCancel> for CancelReason {
             CoreCancel::NoPrice => CancelReason::NoPrice,
             CoreCancel::Margin => CancelReason::Margin,
             CoreCancel::Halt => CancelReason::Halt,
+            CoreCancel::PositionGone => CancelReason::PositionGone,
         }
     }
 }

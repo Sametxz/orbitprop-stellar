@@ -621,3 +621,235 @@ fn finality_lag_is_bounded() {
         Err(Ok(Error::InvalidConfig))
     );
 }
+
+fn priced(market: u32, side: Side, tokens: i128, price: i128) -> PricedReq {
+    PricedReq {
+        market,
+        side,
+        notional: tokens * TOKEN,
+        price,
+    }
+}
+
+#[test]
+fn stop_entry_with_brackets_and_limit_entry() {
+    // BTC rises 1 % per tick, ETH falls 1 % per tick.
+    let btc = path(100, 100, 300);
+    let eth = path(100, -100, 300);
+    let s = Setup::new(&btc, &eth);
+    let id = s.open();
+    let c = s.client();
+    let k0 = ((START_TIME - s.t0) / RES) as usize;
+    let tick = |k: usize| START_TIME + k as u64 * RES;
+
+    // A BTC stop entry two ticks up, with a take profit just above the
+    // price three ticks after that, set while the entry is still pending.
+    let p = c.place(
+        &s.owner,
+        &id,
+        &OrderReq::Stop(priced(0, Side::Long, 100, btc[k0 + 2])),
+    );
+    let tp = btc[k0 + 5] + 1;
+    c.place(
+        &s.owner,
+        &id,
+        &OrderReq::Brackets(BracketsReq {
+            position: p.order,
+            stop_loss: Some(btc[k0] / 2),
+            take_profit: Some(tp),
+        }),
+    );
+    // An ETH limit entry just below the price two ticks down.
+    let px = eth[k0 + 2] - 1;
+    c.place(
+        &s.owner,
+        &id,
+        &OrderReq::Limit(priced(1, Side::Long, 100, px)),
+    );
+    // Invalid requests fail at once.
+    assert_eq!(
+        c.try_place(
+            &s.owner,
+            &id,
+            &OrderReq::Limit(priced(1, Side::Long, 100, 0))
+        ),
+        Err(Ok(Error::InvalidPrice))
+    );
+    assert_eq!(
+        c.try_place(
+            &s.owner,
+            &id,
+            &OrderReq::Brackets(BracketsReq {
+                position: p.order,
+                stop_loss: Some(btc[k0] * 2),
+                take_profit: Some(btc[k0]),
+            })
+        ),
+        Err(Ok(Error::BracketsCrossed))
+    );
+
+    s.at(tick(8));
+    c.advance(&id, &u64::MAX);
+    let fee = 450_000; // 0.045 % of 100 tokens
+    let fill = |order, position, market, price, tick, realized| OrderFilled {
+        account: id,
+        order,
+        position,
+        market,
+        side: Side::Long,
+        notional: 100 * TOKEN,
+        price,
+        tick,
+        fee,
+        realized,
+        closing: realized != 0,
+    };
+    let entry = btc[k0 + 2];
+    let gain = orbit_core::pnl::pnl(CoreSide::Long, 100 * TOKEN, entry, tp).unwrap();
+    let expected = [
+        // The stop fills at the tick price once reached.
+        fill(1, 1, 0, entry, tick(2), 0),
+        // The limit fills at its price at the first tick below it.
+        fill(3, 3, 1, px, tick(3), 0),
+        // The take profit fills at its price, below the tick price.
+        fill(2, 1, 0, tp, tick(6), gain),
+    ];
+    let events = s.env.events().all();
+    let filled: std::vec::Vec<_> = events
+        .events()
+        .iter()
+        .filter(|e| expected.iter().any(|f| f.to_xdr(&s.env, &s.venue) == **e))
+        .collect();
+    assert_eq!(filled.len(), 3);
+    for (e, f) in filled.iter().zip(&expected) {
+        assert_eq!(**e, f.to_xdr(&s.env, &s.venue));
+    }
+    assert!(tp < btc[k0 + 6]);
+    let st = c.state(&id);
+    assert_eq!(st.positions.len(), 1);
+    assert_eq!(st.orders.len(), 0);
+}
+
+#[test]
+fn delegates_trade_until_their_ledger() {
+    let s = Setup::new(&flat(300), &flat(300));
+    let id = s.open();
+    let c = s.client();
+    let key = Address::generate(&s.env);
+    let stranger = Address::generate(&s.env);
+    s.env.ledger().set_sequence_number(100);
+
+    assert_eq!(
+        c.try_place(&key, &id, &long_btc(1)),
+        Err(Ok(Error::NotOwner))
+    );
+    // Only the owner delegates, to another key, for a bounded time.
+    assert_eq!(
+        c.try_set_delegate(&stranger, &id, &key, &200),
+        Err(Ok(Error::NotOwner))
+    );
+    for bad in [100, 101 + MAX_DELEGATE_LEDGERS] {
+        assert_eq!(
+            c.try_set_delegate(&s.owner, &id, &key, &bad),
+            Err(Ok(Error::BadDelegate))
+        );
+    }
+    assert_eq!(
+        c.try_set_delegate(&s.owner, &id, &s.owner, &200),
+        Err(Ok(Error::BadDelegate))
+    );
+    c.set_delegate(&s.owner, &id, &key, &200);
+    assert_eq!(s.env.auths()[0].0, s.owner);
+    assert_eq!(
+        c.delegate(&id),
+        Some(Delegate {
+            key: key.clone(),
+            until_ledger: 200
+        })
+    );
+
+    // The delegate signs its own orders and cancels.
+    let p = c.place(&key, &id, &long_btc(1));
+    assert_eq!(s.env.auths()[0].0, key);
+    c.cancel(&key, &id, &p.order);
+    // A delegate cannot delegate.
+    assert_eq!(
+        c.try_set_delegate(&key, &id, &stranger, &200),
+        Err(Ok(Error::NotOwner))
+    );
+
+    // Past its ledger it is refused.
+    s.env.ledger().set_sequence_number(201);
+    assert_eq!(c.delegate(&id), None);
+    assert_eq!(
+        c.try_place(&key, &id, &long_btc(1)),
+        Err(Ok(Error::NotOwner))
+    );
+    // Revoking ends it at once.
+    c.set_delegate(&s.owner, &id, &key, &300);
+    c.place(&key, &id, &long_btc(1));
+    c.revoke_delegate(&s.owner, &id);
+    assert_eq!(
+        c.try_place(&key, &id, &long_btc(1)),
+        Err(Ok(Error::NotOwner))
+    );
+    // The owner still trades.
+    c.place(&s.owner, &id, &long_btc(1));
+}
+
+/// CPU of one full `advance` with the release WASM, metered like the network.
+/// Needs `stellar contract build` first, so it is ignored by default; CI runs
+/// it right after the build (`cargo test -p venue -- --ignored`).
+#[test]
+#[ignore]
+fn wasm_advance_fits_the_cpu_budget() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/wasm32v1-none/release/venue.wasm"
+    );
+    let wasm = std::fs::read(file).expect("build the contracts first: stellar contract build");
+    let mut s = Setup::new(&path(100, 1, 1_000), &path(100, -1, 1_000));
+    s.venue = s.env.register(wasm.as_slice(), ());
+    let id = s.open();
+    let c = s.client();
+    // Worst realistic load: every position slot open, each with brackets
+    // that never trigger, walked tick by tick for MAX_TICKS ticks.
+    for i in 0..5u32 {
+        c.place(
+            &s.owner,
+            &id,
+            &OrderReq::Open(OpenReq {
+                market: i % 2,
+                side: if i % 2 == 0 { Side::Long } else { Side::Short },
+                notional: 100 * TOKEN,
+            }),
+        );
+    }
+    s.at(START_TIME + RES);
+    for position in 1..=5u32 {
+        let (sl, tp) = if position % 2 == 1 {
+            (P, 1_000 * P)
+        } else {
+            (1_000 * P, P)
+        };
+        c.place(
+            &s.owner,
+            &id,
+            &OrderReq::Brackets(BracketsReq {
+                position,
+                stop_loss: Some(sl),
+                take_profit: Some(tp),
+            }),
+        );
+    }
+    let st = c.state(&id);
+    assert_eq!((st.positions.len(), st.orders.len()), (5, 5));
+    s.at(START_TIME + 2 * RES + u64::from(MAX_TICKS) * RES);
+    s.env.cost_estimate().budget().reset_unlimited();
+    let r = c.advance(&id, &u64::MAX);
+    assert_eq!((r.ticks, r.more), (MAX_TICKS, true));
+    let cpu = s.env.cost_estimate().budget().cpu_instruction_cost();
+    std::println!("advance of {MAX_TICKS} ticks: {cpu} CPU instructions");
+    // One call stays under a quarter of the 400M per-transaction limit.
+    assert!(cpu < 100_000_000, "{cpu}");
+}
