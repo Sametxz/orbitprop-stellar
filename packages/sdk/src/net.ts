@@ -11,18 +11,35 @@ export interface Network {
 }
 
 /** The parts of deployments/<network>.json the SDK uses. */
+/** A GitHub Actions run that built release WASMs and recorded their hashes. */
+export interface CiBuild {
+  ciRun: number;
+  commit: string;
+  url: string;
+}
+
 export interface Deployment {
   network: string;
   networkPassphrase: string;
   /** First ledger worth scanning for events. */
   startLedger?: number;
   /** The CI run whose release WASMs were deployed, when they were. */
-  build?: { ciRun: number; commit: string; url: string };
+  /** The CI run that built every contract, when one did. */
+  build?: CiBuild;
   contracts: {
     demo_oracle?: { id: string; wasmSha256?: string };
     reflector_adapter?: { id: string; source: string; wasmSha256?: string };
     venue: { id: string; wasmSha256?: string };
-    prop_challenge: { id: string; token: string; products: Record<string, number>; wasmSha256?: string };
+    prop_challenge: {
+      id: string;
+      token: string;
+      products: Record<string, number>;
+      wasmSha256?: string;
+      /** The CI run that built this contract, when only it was redeployed. */
+      build?: CiBuild;
+      /** The program it replaced; challenges bought there stay there. */
+      replaces?: string;
+    };
   };
 }
 

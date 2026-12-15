@@ -112,6 +112,15 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
             from commit <span className="mono">{deployment.build.commit.slice(0, 7)}</span>, which records their hashes
             (and, for a public repository, signs their build provenance).
           </p>
+        ) : deployment.contracts.prop_challenge.build ? (
+          <p className="muted small">
+            <span className="mono">prop_challenge</span> was built by CI run{" "}
+            <a href={deployment.contracts.prop_challenge.build.url} target="_blank" rel="noreferrer">
+              {deployment.contracts.prop_challenge.build.ciRun}
+            </a>{" "}
+            from commit <span className="mono">{deployment.contracts.prop_challenge.build.commit.slice(0, 7)}</span>,
+            which records its hash; the other contracts were built on the deployer&apos;s machine.
+          </p>
         ) : (
           <p className="muted small">These WASMs were built on the deployer&apos;s machine, not by CI.</p>
         )}
