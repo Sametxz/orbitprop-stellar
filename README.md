@@ -24,7 +24,14 @@ contracts are already on testnet.
 pnpm i
 pnpm demo                 # ~1.5 min: a fresh friendbot key buys a sprint challenge and trades a full loop on testnet
 pnpm demo -- --standard   # adds the Reflector-priced product (5-minute ticks, about 10 more minutes)
+pnpm showcase             # ~15 min: a sprint challenge from purchase to an on-chain payout
 ```
+
+`pnpm showcase` takes a fresh key through phase 1, phase 2 and a funded
+account to a claim. It trades with foresight: the demo oracle's series is
+public by design, and the script recomputes it (after checking it against
+the prices on chain). That is why sprint is practice: its payout cap (8 XLM)
+is below its fee (10 XLM).
 
 `pnpm demo` buys a challenge, opens a market order, sets a stop loss and
 take profit, rests a limit order and cancels it, closes, and evaluates the
@@ -69,6 +76,12 @@ One `pnpm demo` run (15 Dec 2026):
 - stop loss and take profit: [`3ba5ec817f…`](https://stellar.expert/explorer/testnet/tx/3ba5ec817fef347c37f3f8a44dc6d57812eba7738f0bfcc7f9084b63ac540e86)
 - limit order, then its cancel: [`eccdd1bf41…`](https://stellar.expert/explorer/testnet/tx/eccdd1bf415cbec231e85d156350cbff757eeae28726860993643a87083149fc), [`2a1510c168…`](https://stellar.expert/explorer/testnet/tx/2a1510c168b536ab367bb248b09571e196afd46c691505b9a779d9b8962d9426)
 - close: [`fa4072c256…`](https://stellar.expert/explorer/testnet/tx/fa4072c256af6e42304bf277130a199aa3946855e94feb2b638102d9c91b39a5), filled by the keeper: [`e838f8a766…`](https://stellar.expert/explorer/testnet/tx/e838f8a76618477fae01ca61db95a4dac0e43ec9d3eb8656ebd8ab4ae47afd1a)
+
+One `pnpm showcase` run (15 Dec 2026, 13 minutes), the first payout:
+- join: [`2e14361c5c…`](https://stellar.expert/explorer/testnet/tx/2e14361c5c3ba1f16a87e577494d13fce138a97b9de8e89db27c64016da6a4b9); phase 1 trade [`74e76e6515…`](https://stellar.expert/explorer/testnet/tx/74e76e6515058e37b5a02478d4feb81be9f84717f77a37931dd78d8c76f890a2) and close [`0964200d54…`](https://stellar.expert/explorer/testnet/tx/0964200d54f9fae4febc6ac6875dcae359828a224627c58bb588f17f4845bf9b)
+- progress to phase 2: [`8957e8ec80…`](https://stellar.expert/explorer/testnet/tx/8957e8ec80250e7aa5acf415aa4bbc482578fb46a1b31fd8303414ffde9daab5); to funded: [`c178ec7224…`](https://stellar.expert/explorer/testnet/tx/c178ec72244ef8fa83be87ca0b5b7676302d8e77a8a23fba6fa14abf6f0438f1)
+- claim, 8 XLM paid from the vault: [`8e3833125a…`](https://stellar.expert/explorer/testnet/tx/8e3833125af16503382ca73d891627a0a3bfeeca244cf85c6c12563d54b13fa3)
+- The SDK verifier finds both accounts (7 and 8) clean: 4 fills each, every one at its rule's price.
 
 Security model and known limits: [SECURITY.md](SECURITY.md).
 

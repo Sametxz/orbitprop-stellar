@@ -30,6 +30,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ASSETS, DECIMALS, RESOLUTION, syntheticSeries } from "./lib/series.mjs";
 import { parseToml } from "./lib/toml.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -87,9 +88,6 @@ function wasmFromCi(runId) {
 }
 const DEPLOYER = `orbit-${NETWORK}-deployer`;
 
-const RESOLUTION = 10;
-const DECIMALS = 14;
-const TICKS = 720; // 2 hours of 10 s ticks; the oracle plays it back and forth
 const CHUNK = 200;
 const TOKEN = 10n ** 7n;
 /** XLM the deployer puts in the program's vault (payout reserves come from it). */
@@ -129,23 +127,6 @@ function invoke(id, fn, params, { send = "yes", source = DEPLOYER } = {}) {
   }
   const out = stellar(args, { quiet: true });
   return out ? JSON.parse(out) : null;
-}
-
-/** Seeded random walk, scaled to DECIMALS. Deterministic for a given seed. */
-function syntheticSeries(start, seed) {
-  let s = BigInt(seed);
-  const next = () => {
-    s = (s * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
-    return Number(s >> 33n) / 2 ** 31; // [0, 1)
-  };
-  const scale = 10n ** BigInt(DECIMALS);
-  let px = start;
-  const out = [];
-  for (let i = 0; i < TICKS; i++) {
-    px *= 1 + (next() - 0.5) * 0.004; // up to +/-0.2 % per tick
-    out.push(((BigInt(Math.round(px * 1e6)) * scale) / 1_000_000n).toString());
-  }
-  return out;
 }
 
 function sha256File(path) {
@@ -420,8 +401,7 @@ async function main() {
     ],
     { quiet: true },
   );
-  const assets = { BTC: [100_000, 1], ETH: [3_000, 2], XLM: [0.2, 3] };
-  for (const [sym, [start, seed]] of Object.entries(assets)) {
+  for (const [sym, [start, seed]] of Object.entries(ASSETS)) {
     const series = syntheticSeries(start, seed);
     for (let c = 0; c * CHUNK < series.length; c++) {
       invoke(oracle, "load", {
