@@ -23,6 +23,8 @@ export interface EventPage {
   /** Chain time: close time of the latest ledger, unix seconds. */
   latestTime: number;
   oldestLedger: number;
+  /** Events the RPC returned, before decoding (0: nothing more to read). */
+  raw: number;
 }
 
 
@@ -43,16 +45,28 @@ export class EventReader {
   }
 
   /** One page, from `startLedger` or after `cursor`. */
-  async read(from: { startLedger: number } | { cursor: string }, limit = 200): Promise<EventPage> {
-    const filters: rpc.Api.EventFilter[] = [
+  async read(
+    from: { startLedger: number } | { cursor: string },
+    limit = 200,
+    filters: rpc.Api.EventFilter[] = this.defaultFilters(),
+  ): Promise<EventPage> {
+    const res = await this.server.getEvents(
+      "cursor" in from ? { filters, cursor: from.cursor, limit } : { filters, startLedger: from.startLedger, limit },
+    );
+    return this.page(res);
+  }
+
+  /** Venue and program events. */
+  private defaultFilters(): rpc.Api.EventFilter[] {
+    return [
       {
         type: "contract",
         contractIds: [this.deployment.contracts.venue.id, this.deployment.contracts.prop_challenge.id],
       },
     ];
-    const res = await this.server.getEvents(
-      "cursor" in from ? { filters, cursor: from.cursor, limit } : { filters, startLedger: from.startLedger, limit },
-    );
+  }
+
+  private page(res: rpc.Api.GetEventsResponse): EventPage {
     const events: OrbitEvent[] = [];
     for (const e of res.events) {
       if (e.inSuccessfulContractCall === false) continue;
@@ -72,6 +86,7 @@ export class EventReader {
       latestLedger: res.latestLedger,
       latestTime: Number(res.latestLedgerCloseTime),
       oldestLedger: res.oldestLedger,
+      raw: res.events.length,
     };
   }
 

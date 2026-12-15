@@ -11,6 +11,7 @@ import {
   dailyFloor,
   formatUnits,
   freshness,
+  PriceArchive,
   positionPnl,
   rpcServer,
   sessionSigner,
@@ -187,26 +188,43 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
   // When the keeper falls behind, this page writes the account's ticks itself
   // with a key that signs without prompts (a guest key, or the one-click
   // session key). The outcome is the same whoever advances; only timing changes.
-  const fresh = live && info ? freshness(live.view, live.stored, info.resolution) : undefined;
+  const fresh = live && info ? freshness(live.view, live.stored, info.resolution, info.finality_lag) : undefined;
+  const archiveId = deployment.contracts.reflector_adapter?.id;
+  const archived = !!info && info.oracle === archiveId;
   const helper = useMemo(
     () => (signer.silent ? venue : session ? new Venue(network, deployment.contracts.venue.id, session) : undefined),
     [signer, venue, session, network, deployment],
   );
   const lastSelfAdvance = useRef(0);
   const selfAdvancing = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  /**
+   * Bring the account up to date: archive the feed's newest ticks first when
+   * the account is priced through the Reflector archive and it is behind,
+   * then advance. A wallet that prompts gets one call of each.
+   */
   const advanceNow = useCallback(
-    async (by: Venue) => {
+    async (by: Venue, calls = SELF_ADVANCE_CALLS) => {
+      if (archived && archiveId && by.signer && fresh?.level === "feed") {
+        await new PriceArchive(network, archiveId, by.signer).catchUp(calls);
+      }
       let ticks = 0;
-      for (let i = 0; i < SELF_ADVANCE_CALLS; i++) {
+      for (let i = 0; i < calls; i++) {
         const r = await by.advance(account);
         if (!r) break;
         ticks += r.ticks;
         if (!r.more) break;
       }
-      await refresh();
+      if (mounted.current) await refresh();
       return ticks;
     },
-    [account, refresh],
+    [account, refresh, archived, archiveId, network, fresh?.level],
   );
   useEffect(() => {
     if (!helper || !fresh || fresh.level === "ok" || locked) return;
@@ -215,8 +233,10 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
     selfAdvancing.current = true;
     lastSelfAdvance.current = Date.now();
     advanceNow(helper)
-      .then((ticks) => ticks > 0 && setNotice(`The keeper was behind, so this page wrote ${ticks} tick(s) on chain.`))
-      .catch((e) => setLoadError(errorText(e)))
+      .then((ticks) => {
+        if (mounted.current && ticks > 0) setNotice(`The keeper was behind, so this page wrote ${ticks} tick(s) on chain.`);
+      })
+      .catch((e) => mounted.current && setLoadError(errorText(e)))
       .finally(() => (selfAdvancing.current = false));
   }, [helper, fresh?.level, locked, advanceNow]);
 
@@ -292,14 +312,16 @@ export function AccountPanel(props: { network: Network; deployment: Deployment; 
         <p className="warning" role="status">
           {fresh.level === "stale"
             ? "This account is too far behind to show in one call: what you see stops short of the latest prices, and new orders queue until it is advanced."
-            : `Nobody has written this account's ticks on chain for ${fresh.chainBehind.toString()}s (the keeper may be down). What you see is still exact.`}{" "}
+            : fresh.level === "feed"
+              ? `The price source is ${fresh.feedBehind.toString()}s behind${archived ? " (nobody has archived Reflector's latest ticks)" : ""}: new orders queue until it catches up.`
+              : `Nobody has written this account's ticks on chain for ${fresh.chainBehind.toString()}s (the keeper may be down). What you see is still exact.`}{" "}
           {helper ? (
             "This page advances it for you."
           ) : (
             <button
               className="link"
               disabled={locked}
-              onClick={() => act("Advancing…", async () => `Advanced ${await advanceNow(venue)} tick(s).`)}
+              onClick={() => act("Advancing…", async () => `Advanced ${await advanceNow(venue, signer.silent ? SELF_ADVANCE_CALLS : 1)} tick(s).`)}
             >
               Advance now
             </button>

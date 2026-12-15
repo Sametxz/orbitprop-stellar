@@ -7,8 +7,10 @@ import {
   isTestNetwork,
   verifyAccount,
   verifyContracts,
+  verifyLinks,
   type AccountAudit,
   type ContractCheck,
+  type LinkCheck,
   type Deployment,
   type Network,
   type ProductEntry,
@@ -18,12 +20,13 @@ import { clock, errorText, price, signed, tokens } from "@/lib/format";
 /** What each contract may do, in plain words; the function lists below back it up. */
 const ROLES: Record<string, string> = {
   venue:
-    "Trading core. No admin and no upgrade function: nobody can change its code or an account's rules after opening. Advancing is permissionless; only the owner or a delegate places orders, and a delegate can never move money.",
+    "Trading core. No admin and no upgrade function: nobody can change its code or an account's rules after opening. Advancing is permissionless. Only the owner or a delegate places and cancels orders; a delegate cannot claim, withdraw or move funds.",
   prop_challenge:
-    "The challenge program. Its admin can add products (frozen once sold), switch them on or off, fund the vault and withdraw free funds only; reserved payouts cannot be withdrawn.",
-  demo_oracle: "Replay oracle for the demo product: a series loaded once and sealed (see series_hash).",
+    "The challenge program. No upgrade function. Its admin adds products and may change one (including its oracle) until the first is sold, switches products on or off, and withdraws free vault funds only; funds reserved for payouts cannot be withdrawn. Anyone may fund the vault.",
+  demo_oracle:
+    "Replay oracle for the demo product: a synthetic series loaded once, then sealed. Sealed means no admin is left (see the checks below).",
   reflector_adapter:
-    "Wraps Reflector's public price feed and archives its ticks. Anyone may archive a tick, once; an archived price can never change.",
+    "Serves Reflector's public price feed from its own append-only archive. Anyone may extend the archive with ticks Reflector has published; an archived price never changes, and a tick Reflector never published is a gap for everyone. The venue processes no tick past the archive.",
 };
 
 const explorer = (network: Network, id: string) =>
@@ -32,6 +35,7 @@ const explorer = (network: Network, id: string) =>
 export function Verify({ network, deployment }: { network: Network; deployment: Deployment }) {
   const [contracts, setContracts] = useState<ContractCheck[]>();
   const [products, setProducts] = useState<ProductEntry[]>();
+  const [links, setLinks] = useState<LinkCheck[]>();
   const [error, setError] = useState<string>();
   const [account, setAccount] = useState("");
   const [audit, setAudit] = useState<AccountAudit>();
@@ -40,6 +44,7 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
 
   useEffect(() => {
     verifyContracts(network, deployment).then(setContracts, (e) => setError(errorText(e)));
+    verifyLinks(network, deployment).then(setLinks, (e) => setError(errorText(e)));
     new PropChallenge(network, deployment.contracts.prop_challenge.id).products().then(setProducts, (e) => setError(errorText(e)));
   }, [network, deployment]);
 
@@ -79,7 +84,9 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
           <p className="muted">
             Everything below is read by your browser straight from the Stellar RPC ({network.rpcUrl}). This app
             only tells it which contract ids to look at; they are also in <code>deployments/{network.name}.json</code>{" "}
-            in the repository.
+            in the repository. You still trust that file, this page&apos;s code and the RPC; to rule them out, run
+            the same checks from the SDK (<code>verifyContracts</code>, <code>verifyLinks</code>,{" "}
+            <code>verifyAccount</code>) against an RPC of your choice.
           </p>
         </div>
         <div className="net">
@@ -102,7 +109,9 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
             <div className="row">
               <h3>
                 {c.name}{" "}
-                <span className={c.matches ? "pill good" : "pill bad"}>{c.matches ? "hash matches" : "hash differs"}</span>
+                <span className={c.matches ? "pill good" : "pill bad"}>
+                  {c.matches ? "hash matches" : c.expected ? "hash differs" : c.error ? "unreadable" : "no recorded hash"}
+                </span>
               </h3>
               {explorer(network, c.id) ? (
                 <a href={explorer(network, c.id)} target="_blank" rel="noreferrer" className="mono small">
@@ -127,6 +136,19 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
       </section>
 
       <section className="panel">
+        <h2>How they are wired</h2>
+        {!links && !error && <p className="muted">Reading links between contracts…</p>}
+        <ul>
+          {links?.map((l) => (
+            <li key={l.what}>
+              <span className={l.ok ? "pill good" : "pill bad"}>{l.ok ? "ok" : "check"}</span> {l.what}:{" "}
+              <span className="mono small">{l.detail}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="panel">
         <h2>Price sources</h2>
         {!products && !error && <p className="muted">Reading products…</p>}
         <ul>
@@ -139,7 +161,9 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
         </ul>
         {deployment.contracts.reflector_adapter && (
           <p className="muted small">
-            The adapter reads the Reflector feed <span className="mono">{deployment.contracts.reflector_adapter.source}</span>.
+            The adapter archives the Reflector feed{" "}
+            <span className="mono">{deployment.contracts.reflector_adapter.source}</span>. Its prices are what
+            Reflector&apos;s operators publish: OrbitProp cannot change them, but it does not check them either.
           </p>
         )}
       </section>
@@ -147,10 +171,12 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
       <section className="panel">
         <h2>Check an account</h2>
         <p className="muted small">
-          Reads the account&apos;s events and checks every fill against the oracle: market, stop and stop-loss fills at
-          the tick price; limit and take-profit fills at their own price, never better for the trader than the tick;
-          never before the order was active; the product&apos;s fee; a close realizes exactly the PnL from its entry;
-          and the balance on chain equals the start plus realized PnL minus fees.
+          Reads the account&apos;s events and replays the engine&apos;s fill rules against the oracle: each fill matches
+          its order (market, side, size); market, close, stop and stop-loss fills at the tick price; limit and
+          take-profit fills at their own price, once the tick price reaches it; no earlier tick since the order was
+          active would have filled it; the product&apos;s fee; a close realizes exactly the PnL from its entry; and the
+          balance on chain equals the start plus realized PnL minus fees. It does not re-check margin or the daily
+          and trailing limits; checks it could not make are listed as not verified.
         </p>
         <form onSubmit={check} className="row">
           <label>
@@ -173,15 +199,18 @@ export function Verify({ network, deployment }: { network: Network; deployment: 
 
 function AuditView({ audit }: { audit: AccountAudit }) {
   const ok = audit.problems.length === 0;
+  const full = ok && audit.unverified.length === 0;
   return (
     <>
       <p className={ok ? "notice" : "error"} role="status">
-        {ok
-          ? `All ${audit.fills.length} fill(s) of account #${audit.account} follow the rules.`
-          : `${audit.problems.length} problem(s) found.`}{" "}
-        {audit.complete && audit.expectedBalance !== undefined
-          ? `Balance ${tokens(audit.balance)} on chain = start + realized − fees (${tokens(audit.expectedBalance)}).`
-          : "Some events are older than the RPC keeps, so the balance was not reconciled."}
+        {!ok
+          ? `${audit.problems.length} problem(s) found in account #${audit.account}.`
+          : full
+            ? `All ${audit.fills.length} fill(s) of account #${audit.account} follow the rules.`
+            : `No rule broken in the ${audit.fills.length} fill(s) of account #${audit.account}, but ${audit.unverified.length} check(s) could not be made.`}{" "}
+        {audit.complete && audit.expectedBalance !== undefined && audit.expectedBalance === audit.balance
+          ? `Balance ${tokens(audit.balance)} on chain = start + realized − fees.`
+          : ""}
       </p>
       {!ok && (
         <ul className="error">
@@ -189,6 +218,16 @@ function AuditView({ audit }: { audit: AccountAudit }) {
             <li key={p}>{p}</li>
           ))}
         </ul>
+      )}
+      {audit.unverified.length > 0 && (
+        <details>
+          <summary className="small">Not verified ({audit.unverified.length})</summary>
+          <ul className="muted small">
+            {audit.unverified.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </details>
       )}
       {audit.fills.length > 0 && (
         <table>
@@ -216,7 +255,9 @@ function AuditView({ audit }: { audit: AccountAudit }) {
                 <td>{f.tickPrice !== undefined ? price(f.tickPrice) : "–"}</td>
                 <td>{tokens(f.fee)}</td>
                 <td>{f.closing ? signed(f.realized) : "–"}</td>
-                <td>{f.problems.length === 0 ? "✓" : "✗"}</td>
+                <td title={[...f.problems, ...f.unverified].join("; ")}>
+                  {f.problems.length > 0 ? "✗" : f.unverified.length > 0 ? "?" : "✓"}
+                </td>
               </tr>
             ))}
           </tbody>

@@ -22,6 +22,9 @@ import {
   keypairSigner,
   rpcServer,
   toUnits,
+  verifyAccount,
+  verifyContracts,
+  verifyLinks,
   type OrbitEvent,
 } from "../../src/index.js";
 import { loadDeployment, loadNetwork } from "../../src/node.js";
@@ -133,6 +136,19 @@ async function main() {
     assert.ok(names.includes(n as never), `missing ${n} in ${names.join(",")}`);
   }
   console.log(`events: ${names.join(", ")}`);
+
+  // Anyone can check the account and the contracts from public data.
+  const audit = await verifyAccount(network, deployment, account);
+  assert.deepEqual(audit.problems, [], "verifyAccount found problems");
+  assert.ok(audit.complete, "the account's opening event was not read");
+  assert.equal(audit.expectedBalance, audit.balance);
+  assert.ok(audit.fills.length >= 2, "open and close fills");
+  assert.ok(audit.fills.every((f) => f.unverified.length === 0), JSON.stringify(audit.unverified));
+  const code = await verifyContracts(network, deployment);
+  assert.ok(code.every((c) => c.matches), JSON.stringify(code.filter((c) => !c.matches).map((c) => c.name)));
+  const links = await verifyLinks(network, deployment);
+  assert.ok(links.every((l) => l.ok), JSON.stringify(links.filter((l) => !l.ok)));
+  console.log(`verify: ${audit.fills.length} fills checked, ${code.length} contracts match, ${links.length} links ok`);
   console.log("e2e ok");
 }
 

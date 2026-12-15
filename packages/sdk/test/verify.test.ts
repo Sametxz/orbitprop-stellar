@@ -1,72 +1,122 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, checkFill, fillFee, type Fill, type OrderReq } from "../src/index.js";
+import { Side, checkFill, engineFill, fillFee, type Fill, type FillContext, type OrderReq } from "../src/index.js";
 
+const RES = 10n;
+const N = 1_000_0000000n; // 1,000 tokens
 const fill = (over: Partial<Fill> = {}): Fill => ({
   order: 1,
   position: 1,
   market: 0,
   side: Side.Long,
-  notional: 1_000_0000000n,
+  notional: N,
   price: 100n,
   tick: 50n,
-  fee: fillFee(1_000_0000000n, 450),
+  fee: fillFee(N, 450),
   realized: 0n,
   closing: false,
   ...over,
 });
-const open: OrderReq = { tag: "Open", values: [{ market: 0, side: Side.Long, notional: 1n }] } as unknown as OrderReq;
+const open = (side = Side.Long): OrderReq => ({ tag: "Open", values: [{ market: 0, side, notional: N }] }) as unknown as OrderReq;
 const limit = (price: bigint, side = Side.Long): OrderReq =>
-  ({ tag: "Limit", values: [{ market: 0, side, notional: 1n, price }] }) as unknown as OrderReq;
-const tp = (take_profit: bigint): OrderReq =>
-  ({ tag: "Brackets", values: [{ position: 1, stop_loss: undefined, take_profit }] }) as unknown as OrderReq;
-const ctx = { feePpm: 450 };
+  ({ tag: "Limit", values: [{ market: 0, side, notional: N, price }] }) as unknown as OrderReq;
+const stop = (price: bigint, side = Side.Long): OrderReq =>
+  ({ tag: "Stop", values: [{ market: 0, side, notional: N, price }] }) as unknown as OrderReq;
+const brackets = (sl?: bigint, tp?: bigint): OrderReq =>
+  ({ tag: "Brackets", values: [{ position: 1, stop_loss: sl, take_profit: tp }] }) as unknown as OrderReq;
+/** Prices for ticks 30, 40, 50, ... */
+const marks = (...m: Array<bigint | undefined>) => ({ from: 30n, resolution: RES, marks: m });
+const ctx = (req: OrderReq, m: ReturnType<typeof marks>, activeFrom = 30n, extra: Partial<FillContext> = {}): FillContext => ({
+  feePpm: 450,
+  marks: m,
+  placed: { req, activeFrom },
+  ...extra,
+});
+const ok = (v: { problems: string[] }) => assert.deepEqual(v.problems, []);
+const bad = (v: { problems: string[] }, re: RegExp) => assert.ok(v.problems.some((p) => re.test(p)), JSON.stringify(v.problems));
 
 test("fee is rounded up, as the core charges it", () => {
-  assert.equal(fillFee(1_000n, 450), 1n); // 0.45 -> 1
+  assert.equal(fillFee(1_000n, 450), 1n);
   assert.equal(fillFee(1_000_000n, 450), 450n);
   assert.equal(fillFee(0n, 450), 0n);
 });
 
-test("a market fill at the tick price after the order is active passes", () => {
-  assert.deepEqual(checkFill(fill(), { ...ctx, tickPrice: 100n, placed: { req: open, activeFrom: 50n } }), []);
+test("engineFill follows the engine's rules per order kind", () => {
+  assert.equal(engineFill(open(), Side.Long, 100n), 100n);
+  assert.equal(engineFill(limit(101n), Side.Long, 100n), 101n);
+  assert.equal(engineFill(limit(99n), Side.Long, 100n), undefined);
+  assert.equal(engineFill(limit(99n, Side.Short), Side.Short, 100n), 99n);
+  assert.equal(engineFill(stop(99n), Side.Long, 100n), 100n);
+  assert.equal(engineFill(stop(101n), Side.Long, 100n), undefined);
+  // Crossed brackets: the stop loss goes first, at the tick price.
+  assert.equal(engineFill(brackets(105n, 95n), Side.Long, 100n), 100n);
+  assert.equal(engineFill(brackets(90n, 95n), Side.Long, 100n), 95n);
+  assert.equal(engineFill(brackets(110n, 95n), Side.Short, 94n), 95n);
+  assert.equal(engineFill(brackets(110n, 95n), Side.Short, 100n), undefined);
+  assert.equal(engineFill("halt", Side.Long, 77n), 77n);
 });
 
-test("a fill at another price, before its order is active, or with a wrong fee is caught", () => {
-  const p = checkFill(fill({ price: 99n, fee: 1n }), { ...ctx, tickPrice: 100n, placed: { req: open, activeFrom: 60n } });
-  assert.equal(p.length, 3);
-  assert.match(p[0]!, /neither the tick price/);
-  assert.match(p[1]!, /before the order was active/);
-  assert.match(p[2]!, /fee/);
-  assert.match(checkFill(fill(), { ...ctx })[0]!, /no oracle price/);
+test("a market fill at its first priced tick passes; a later one does not", () => {
+  ok(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n))));
+  bad(checkFill(fill(), ctx(open(), marks(undefined, 98n, 100n))), /already have filled at tick 40/);
+  bad(checkFill(fill({ price: 99n }), ctx(open(), marks(undefined, undefined, 100n))), /expected 100/);
+  bad(checkFill(fill({ tick: 50n }), ctx(open(), marks(undefined, undefined, 100n), 60n)), /before the order was active/);
 });
 
-test("limit and take-profit fills use their own price, never better than the tick", () => {
-  // Long limit at 101 filled when the tick traded at 100: the buyer pays 101 (worse), allowed.
-  assert.deepEqual(checkFill(fill({ price: 101n }), { ...ctx, tickPrice: 100n, placed: { req: limit(101n), activeFrom: 0n } }), []);
-  // At 99 it would be better than the tick for a buyer: caught.
-  assert.match(
-    checkFill(fill({ price: 99n }), { ...ctx, tickPrice: 100n, placed: { req: limit(99n), activeFrom: 0n } })[0]!,
-    /better for the trader/,
-  );
-  // Short limit: selling higher than the tick is better, so caught; lower is allowed.
-  assert.match(
-    checkFill(fill({ side: Side.Short, price: 101n }), { ...ctx, tickPrice: 100n, placed: { req: limit(101n, Side.Short), activeFrom: 0n } })[0]!,
-    /better for the trader/,
-  );
-  // Take profit closing a long sells at its price, at or below the tick.
-  const close = fill({ closing: true, price: 110n, realized: 100_0000000n });
-  assert.deepEqual(checkFill(close, { ...ctx, tickPrice: 112n, entry: 100n, placed: { req: tp(110n), activeFrom: 0n } }), []);
-  assert.match(
-    checkFill(close, { ...ctx, tickPrice: 108n, entry: 100n, placed: { req: tp(110n), activeFrom: 0n } })[0]!,
-    /better for the trader/,
-  );
+test("a limit fills at its own price, and not at the tick price", () => {
+  // Long limit 101, tick at 100: fills at 101.
+  ok(checkFill(fill({ price: 101n }), ctx(limit(101n), marks(105n, 103n, 100n))));
+  // The same fill at the tick price is wrong (the false pass of the first version).
+  bad(checkFill(fill({ price: 100n }), ctx(limit(101n), marks(105n, 103n, 100n))), /expected 101/);
+  // Not triggered at this tick.
+  bad(checkFill(fill({ price: 99n }), ctx(limit(99n), marks(105n, 103n, 100n))), /would not fill/);
+  // It skipped an earlier trigger.
+  bad(checkFill(fill({ price: 101n }), ctx(limit(101n), marks(105n, 101n, 100n))), /already have filled at tick 40/);
+  // A stop fills at the tick once triggered.
+  ok(checkFill(fill({ price: 106n }), ctx(stop(105n), marks(100n, 104n, 106n))));
+  bad(checkFill(fill({ price: 105n }), ctx(stop(105n), marks(100n, 104n, 106n))), /expected 106/);
 });
 
-test("a close must realize exactly the PnL from its entry", () => {
-  const close = fill({ closing: true, price: 110n, realized: 100_0000000n });
-  assert.deepEqual(checkFill(close, { ...ctx, tickPrice: 110n, entry: 100n }), []);
-  assert.match(checkFill({ ...close, realized: 101_0000000n }, { ...ctx, tickPrice: 110n, entry: 100n })[0]!, /realized/);
-  assert.match(checkFill(close, { ...ctx, tickPrice: 110n })[0]!, /opening fill/);
-  assert.match(checkFill(fill({ realized: 5n }), { ...ctx, tickPrice: 100n })[0]!, /opening fill realized/);
+test("a fill must match its order or the position it closes", () => {
+  bad(checkFill(fill({ notional: N * 2n, fee: fillFee(N * 2n, 450) }), ctx(open(), marks(undefined, undefined, 100n))), /does not match its order/);
+  bad(checkFill(fill({ side: Side.Short }), ctx(open(), marks(undefined, undefined, 100n))), /does not match its order/);
+  bad(checkFill(fill({ position: 2 }), ctx(open(), marks(undefined, undefined, 100n))), /opened position 2/);
+  const opening = fill({ tick: 30n });
+  const close = fill({ order: 3, closing: true, price: 110n, realized: 100_0000000n, tick: 50n });
+  const closeReq = { tag: "Close", values: [1] } as unknown as OrderReq;
+  ok(checkFill(close, ctx(closeReq, marks(undefined, undefined, 110n), 50n, { opening })));
+  bad(checkFill({ ...close, realized: 101_0000000n }, ctx(closeReq, marks(undefined, undefined, 110n), 50n, { opening })), /realized/);
+  bad(checkFill({ ...close, side: Side.Short }, ctx(closeReq, marks(undefined, undefined, 110n), 50n, { opening })), /position it closes/);
+  bad(checkFill(fill({ fee: 1n }), ctx(open(), marks(undefined, undefined, 100n))), /fee/);
+});
+
+test("brackets: stop loss first, take profit at its price, never late", () => {
+  const opening = fill({ tick: 30n });
+  const sl = fill({ order: 2, closing: true, price: 94n, realized: -60_0000000n, tick: 50n });
+  // Opened by a market order at 30: brackets act from tick 30 on.
+  const c = (req: OrderReq, m: ReturnType<typeof marks>) => ctx(req, m, 40n, { opening, openingReq: open() });
+  ok(checkFill(sl, c(brackets(95n, 120n), marks(100n, 99n, 94n))));
+  // Take profit fills at its own price even when the tick is beyond it.
+  const tp = fill({ order: 2, closing: true, price: 120n, realized: 200_0000000n, tick: 50n });
+  ok(checkFill(tp, c(brackets(95n, 120n), marks(100n, 99n, 125n))));
+  bad(checkFill({ ...tp, price: 125n, realized: 250_0000000n }, c(brackets(95n, 120n), marks(100n, 99n, 125n))), /expected 120/);
+  // A stop loss that already triggered at tick 40 must not fill at 50.
+  bad(checkFill(sl, c(brackets(99n, 120n), marks(100n, 99n, 94n))), /already have filled at tick 40/);
+});
+
+test("missing data is reported as unverified, not as a broken rule", () => {
+  const v = checkFill(fill(), { feePpm: 450, placed: { req: open(), activeFrom: 30n } });
+  assert.deepEqual(v.problems, []);
+  assert.match(v.unverified[0]!, /no oracle price/);
+  const close = checkFill(fill({ closing: true, order: 0, realized: 0n }), { feePpm: 450, marks: marks(undefined, undefined, 100n) });
+  assert.deepEqual(close.problems, []);
+  assert.match(close.unverified[0]!, /opened this position/);
+  const orphan = checkFill(fill(), { feePpm: 450, marks: marks(undefined, undefined, 100n) });
+  assert.deepEqual(orphan.problems, []);
+  assert.match(orphan.unverified[0]!, /placed before the events read/);
+});
+
+test("an entry that would have filled earlier is reported for the caller to confirm", () => {
+  const v = checkFill(fill(), ctx(open(), marks(undefined, 98n, 100n)));
+  assert.equal(v.early?.tick, 40n);
 });
