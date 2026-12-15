@@ -36,8 +36,8 @@ use orbit_core::margin::MAX_LEVERAGE;
 use orbit_core::risk::daily_floor;
 use orbit_core::MathError;
 use soroban_sdk::{
-    contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
-    Address, Env, Symbol, Vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
+    panic_with_error, token, Address, Env, Symbol, Vec,
 };
 
 const BPS: i128 = 10_000;
@@ -255,6 +255,8 @@ pub enum Error {
     ClaimTooEarly = 15,
     NothingToClaim = 16,
     NotTrader = 17,
+    /// Storage the constructor writes is missing; cannot happen.
+    Internal = 18,
 }
 
 impl From<MathError> for Error {
@@ -921,15 +923,24 @@ fn venue(env: &Env) -> VenueClient<'_> {
 }
 
 fn read_admin(env: &Env) -> Address {
-    env.storage().instance().get(&DataKey::Admin).unwrap()
+    env.storage()
+        .instance()
+        .get(&DataKey::Admin)
+        .unwrap_or_else(|| panic_with_error!(env, Error::Internal))
 }
 
 fn venue_address(env: &Env) -> Address {
-    env.storage().instance().get(&DataKey::Venue).unwrap()
+    env.storage()
+        .instance()
+        .get(&DataKey::Venue)
+        .unwrap_or_else(|| panic_with_error!(env, Error::Internal))
 }
 
 fn token_address(env: &Env) -> Address {
-    env.storage().instance().get(&DataKey::Token).unwrap()
+    env.storage()
+        .instance()
+        .get(&DataKey::Token)
+        .unwrap_or_else(|| panic_with_error!(env, Error::Internal))
 }
 
 fn read_vault(env: &Env) -> Vault {

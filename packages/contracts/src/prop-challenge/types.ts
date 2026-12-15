@@ -65,7 +65,11 @@ export const Error = {
   14 : { message: "FloorNotLocked" },
   15 : { message: "ClaimTooEarly" },
   16 : { message: "NothingToClaim" },
-  17 : { message: "NotTrader" }
+  17 : { message: "NotTrader" },
+  /**
+   * Storage the constructor writes is missing; cannot happen.
+   */
+  18 : { message: "Internal" }
 }
 
 /**

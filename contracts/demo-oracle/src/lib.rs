@@ -64,6 +64,8 @@ pub enum Error {
     RangeTooLarge = 8,
     /// A counter would overflow.
     Overflow = 9,
+    /// Storage the constructor writes is missing; cannot happen.
+    Internal = 10,
 }
 
 #[contracttype]
@@ -209,7 +211,10 @@ impl DemoOracle {
     // ---- SEP-40 subset ----
 
     pub fn base(env: Env) -> Asset {
-        env.storage().instance().get(&DataKey::Base).unwrap()
+        env.storage()
+            .instance()
+            .get(&DataKey::Base)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::Internal))
     }
 
     pub fn assets(env: Env) -> Vec<Asset> {
@@ -220,7 +225,10 @@ impl DemoOracle {
     }
 
     pub fn decimals(env: Env) -> u32 {
-        env.storage().instance().get(&DataKey::Decimals).unwrap()
+        env.storage()
+            .instance()
+            .get(&DataKey::Decimals)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::Internal))
     }
 
     pub fn resolution(env: Env) -> u32 {
@@ -322,7 +330,10 @@ fn read_admin(env: &Env) -> Result<Address, Error> {
 }
 
 fn read_resolution(env: &Env) -> u32 {
-    env.storage().instance().get(&DataKey::Resolution).unwrap()
+    env.storage()
+        .instance()
+        .get(&DataKey::Resolution)
+        .unwrap_or_else(|| panic_with_error!(env, Error::Internal))
 }
 
 fn read_t0(env: &Env) -> Option<u64> {
@@ -337,7 +348,10 @@ fn read_series_len(env: &Env, asset: &Asset) -> u32 {
 }
 
 fn current_hash(env: &Env) -> BytesN<32> {
-    env.storage().instance().get(&DataKey::Hash).unwrap()
+    env.storage()
+        .instance()
+        .get(&DataKey::Hash)
+        .unwrap_or_else(|| panic_with_error!(env, Error::Internal))
 }
 
 fn aligned_now(env: &Env) -> u64 {

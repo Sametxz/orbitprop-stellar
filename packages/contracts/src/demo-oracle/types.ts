@@ -48,7 +48,11 @@ export const Error = {
   /**
    * A counter would overflow.
    */
-  9 : { message: "Overflow" }
+  9 : { message: "Overflow" },
+  /**
+   * Storage the constructor writes is missing; cannot happen.
+   */
+  10 : { message: "Internal" }
 }
 
 /**
