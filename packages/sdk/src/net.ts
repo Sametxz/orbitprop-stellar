@@ -6,6 +6,8 @@ export interface Network {
   rpcUrl: string;
   networkPassphrase: string;
   friendbotUrl?: string;
+  /** Reflector SEP-40 feed the deploy script wraps with reflector-adapter. */
+  reflector?: string;
 }
 
 /** The parts of deployments/<network>.json the SDK uses. */
@@ -16,6 +18,7 @@ export interface Deployment {
   startLedger?: number;
   contracts: {
     demo_oracle?: { id: string };
+    reflector_adapter?: { id: string; source: string };
     venue: { id: string };
     prop_challenge: { id: string; token: string; products: Record<string, number> };
   };

@@ -1,5 +1,16 @@
-import { EventReader, OrbitError, Venue, type Deployment, type Network, type Signer } from "@orbitprop/sdk";
-import { advanced, apply, due, failed, needsInfo, seed, type Tracks } from "./plan.js";
+import {
+  EventReader,
+  MAX_BATCH,
+  OrbitError,
+  PriceArchive,
+  PropChallenge,
+  Venue,
+  type Asset,
+  type Deployment,
+  type Network,
+  type Signer,
+} from "@orbitprop/sdk";
+import { advanced, apply, batches, due, failed, needsInfo, seed, ticksToRecord, type Reason, type Tracks } from "./plan.js";
 
 export interface KeeperOptions {
   sweepSecs: number;
@@ -9,6 +20,10 @@ export interface KeeperOptions {
   backoffSecs?: number;
   /** Concurrent reads while seeding (default 8). */
   seedConcurrency?: number;
+  /** Most accounts per `advance_many` (default and cap: the venue's MAX_BATCH). */
+  batch?: number;
+  /** Ticks of the Reflector feed to archive after a (re)start (default 12). */
+  recordBackfill?: number;
   log?: (entry: Record<string, unknown>) => void;
 }
 
@@ -28,6 +43,13 @@ export class Keeper {
   private cursor?: string;
   private now = 0;
   private readonly log: (entry: Record<string, unknown>) => void;
+  private readonly programId: string;
+  private readonly program: PropChallenge;
+  /** The Reflector archive, when the deployment has one. */
+  private readonly archive?: PriceArchive;
+  private archiveAssets?: Asset[];
+  private archiveRes?: bigint;
+  private lastRecorded?: bigint;
 
   constructor(
     network: Network,
@@ -37,6 +59,10 @@ export class Keeper {
   ) {
     this.reader = new EventReader(network, deployment);
     this.venue = new Venue(network, deployment.contracts.venue.id, signer);
+    this.programId = deployment.contracts.prop_challenge.id;
+    this.program = new PropChallenge(network, this.programId);
+    const adapter = deployment.contracts.reflector_adapter;
+    if (adapter) this.archive = new PriceArchive(network, adapter.id, signer);
     this.log = opts.log ?? ((e) => console.log(JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
   }
 
@@ -100,32 +126,98 @@ export class Keeper {
     for (const account of needsInfo(this.tracks, this.now)) {
       const t = this.tracks.get(account)!;
       try {
-        t.finalityLag = (await this.venue.info(account)).finality_lag;
+        const info = await this.venue.info(account);
+        t.finalityLag = info.finality_lag;
+        t.oracle = info.oracle;
+        t.foreign = info.manager !== this.programId;
       } catch (e) {
         failed(t, this.now, backoff);
         this.log({ at: this.now, account, step: "info", error: message(e) });
       }
     }
     let count = 0;
-    for (const { account, reason } of due(this.tracks, {
+    const list = due(this.tracks, {
       now: this.now,
       sweepSecs: this.opts.sweepSecs,
       maxSweeps: this.opts.maxSweeps ?? 5,
-    })) {
-      const t = this.tracks.get(account)!;
-      try {
-        const report = await this.venue.advance(account);
-        advanced(t, this.now, report);
-        if (report) {
-          count++;
-          this.log({ at: this.now, account, reason, ...report });
+    });
+    const size = Math.max(1, Math.min(this.opts.batch ?? MAX_BATCH, MAX_BATCH));
+    for (const batch of batches(list, this.tracks, size)) {
+      if (batch.length > 1) {
+        try {
+          const done = await this.venue.advanceMany(batch.map((b) => b.account));
+          const reports = new Map((done ?? []).map((d) => [d.account, d.report]));
+          for (const { account, reason } of batch) {
+            const report = reports.get(account);
+            // Not reached this call (shared budget spent): due again next pass.
+            if (done && !report) continue;
+            advanced(this.tracks.get(account)!, this.now, report);
+            if (report) {
+              count++;
+              this.log({ at: this.now, account, reason, batch: batch.length, ...report });
+            }
+          }
+          continue;
+        } catch (e) {
+          // One bad account must not hold up the others: fall back to one by one.
+          this.log({ at: this.now, batch: batch.map((b) => b.account), error: message(e) });
         }
-      } catch (e) {
-        failed(t, this.now, backoff);
-        this.log({ at: this.now, account, reason, error: message(e), retryAt: t.retryAt });
       }
+      for (const { account, reason } of batch) count += await this.advanceOne(account, reason, backoff);
     }
+    await this.record();
     return { events, advanced: count };
+  }
+
+  private async advanceOne(account: bigint, reason: Reason, backoff: number): Promise<number> {
+    const t = this.tracks.get(account)!;
+    try {
+      const report = await this.venue.advance(account);
+      advanced(t, this.now, report);
+      if (!report) return 0;
+      this.log({ at: this.now, account, reason, ...report });
+      return 1;
+    } catch (e) {
+      failed(t, this.now, backoff);
+      this.log({ at: this.now, account, reason, error: message(e), retryAt: t.retryAt });
+      return 0;
+    }
+  }
+
+  /**
+   * Archive the Reflector feed's newest ticks for every asset a product on it
+   * trades, so prices outlive the feed's ~1 day of history. Stops at the first
+   * tick that may not be published yet and tries it again next pass.
+   */
+  async record(): Promise<number> {
+    if (!this.archive) return 0;
+    try {
+      if (!this.archiveAssets) {
+        const products = await this.program.products();
+        const seen = new Map<string, Asset>();
+        for (const p of products) {
+          if (p.product.oracle !== this.archive.contractId) continue;
+          for (const m of p.product.markets) seen.set(JSON.stringify(m.asset), m.asset);
+        }
+        this.archiveAssets = [...seen.values()];
+        this.archiveRes = await this.archive.resolution();
+      }
+      if (this.archiveAssets.length === 0 || !this.archiveRes) return 0;
+      const now = BigInt(this.now);
+      const backfill = BigInt(this.opts.recordBackfill ?? 12);
+      let archived = 0;
+      for (const t of ticksToRecord(now, this.archiveRes, this.lastRecorded, backfill)) {
+        const n = await this.archive.record(this.archiveAssets, t);
+        if (n === 0 && now < t + this.archiveRes) break;
+        archived += n;
+        this.lastRecorded = t;
+        if (n > 0) this.log({ at: this.now, recorded: t, prices: n });
+      }
+      return archived;
+    } catch (e) {
+      this.log({ at: this.now, step: "record", error: message(e) });
+      return 0;
+    }
   }
 }
 

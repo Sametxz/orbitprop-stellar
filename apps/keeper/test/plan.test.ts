@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Status, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
-import { advanced, apply, due, failed, MAX_BACKOFF_SECS, needsInfo, seed, track, type Tracks } from "../src/plan.js";
+import {
+  advanced,
+  apply,
+  batches,
+  due,
+  failed,
+  MAX_BACKOFF_SECS,
+  needsInfo,
+  seed,
+  ticksToRecord,
+  track,
+  type Tracks,
+} from "../src/plan.js";
 
 const meta = { id: "x", ledger: 1, closedAt: 0, txHash: "h" };
 const venue = (name: string, data: Record<string, unknown>) =>
@@ -157,4 +169,40 @@ test("seeding from stored state replaces what was known", () => {
   seed(tracks, 4n, { ...state, status: Status.Halted } as AccountState);
   assert.equal(t.halted, true);
   assert.equal(t.behind, false);
+});
+
+test("accounts opened by another manager are never due", () => {
+  const tracks = setup();
+  apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, active_from: 100n }));
+  tracks.get(1n)!.foreign = true;
+  assert.deepEqual(due(tracks, { now: 200, sweepSecs: 1 }), []);
+});
+
+test("batches group accounts by oracle and lag, in order, capped", () => {
+  const tracks: Tracks = new Map();
+  const set = (a: bigint, oracle: string, lag: bigint) => {
+    const t = track(tracks, a);
+    t.oracle = oracle;
+    t.finalityLag = lag;
+  };
+  set(1n, "demo", 0n);
+  set(2n, "reflector", 120n);
+  set(3n, "demo", 0n);
+  set(4n, "demo", 0n);
+  set(5n, "demo", 5n);
+  const list = [1n, 2n, 3n, 4n, 5n].map((account) => ({ account }));
+  const ids = (b: { account: bigint }[][]) => b.map((g) => g.map((x) => x.account));
+  assert.deepEqual(ids(batches(list, tracks, 8)), [[1n, 3n, 4n], [2n], [5n]]);
+  assert.deepEqual(ids(batches(list, tracks, 2)), [[1n, 3n], [2n], [4n], [5n]]);
+});
+
+test("ticks to record: backfill on start, then each new published tick", () => {
+  // 300 s ticks; a tick counts as published 45 s after its timestamp.
+  assert.deepEqual(ticksToRecord(1_044n, 300n, undefined, 3n), [300n, 600n, 900n]);
+  assert.deepEqual(ticksToRecord(944n, 300n, undefined, 3n), [0n, 300n, 600n]);
+  assert.deepEqual(ticksToRecord(1_245n, 300n, undefined, 3n), [600n, 900n, 1_200n]);
+  assert.deepEqual(ticksToRecord(1_245n, 300n, 900n, 3n), [1_200n]);
+  assert.deepEqual(ticksToRecord(1_245n, 300n, 1_200n, 3n), []);
+  // Long downtime: only the last `backfill` ticks are tried.
+  assert.deepEqual(ticksToRecord(3_045n, 300n, 300n, 2n), [2_700n, 3_000n]);
 });

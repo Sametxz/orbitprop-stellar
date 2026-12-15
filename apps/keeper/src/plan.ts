@@ -21,6 +21,13 @@ export interface Track {
   behind: boolean;
   /** Seconds after a tick before it is final; unknown until read from `info`. */
   finalityLag?: bigint;
+  /** The account's oracle, read from `info` with the lag. */
+  oracle?: string;
+  /**
+   * Opened by another manager than our program. Anyone can open venue
+   * accounts; the keeper spends its fees only on the program's own.
+   */
+  foreign: boolean;
   /** Chain time of the last advance we sent (unix seconds). */
   lastAdvance: number;
   /** Consecutive failed calls for this account, and when to try again. */
@@ -39,6 +46,7 @@ export function track(tracks: Tracks, account: bigint): Track {
       positions: new Set(),
       halted: false,
       behind: false,
+      foreign: false,
       lastAdvance: 0,
       failures: 0,
       retryAt: 0,
@@ -147,7 +155,7 @@ export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; rea
   const sweeps: Array<{ account: bigint; reason: Reason; last: number }> = [];
   const now = BigInt(o.now);
   for (const [account, t] of tracks) {
-    if (t.halted || t.finalityLag === undefined || t.retryAt > o.now) continue;
+    if (t.halted || t.foreign || t.finalityLag === undefined || t.retryAt > o.now) continue;
     const lag = t.finalityLag;
     if ([...t.pending.values()].some((from) => from + lag <= now)) urgent.push({ account, reason: "order" });
     else if (t.behind) urgent.push({ account, reason: "behind" });
@@ -159,6 +167,48 @@ export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; rea
   sweeps.sort((a, b) => a.last - b.last || (a.account < b.account ? -1 : 1));
   const picked = sweeps.slice(0, o.maxSweeps ?? Infinity).map(({ account, reason }) => ({ account, reason }));
   return [...urgent, ...picked];
+}
+
+/**
+ * Split due accounts into batches for one `advance_many` each: accounts with
+ * the same oracle and finality lag (so the same final tick), in the order
+ * given, at most `max` per batch.
+ */
+export function batches<T extends { account: bigint }>(list: T[], tracks: Tracks, max: number): T[][] {
+  const groups = new Map<string, T[][]>();
+  const out: T[][] = [];
+  for (const item of list) {
+    const t = tracks.get(item.account);
+    const key = `${t?.oracle ?? "?"}|${t?.finalityLag ?? "?"}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = [];
+      groups.set(key, g);
+    }
+    let last = g.at(-1);
+    if (!last || last.length >= max) {
+      last = [];
+      g.push(last);
+      out.push(last);
+    }
+    last.push(item);
+  }
+  return out;
+}
+
+/**
+ * Ticks of a price feed to archive now, oldest first: the ticks after
+ * `last` (or the last `backfill` ones on a fresh start) up to the newest
+ * tick that should be published, `delay` seconds after its timestamp.
+ */
+export function ticksToRecord(now: bigint, res: bigint, last: bigint | undefined, backfill = 12n, delay = 45n): bigint[] {
+  if (res <= 0n || now < delay) return [];
+  const newest = ((now - delay) / res) * res;
+  let t = last !== undefined ? last + res : newest - (backfill - 1n) * res;
+  if (t < newest - (backfill - 1n) * res) t = newest - (backfill - 1n) * res;
+  const out: bigint[] = [];
+  for (; t <= newest; t += res) if (t >= 0n) out.push(t);
+  return out;
 }
 
 /** Live accounts whose finality lag has not been read yet (and are not backing off). */

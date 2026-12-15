@@ -192,4 +192,32 @@ export class Venue {
     if (!progress) return undefined;
     return write(C, () => this.client.advance({ account, until: probe.cursor }));
   }
+
+  /**
+   * Advance up to {@link MAX_BATCH} accounts in one transaction; they share one
+   * call's budget of ticks and events. Like `advance`, it simulates first,
+   * sends nothing when no account would move, and pins `until` to the
+   * furthest already-final tick the simulation reached, so the transaction
+   * lands the same whenever it is included. Batch only accounts with the
+   * same oracle and finality lag: their final ticks are the same. Returns the
+   * reports of the accounts processed (a prefix of `accounts`).
+   */
+  async advanceMany(accounts: bigint[]): Promise<Array<{ account: bigint; report: gen.AdvanceReport }> | undefined> {
+    requireSigner(C.name, this.signer);
+    if (accounts.length === 0) return undefined;
+    const [probe, stored] = await Promise.all([
+      read(C, this.reader.advance_many({ accounts, until: U64_MAX })),
+      Promise.all(accounts.map((a) => this.state(a))),
+    ]);
+    const progress = probe.some(
+      (r, i) => r.cursor > stored[i]!.cursor || r.fills > 0 || (r.halted && stored[i]!.status !== gen.Status.Halted),
+    );
+    if (!progress) return undefined;
+    const until = probe.reduce((m, r) => (r.cursor > m ? r.cursor : m), 0n);
+    const reports = await write(C, () => this.client.advance_many({ accounts, until }));
+    return reports.map((report, i) => ({ account: accounts[i]!, report }));
+  }
 }
+
+/** Most accounts one `advanceMany` call takes (the venue's `MAX_BATCH`). */
+export const MAX_BATCH = 8;
