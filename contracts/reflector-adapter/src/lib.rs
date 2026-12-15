@@ -69,7 +69,8 @@ pub trait Source {
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum Error {
-    /// The source reports a resolution of zero or more than 38 decimals.
+    /// The source reports a resolution of zero, more than 38 decimals, or
+    /// has published nothing yet.
     InvalidSource = 1,
     /// A time that is not a multiple of the resolution.
     Unaligned = 2,
@@ -77,6 +78,8 @@ pub enum Error {
     TooManyAssets = 3,
     /// No assets to archive.
     NoAssets = 4,
+    /// Internal arithmetic or bookkeeping that cannot fail did.
+    Internal = 5,
 }
 
 #[contracttype]
@@ -126,6 +129,10 @@ impl ReflectorAdapter {
         }
         let res = u64::from(resolution);
         let head = src.last_timestamp() / res * res;
+        // An archive must start where the feed has history, not at time 0.
+        if head == 0 {
+            panic_with_error!(&env, Error::InvalidSource);
+        }
         let s = env.storage().instance();
         s.set(&DataKey::Source, &source);
         s.set(&DataKey::Resolution, &resolution);
@@ -270,7 +277,7 @@ impl ReflectorAdapter {
             let key = DataKey::Chunk(
                 assets
                     .get(i)
-                    .unwrap_or_else(|| panic_with_error!(&env, Error::NoAssets)),
+                    .unwrap_or_else(|| panic_with_error!(&env, Error::Internal)),
                 k,
             );
             p.set(&key, &c);
@@ -280,7 +287,9 @@ impl ReflectorAdapter {
         s.set(&DataKey::Head, &t);
         s.extend_ttl(BUMP_THRESHOLD, env.storage().max_ttl());
         Archived {
-            from: head + res,
+            from: head
+                .checked_add(res)
+                .unwrap_or_else(|| panic_with_error!(&env, Error::Internal)),
             to: t,
             prices,
         }

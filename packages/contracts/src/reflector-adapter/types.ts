@@ -14,7 +14,8 @@ import {Address} from '@stellar/stellar-sdk';
  */
 export const Error = {
   /**
-   * The source reports a resolution of zero or more than 38 decimals.
+   * The source reports a resolution of zero, more than 38 decimals, or
+   * has published nothing yet.
    */
   1 : { message: "InvalidSource" },
   /**
@@ -28,7 +29,11 @@ export const Error = {
   /**
    * No assets to archive.
    */
-  4 : { message: "NoAssets" }
+  4 : { message: "NoAssets" },
+  /**
+   * Internal arithmetic or bookkeeping that cannot fail did.
+   */
+  5 : { message: "Internal" }
 }
 
 /**

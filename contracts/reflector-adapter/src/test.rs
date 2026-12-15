@@ -248,7 +248,14 @@ fn constructor_checks_its_assets() {
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.register(ReflectorAdapter, (source.clone(), many.clone()));
     }))
+    .is_err()); // A feed that has published nothing would start the archive at time 0.
+    let one = vec![&env, btc()];
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register(ReflectorAdapter, (source.clone(), one.clone()));
+    }))
     .is_err());
+    MockSourceClient::new(&env, &source).publish_until(&T0);
+    env.register(ReflectorAdapter, (source.clone(), one));
 }
 
 // ---- The venue priced through the adapter ----
