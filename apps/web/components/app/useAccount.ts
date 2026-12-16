@@ -131,6 +131,9 @@ export function useAccount(challengeId: bigint): Account {
   const refresh = useCallback(async () => {
     const challenge = await program.challenge(challengeId);
     const id = challenge.account;
+    // An RPC node that lags behind the last one can still name the account of
+    // the phase before; new accounts have higher numbers.
+    if (before.current && id < before.current.account) return;
     let s = setupRef.current;
     if (!s || s.account !== id) {
       const info = await reader.info(id);
@@ -144,11 +147,13 @@ export function useAccount(challengeId: bigint): Account {
       reader.delegate(id),
       program.evaluate(challengeId),
     ]);
+    // The challenge moved to a new account between these reads: read again next time.
+    if (evaluation.account !== id) return;
     const oracle = new Oracle(network, s.info.oracle);
     const held = [...new Set(view.state.positions.map((p) => p.market))];
     const prices = await Promise.all(held.map((m) => oracle.priceAt(s.info.markets[m]!.asset, view.state.cursor)));
     const old = before.current?.account === id ? before.current.state : undefined;
-    // An RPC node that lags behind the last one answers with an older state.
+    // The same goes for an older state of this account.
     if (old && (view.state.next_id < old.next_id || view.state.cursor < old.cursor)) return;
     const gone = old ? vanished(old, view.state).filter((o) => !cancelled.current.has(o.id)) : [];
     if (gone.length) setDropped((d) => [...d, ...gone]);

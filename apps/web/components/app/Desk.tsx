@@ -135,7 +135,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
               </p>
             )}
             {tab === "History" && (
-              <History account={c.account} setup={setup} version={`${live.stored.next_id}:${live.stored.positions.length}:${live.stored.balance}`} />
+              <History key={c.account.toString()} account={c.account} setup={setup} version={`${live.stored.next_id}:${live.stored.positions.length}:${live.stored.balance}`} />
             )}
           </div>
 

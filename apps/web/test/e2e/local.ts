@@ -1,6 +1,10 @@
 // The main journey in a real browser, against the local network: connect a
 // guest key, buy Sprint with XLM, open and close a position, write the result
 // on chain, find the trade in the history, replay the account on /verify.
+// Then pass phase 1 and go on with phase 2's new account. It knows what to
+// buy because the demo series is public (see scripts/showcase.mjs).
+// ORBIT_E2E_FULL=1 also passes phase 2 and claims a payout (about 10 minutes
+// more).
 //
 // Run: pnpm --filter @orbitprop/web e2e (needs `pnpm deploy:local`, a built
 // app, and Chrome, or Edge on Windows; ORBIT_E2E_BROWSER picks another
@@ -9,7 +13,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
+import { PropChallenge, Stage, Venue, rpcServer } from "@orbitprop/sdk";
+import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { ASSETS, RESOLUTION, pingPong, syntheticSeries } from "../../../../scripts/lib/series.mjs";
+import { bestWindow } from "../../../../scripts/lib/windows.mjs";
 
 const PORT = 3105;
 const SITE = `http://localhost:${PORT}`;
@@ -37,6 +45,72 @@ async function ready() {
     await new Promise((r) => setTimeout(r, 1000));
   }
   throw new Error("the web server did not answer within a minute");
+}
+
+const network = loadNetwork("local");
+const deployment = loadDeployment(network);
+const program = new PropChallenge(network, deployment.contracts.prop_challenge.id);
+const venue = new Venue(network, deployment.contracts.venue.id);
+const rpc = rpcServer(network);
+const seriesStart = deployment.contracts.demo_oracle!.t0!;
+const series = Object.fromEntries(["BTC", "ETH"].map((s) => [s, syntheticSeries(...ASSETS[s]!).map(Number)]));
+const SIZE = 4_800;
+
+const chainTime = async () => Number((await rpc.getLatestLedger()).closeTime);
+/** Wait until the last tick before tick `k`. */
+async function beforeTick(k: number) {
+  while ((await chainTime()) < seriesStart + (k - 1) * RESOLUTION) await new Promise((r) => setTimeout(r, 500));
+}
+
+/** Trade on the page until the challenge's account is at `target`. */
+async function tradeTo(page: Page, challenge: bigint, target: number) {
+  for (let i = 0; i < 6; i++) {
+    const { account } = await program.challenge(challenge);
+    const s = await venue.summary(account);
+    const balance = Number(s.balance) / 1e7;
+    if (balance >= target && s.positions + s.orders === 0) return;
+    const w = bestWindow({
+      from: Math.floor(((await chainTime()) - seriesStart) / RESOLUTION) + 2,
+      balance,
+      floor: Math.max(Number(s.floor) / 1e7, (Number(s.sod) / 1e7) * 0.97),
+      want: target - balance,
+      notional: SIZE,
+      fee: 0.00045,
+      markets: [{ symbol: "BTC" }, { symbol: "ETH" }],
+      priceAt: (symbol, k) => series[symbol]![pingPong(k)]!,
+    });
+    assert.ok(w, "the series offers a trade");
+    const { symbol } = w.market;
+    await page.getByRole("radio", { name: symbol, exact: true }).check();
+    await page.getByLabel(`Size, ${symbol} exposure`).fill(String(SIZE));
+    await page.getByRole("radio", { name: w.side === "long" ? "Long" : "Short", exact: true }).check();
+    await beforeTick(w.entry);
+    await page.getByRole("button", { name: `${w.side === "long" ? "Buy" : "Sell"} ${symbol}`, exact: true }).click();
+    await page.getByRole("radio", { name: /^Positions/ }).check();
+    const close = page.getByRole("button", { name: "Close", exact: true });
+    await close.waitFor();
+    await beforeTick(w.exit);
+    await close.click();
+    await page.getByText("No open position").waitFor();
+    log(`${w.side} ${symbol} for ${(w.exit - w.entry) * RESOLUTION} s`);
+  }
+  throw new Error(`the balance did not reach ${target}`);
+}
+
+/** Press the button that opens the next stage's account, and check the page and the chain agree on it. */
+async function moveOn(page: Page, challenge: bigint, button: string, stage: Stage, title: string) {
+  const before = await program.challenge(challenge);
+  await page.getByRole("button", { name: button, exact: true }).click();
+  await page.locator(".desk-head").getByText(title, { exact: true }).waitFor();
+  const after = await program.challenge(challenge);
+  assert.equal(after.stage, stage);
+  assert.notEqual(after.account, before.account);
+  const now = await venue.summary(after.account);
+  assert.equal(now.balance, 1_000n * 10_000_000n, "the new account is back at the start");
+  await page.locator(".desk-head .figure", { hasText: "Balance" }).getByText("1,000", { exact: true }).waitFor();
+  await page.locator(`a[href="/verify?account=${after.account}"]`).waitFor();
+  await page.locator(`a[href="/verify?account=${before.account}"]`).waitFor();
+  log(`${title.toLowerCase()} runs on a new account, ${after.account}`);
 }
 
 async function journey() {
@@ -98,6 +172,27 @@ async function journey() {
     await page.getByRole("button", { name: "Replay it" }).click();
     await page.getByText(/^Account \d+ follows the rules in all 2 fills\.$/).waitFor();
     log("the replay on /verify agrees with both fills");
+
+    await page.goto(`${SITE}${account}`);
+    const id = BigInt(account.split("/").pop()!);
+    await tradeTo(page, id, 1_005);
+    await moveOn(page, id, "Go to phase 2", Stage.Phase2, "Phase 2");
+    if (process.env.ORBIT_E2E_FULL) {
+      await tradeTo(page, id, 1_010);
+      await moveOn(page, id, "Open the funded account", Stage.Funded, "Funded");
+      await tradeTo(page, id, 1_020);
+      const claim = page.getByRole("button", { name: /^Claim/ });
+      await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /^Claim/.test(b.textContent ?? "") && !b.disabled), undefined, {
+        timeout: 400_000,
+      });
+      await claim.click();
+      await page.getByText("Paid so far").waitFor();
+      while ((await program.challenge(id)).paid === 0n) await new Promise((r) => setTimeout(r, 1000));
+      assert.equal((await program.challenge(id)).paid, 8n * 10_000_000n, "the maximum reward is paid");
+      await page.goto(`${SITE}/certificate/${id}`);
+      await page.getByRole("heading", { name: "Funded." }).waitFor();
+      log("the payout is claimed, and the certificate shows it");
+    }
 
     await page.goto(SITE);
     await page.getByRole("heading", { level: 1 }).waitFor();
