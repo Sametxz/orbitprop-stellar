@@ -17,7 +17,7 @@ export interface Track {
   /** Ids of open positions. */
   positions: Set<number>;
   halted: boolean;
-  /** Intents are queued or the last advance did not catch up: advance now. */
+  /** Intents are queued or the last advance did not catch up: advance again without waiting for a sweep. */
   behind: boolean;
   /** Seconds after a tick before it is final; unknown until read from `info`. */
   finalityLag?: bigint;
@@ -83,9 +83,10 @@ function conditional(req: OrderReq | undefined): boolean {
 /**
  * Apply one decoded event. Of the program's events, only those that tie a
  * challenge to an account or record a failure matter. A challenge's id is
- * the id of the account it joined with.
+ * the id of the account it joined with. `programs` are ours: an account any
+ * other manager opens is known to be foreign at once, without reading it.
  */
-export function apply(tracks: Tracks, e: OrbitEvent): void {
+export function apply(tracks: Tracks, e: OrbitEvent, programs?: { has(id: string): boolean }): void {
   if (e.source === "prop_challenge") {
     const pe = e.event;
     if (pe.name === "Joined" && pe.data.account !== undefined) {
@@ -101,6 +102,11 @@ export function apply(tracks: Tracks, e: OrbitEvent): void {
   const ev = e.event;
   const t = track(tracks, ev.data.account);
   switch (ev.name) {
+    case "AccountOpened":
+      if (ev.data.manager === undefined) break;
+      t.manager = ev.data.manager;
+      if (programs) t.foreign = !programs.has(ev.data.manager);
+      break;
     case "OrderPlaced":
       if (ev.data.order === undefined || ev.data.active_from === undefined) break;
       if (conditional(ev.data.req)) t.resting.add(ev.data.order);
@@ -243,7 +249,7 @@ export interface DueOptions {
   now: number;
   /** Advance accounts with open positions or conditional orders at least this often (seconds); 0 = never. */
   sweepSecs: number;
-  /** Most sweeps returned per pass, so sweeps never hold up due orders. */
+  /** Most accounts per pass besides those with due orders, so that these are never held up. */
   maxSweeps?: number;
 }
 
@@ -251,10 +257,9 @@ export type Reason = "order" | "behind" | "sweep";
 
 /**
  * Accounts worth an `advance` now: first every account with a market order
- * whose first tick is final or with queued intents (by account id), then at
- * most `maxSweeps` accounts with open positions or conditional orders not
- * advanced for `sweepSecs`
- * (least recently advanced first). Accounts their challenge has left, accounts backing off after errors, and
+ * whose first tick is final (by account id), then at most `maxSweeps` others,
+ * least recently advanced first: accounts that are behind, and accounts with
+ * open positions or conditional orders not advanced for `sweepSecs`. Accounts their challenge has left, accounts backing off after errors, and
  * accounts with an unknown finality lag, are not returned; read their `info`
  * first (see {@link needsInfo}).
  */
@@ -266,7 +271,7 @@ export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; rea
     if (t.halted || t.foreign || t.left || t.finalityLag === undefined || t.retryAt > o.now) continue;
     const lag = t.finalityLag;
     if ([...t.pending.values()].some((from) => from + lag <= now)) urgent.push({ account, reason: "order" });
-    else if (t.behind) urgent.push({ account, reason: "behind" });
+    else if (t.behind) sweeps.push({ account, reason: "behind", last: t.lastAdvance });
     else if (o.sweepSecs > 0 && t.positions.size + t.resting.size > 0 && o.now - t.lastAdvance >= o.sweepSecs) {
       sweeps.push({ account, reason: "sweep", last: t.lastAdvance });
     }
@@ -280,14 +285,15 @@ export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; rea
 /**
  * Split due accounts into batches for one `advance_many` each: accounts with
  * the same oracle and finality lag (so the same final tick), in the order
- * given, at most `max` per batch.
+ * given, at most `max` per batch. An account that is behind uses up a call's
+ * ticks, so it goes alone.
  */
 export function batches<T extends { account: bigint }>(list: T[], tracks: Tracks, max: number): T[][] {
   const groups = new Map<string, T[][]>();
   const out: T[][] = [];
   for (const item of list) {
     const t = tracks.get(item.account);
-    const key = `${t?.oracle ?? "?"}|${t?.finalityLag ?? "?"}`;
+    const key = `${t?.oracle ?? "?"}|${t?.finalityLag ?? "?"}${t?.behind ? `|${item.account}` : ""}`;
     let g = groups.get(key);
     if (!g) {
       g = [];
@@ -304,9 +310,13 @@ export function batches<T extends { account: bigint }>(list: T[], tracks: Tracks
   return out;
 }
 
-/** Live accounts whose finality lag has not been read yet (and are not backing off). */
+/**
+ * Live accounts with work whose finality lag has not been read yet (and are
+ * not backing off), those of a known challenge first.
+ */
 export function needsInfo(tracks: Tracks, now: number): bigint[] {
   return [...tracks]
-    .filter(([, t]) => !t.halted && !t.left && t.finalityLag === undefined && t.retryAt <= now)
+    .filter(([, t]) => working(t) && !t.halted && !t.left && !t.foreign && t.finalityLag === undefined && t.retryAt <= now)
+    .sort(([, a], [, b]) => Number(b.challenge !== undefined) - Number(a.challenge !== undefined))
     .map(([a]) => a);
 }

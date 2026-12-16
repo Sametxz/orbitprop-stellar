@@ -138,6 +138,45 @@ test("a queued intent makes the account due until an advance catches up", () => 
   assert.deepEqual(due(tracks, { now: 54, sweepSecs: 0 }), []);
 });
 
+test("accounts that are behind take turns with sweeps and never share a call with a due order", () => {
+  const tracks: Tracks = new Map();
+  for (const a of [1n, 2n, 3n, 9n]) {
+    const t = track(tracks, a);
+    t.finalityLag = 0n;
+    t.oracle = "O";
+    t.positions.add(1);
+    t.lastAdvance = Number(a);
+  }
+  for (const a of [1n, 2n, 3n]) tracks.get(a)!.behind = true;
+  tracks.get(9n)!.pending.set(2, 90n);
+  const list = due(tracks, { now: 100, sweepSecs: 60, maxSweeps: 2 });
+  assert.deepEqual(list, [
+    { account: 9n, reason: "order" },
+    { account: 1n, reason: "behind" },
+    { account: 2n, reason: "behind" },
+  ]);
+  assert.deepEqual(batches(list, tracks, 8).map((b) => b.map((x) => x.account)), [[9n], [1n], [2n]]);
+  // Once advanced, they go to the back of the line.
+  advanced(tracks.get(1n)!, 100, { more: true, halted: false });
+  assert.deepEqual(due(tracks, { now: 101, sweepSecs: 60, maxSweeps: 2 }).map((d) => d.account), [9n, 2n, 3n]);
+});
+
+test("strangers' accounts cost no reads", () => {
+  const tracks: Tracks = new Map();
+  const ours = new Set(["PROGRAM"]);
+  apply(tracks, venue("AccountOpened", { account: 1n, manager: "SOMEBODY" }), ours);
+  apply(tracks, venue("AccountOpened", { account: 2n, manager: "PROGRAM" }), ours);
+  assert.deepEqual([tracks.get(1n)!.foreign, tracks.get(2n)!.foreign], [true, false]);
+  // Nothing to do yet, so nothing to read.
+  assert.deepEqual(needsInfo(tracks, 0), []);
+  for (const a of [1n, 2n]) apply(tracks, venue("OrderPlaced", { account: a, order: 1, active_from: 0n }));
+  assert.deepEqual(needsInfo(tracks, 0), [2n]);
+  // After a restart the manager is unknown: known challenges are read first.
+  for (const a of [3n, 4n]) track(tracks, a).pending.set(1, 0n);
+  seedChallenge(tracks, 4n, { account: 4n, stage: Stage.Phase1 });
+  assert.deepEqual(needsInfo(tracks, 0), [4n, 2n, 3n]);
+});
+
 test("failing accounts back off exponentially, capped", () => {
   const tracks = setup();
   apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, active_from: 0n }));
