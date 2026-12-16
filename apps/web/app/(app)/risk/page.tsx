@@ -1,0 +1,48 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Doc, Part } from "@/components/app/Doc";
+import { Head } from "@/components/app/ui";
+
+export const metadata: Metadata = { title: "Risk notice", description: "What can go wrong with a challenge, and what it does not tell you about real trading." };
+
+export default function RiskPage() {
+  return (
+    <>
+      <Head title="Risk notice." slim />
+      <Doc tone="light">
+        <Part title="Most challenges fail">
+          <p>
+            Passing needs profit without a deep loss on the way, and most people who try that do not manage it. Expect to lose the fee. The share of
+            challenges that got funded here is on the <Link href="/transparency">transparency page</Link>.
+          </p>
+        </Part>
+        <Part title="Results are simulated">
+          <p>
+            Orders fill against a published price with no spread, no market depth and no effect on the market. A real market would fill you worse. A
+            result here says little about trading with real money, and past results do not predict later ones.
+          </p>
+        </Part>
+        <Part title="Prices come in steps">
+          <p>
+            A price arrives every five minutes, or every 10 seconds on Sprint. Between two of them the market can move past your stop loss, and the stop fills at the next price, not
+            at yours. Such a step can also take the account below its loss limit before you can react.
+          </p>
+        </Part>
+        <Part title="Leverage">
+          <p>
+            Leverage multiplies losses as much as gains. At 1:5, a 1% move against a position that uses all your margin costs 5% of the account, which is
+            the whole daily limit on the 10K to 100K plans.
+          </p>
+        </Part>
+        <Part title="The technology">
+          <ul>
+            <li>The contracts have not been audited by an outside firm, and a bug could lose a reserve or an account.</li>
+            <li>The price oracle can publish a wrong price, and the contracts would use it.</li>
+            <li>The network or our servers can be slow or down, and a transaction can fail after you sign it.</li>
+            <li>The test network can be reset.</li>
+          </ul>
+        </Part>
+      </Doc>
+    </>
+  );
+}

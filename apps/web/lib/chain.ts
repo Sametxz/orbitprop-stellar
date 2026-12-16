@@ -1,0 +1,88 @@
+import "server-only";
+import {
+  OrbitError,
+  PropChallenge,
+  allChallenges,
+  paymentAsset,
+  quoteWithXlm,
+  traderChallenges,
+  vaultHoldings,
+  type Challenge,
+  type Deployment,
+  type Network,
+  type Product,
+  type TraderChallenge,
+  type Vault,
+} from "@orbitprop/sdk";
+import { plansOf, type Plan } from "./catalog.ts";
+import { Shared } from "./shared.ts";
+
+/** What every page shares: plans, the books, prices. Never pushed out by visitors. */
+const site = new Shared(60_000);
+/** Anyone can ask for any address or number, so these are few and the stalest go first. */
+const traders = new Shared(60_000, 200);
+const challenges = new Shared(5_000, 200);
+/** A product is frozen once a challenge was sold on it. */
+const sold = new Shared(3_600_000);
+
+const program = (network: Network, deployment: Deployment) => new PropChallenge(network, deployment.contracts.prop_challenge.id);
+const keyOf = (what: string, d: Deployment) => `${what}:${d.contracts.prop_challenge.id}`;
+
+export function readPlans(network: Network, deployment: Deployment): Promise<Plan[]> {
+  return site.get(keyOf("plans", deployment), async () => plansOf(await program(network, deployment).products(), deployment));
+}
+
+export interface Books {
+  challenges: Challenge[];
+  vault: Vault;
+  /** What the contract holds of the payment asset, by the asset's own books. */
+  held: bigint;
+  /** Unix seconds of the read. */
+  readAt: number;
+}
+
+/** Every challenge sold and the vault behind them. */
+export function readBooks(network: Network, deployment: Deployment): Promise<Books> {
+  return site.get(keyOf("books", deployment), async () => {
+    const [challenges, vault, held] = await Promise.all([
+      allChallenges(network, deployment),
+      program(network, deployment).vault(),
+      vaultHoldings(network, deployment),
+    ]);
+    return { challenges, vault, held, readAt: Math.floor(Date.now() / 1000) };
+  });
+}
+
+/** XLM each plan's fee costs now, by product id; empty when there is no market to ask. */
+export async function readXlmPrices(network: Network, deployment: Deployment, plans: Plan[]): Promise<Map<number, bigint>> {
+  const asset = paymentAsset(deployment);
+  if (!asset.issuer || !network.horizonUrl) return new Map();
+  try {
+    return await site.get(keyOf("xlm", deployment), async () => {
+      const quotes = await Promise.all(plans.map((p) => quoteWithXlm(network, asset, p.product.fee)));
+      return new Map(plans.map((p, i) => [p.id, quotes[i]!.cost]));
+    });
+  } catch {
+    return new Map(); // the page says the price is quoted at checkout
+  }
+}
+
+/** A trader's challenges, newest first. */
+export function readTrader(network: Network, deployment: Deployment, trader: string): Promise<TraderChallenge[]> {
+  return traders.get(`${keyOf("trader", deployment)}:${trader}`, () => traderChallenges(network, deployment, trader));
+}
+
+/** One challenge with its product; nothing if there is no such challenge. */
+export function readChallenge(network: Network, deployment: Deployment, id: bigint): Promise<{ challenge: Challenge; product: Product } | undefined> {
+  return challenges.get(`${keyOf("challenge", deployment)}:${id}`, async () => {
+    const p = program(network, deployment);
+    try {
+      const challenge = await p.challenge(id);
+      const product = await sold.get(`${keyOf("product", deployment)}:${challenge.product}`, async () => (await p.product(challenge.product)).product);
+      return { challenge, product };
+    } catch (e) {
+      if (e instanceof OrbitError && e.code === "ChallengeNotFound") return undefined;
+      throw e;
+    }
+  });
+}

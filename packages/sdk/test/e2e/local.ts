@@ -1,5 +1,6 @@
 // End-to-end check of the SDK against the local network and the contracts
-// from `pnpm deploy:local`. A fresh trader joins Demo Sprint, opens a market
+// from `pnpm deploy:local`. A fresh trader buys test USDC with XLM on the
+// local DEX, joins Demo Sprint, opens a market
 // position and advances until it fills; the program's evaluation and stage
 // checks are exercised along the way. A delegated session key then sets
 // brackets and places and cancels a limit entry; the owner closes the
@@ -17,9 +18,17 @@ import {
   Side,
   Stage,
   Venue,
+  bringUpToDate,
+  buyWithXlm,
+  cannotBuy,
+  ensurePayment,
   formatUnits,
   fund,
+  holdings,
+  isLastPage,
   keypairSigner,
+  paymentAsset,
+  quoteWithXlm,
   rpcServer,
   toUnits,
   verifyAccount,
@@ -45,7 +54,28 @@ async function main() {
   const productId = pc.products.demo_sprint;
   assert.notEqual(productId, undefined, "demo_sprint not deployed");
   const product = await program.product(productId!);
-  console.log(`product ${product.product.name}: fee ${formatUnits(product.product.fee)} XLM`);
+  const pay = paymentAsset(deployment);
+  const fee = product.product.fee;
+  console.log(`product ${product.product.name}: fee ${formatUnits(fee)} ${pay.code}`);
+
+  // A new wallet holds only XLM: without the payment asset it cannot join.
+  const empty = await holdings(network, pay, signer.address);
+  assert.deepEqual([empty.funded, empty.trusted, empty.asset], [true, false, 0n]);
+  await assert.rejects(program.join(productId!));
+  // A purchase never spends more than its quote allows, and then changes nothing.
+  const quote = await quoteWithXlm(network, pay, fee);
+  assert.equal(cannotBuy(empty, quote), undefined);
+  await assert.rejects(
+    buyWithXlm(network, signer, { ...quote, maxCost: quote.cost / 2n }),
+    (err: unknown) => err instanceof OrbitError && err.code === "PriceMoved",
+  );
+  assert.equal((await holdings(network, pay, signer.address)).trusted, false, "a failed purchase left a trustline");
+  // One transaction adds the trustline and buys exactly the fee.
+  await buyWithXlm(network, signer, quote);
+  const bought = await holdings(network, pay, signer.address);
+  assert.deepEqual([bought.trusted, bought.asset], [true, fee]);
+  assert.ok(empty.xlm - bought.xlm <= quote.maxCost + 1_000_000n, "spent more than the quote allows");
+  console.log(`bought ${formatUnits(bought.asset)} ${pay.code} for ${formatUnits(quote.cost)} XLM`);
 
   const soldBefore = product.sold;
   const account = await program.join(productId!);
@@ -56,6 +86,7 @@ async function main() {
   console.log(`joined: account ${account}`);
   assert.equal(challenge.stage, Stage.Phase1);
   assert.equal(challenge.reserved > 0n, true, "join reserves the payout cap");
+  assert.equal((await holdings(network, pay, signer.address)).asset, 0n, "join takes exactly the fee");
 
   const e = await program.evaluate(account);
   assert.equal(e.stage, Stage.Phase1);
@@ -128,7 +159,7 @@ async function main() {
   let page = await reader.read({ startLedger: deployment.startLedger ?? 1 });
   for (;;) {
     mine.push(...page.events.filter((e) => (e.event.data as { account?: bigint }).account === account));
-    if (page.events.length === 0) break;
+    if (isLastPage(page)) break;
     page = await reader.read({ cursor: page.cursor });
   }
   const names = mine.map((e) => e.event.name);
@@ -149,6 +180,47 @@ async function main() {
   const links = await verifyLinks(network, deployment);
   assert.ok(links.every((l) => l.ok), JSON.stringify(links.filter((l) => !l.ok)));
   console.log(`verify: ${audit.fills.length} fills checked, ${code.length} contracts match, ${links.length} links ok`);
+
+  // A plan on the archived price feed, from purchase to a verified fill.
+  const planId = pc.products["10k"];
+  assert.notEqual(planId, undefined, "the 10k plan is not deployed");
+  const plan = (await program.product(planId!)).product;
+  await ensurePayment(network, deployment, signer, plan.fee);
+  assert.equal(await ensurePayment(network, deployment, signer, plan.fee), undefined, "nothing is missing the second time");
+  // Somebody else opens an account after this purchase was simulated, so it
+  // gets another number than it was simulated with, and still goes through
+  // with one signature.
+  const rival = keypairSigner(Keypair.random(), network.networkPassphrase);
+  await fund(network, rival.address);
+  await ensurePayment(network, deployment, rival, fee);
+  let signatures = 0;
+  let overtaken = 0n;
+  const slow = new PropChallenge(network, pc.id, {
+    ...signer,
+    signTransaction: async (...args: Parameters<typeof signer.signTransaction>) => {
+      if (signatures++ === 0) overtaken = await new PropChallenge(network, pc.id, rival).join(productId!);
+      return signer.signTransaction(...args);
+    },
+  });
+  const planAccount = await slow.join(planId!);
+  assert.equal(signatures, 1, "the purchase had to be signed again");
+  assert.ok(planAccount > overtaken);
+  const owned = await slow.challenge(planAccount);
+  assert.deepEqual([owned.trader, owned.account], [signer.address, planAccount]);
+  console.log(`plan bought as account ${planAccount}, after ${overtaken} got in first`);
+  assert.equal((await venue.info(planAccount)).markets.length, 4);
+  // SOL, the market only these plans have.
+  const sol = plan.markets.findIndex((m) => m.asset.tag === "Other" && m.asset.values[0] === "SOL");
+  await venue.openMarket(planAccount, { market: sol, side: Side.Long, notional: toUnits("5000") });
+  let planFills = 0;
+  for (let i = 0; i < 60 && planFills === 0; i++) {
+    await sleep(4_000);
+    planFills = (await bringUpToDate(network, deployment, signer, planAccount)).fills;
+  }
+  assert.equal(planFills, 1, "the plan's order did not fill");
+  const planAudit = await verifyAccount(network, deployment, planAccount);
+  assert.deepEqual(planAudit.problems, []);
+  console.log(`plan ${plan.name}: SOL filled at ${formatUnits(planAudit.fills[0]!.price, 14)}, verified`);
   console.log("e2e ok");
 }
 

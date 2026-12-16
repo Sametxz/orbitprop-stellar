@@ -27,13 +27,14 @@ interface FakeArchive {
   gapsFail: boolean;
 }
 
-function keeper(fake: FakeArchive) {
+function keeper(...fakes: FakeArchive[]) {
   const logs: Array<Record<string, unknown>> = [];
   const k = new Keeper(network, deployment, keypairSigner(Keypair.random(), network.networkPassphrase), {
     sweepSecs: 60,
     log: (e) => logs.push(e),
   });
-  const archive = {
+  const archives = fakes.map((fake, i) => ({
+    contractId: `adapter-${i}`,
     lastTimestamp: async () => fake.head,
     catchUp: async () => {
       const n = fake.newTicks;
@@ -45,8 +46,8 @@ function keeper(fake: FakeArchive) {
       if (fake.gapsFail) throw new Error("rpc timeout");
       return [];
     },
-  };
-  (k as unknown as { archive: typeof archive }).archive = archive;
+  }));
+  (k as unknown as { archives: typeof archives }).archives = archives;
   const at = (now: number) => ((k as unknown as { now: number }).now = now);
   return { k, logs, at };
 }
@@ -73,6 +74,22 @@ test("archive-behind is raised once, then again only after the repeat interval",
   at(start + ARCHIVE_BEHIND_REPEAT_SECS);
   await k.record();
   assert.equal(behind(logs), 2);
+});
+
+test("a replaced adapter is kept up to date next to the current one", async () => {
+  const start = 1_000_000 + ARCHIVE_BEHIND_ALERT_SECS + 1;
+  const { k, logs, at } = keeper({ head: BigInt(start), newTicks: 2, gapsFail: false }, { head: 1_000_000n, newTicks: 1, gapsFail: false });
+  at(start + 600);
+  assert.equal(await k.record(), 3);
+  assert.deepEqual(
+    logs.filter((l) => l.archived).map((l) => [l.adapter, l.archived]),
+    [
+      ["adapter-0", 2],
+      ["adapter-1", 1],
+    ],
+  );
+  // Each archive raises its own alert.
+  assert.deepEqual(logs.filter((l) => l.alert === "archive-behind").map((l) => l.adapter), ["adapter-1"]);
 });
 
 test("an archive within the alert window raises nothing", async () => {

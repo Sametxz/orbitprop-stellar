@@ -22,8 +22,9 @@ export class TxPendingError extends OrbitError {
   constructor(
     contract: string,
     readonly hash: string,
+    detail?: string,
   ) {
-    super(contract, "TxPending");
+    super(contract, "TxPending", detail);
     this.name = "TxPendingError";
   }
 }

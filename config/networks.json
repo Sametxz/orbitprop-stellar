@@ -2,7 +2,12 @@
   "local": {
     "rpcUrl": "http://localhost:8000/rpc",
     "networkPassphrase": "Standalone Network ; February 2017",
-    "friendbotUrl": "http://localhost:8000/friendbot"
+    "friendbotUrl": "http://localhost:8000/friendbot",
+    "horizonUrl": "http://localhost:8000",
+    "reflector": "demo_oracle",
+    "payment": {
+      "code": "USDC"
+    }
   },
   "testnet": {
     "rpcUrl": "https://soroban-testnet.stellar.org",
@@ -11,6 +16,11 @@
     ],
     "networkPassphrase": "Test SDF Network ; September 2015",
     "friendbotUrl": "https://friendbot.stellar.org",
-    "reflector": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63"
+    "horizonUrl": "https://horizon-testnet.stellar.org",
+    "reflector": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+    "payment": {
+      "code": "USDC",
+      "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+    }
   }
 }

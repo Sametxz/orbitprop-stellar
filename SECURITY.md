@@ -21,12 +21,33 @@ anyone can check it. Here is who can affect what.
 | `venue` contract | Run accounts by fixed rules | Be changed: it has no admin and no upgrade function | `/verify` (WASM hash, exported functions) |
 | `prop_challenge` admin | Add products; change a product (including its oracle) until the first is sold; switch products on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a sold product; touch reserved payout funds; change any account's rules or outcome. Each challenge's payouts are bounded by its lifetime cap, reserved at join (in the current program; see "Replaced programs") | `/verify` (hash, wiring, vault, cap below fee on the demo product) |
 | Anyone | Fund the vault; advance any account; extend the Reflector archive; open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written. Not archiving a tick within the feed's history does lose that price for everyone (see "Trust window") | Core property tests; `verify_account` |
-| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with Freighter it offers a button) |
+| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
 | Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke. The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract | `get_account` shows the delegate and its last ledger |
 | Reflector's operators | Publish the prices of the `standard` product | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
 | `demo_oracle` (sprint product) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: sprint is a fast practice product, and its lifetime payout cap (8 XLM) is below its fee (10 XLM), so knowing the future does not pay. `standard` on Reflector is the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
-| Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with Freighter without your approval in Freighter | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
+| Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with a wallet without your approval in that wallet | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
 | RPC providers (SDF; Ankr when SDF's is down or unhealthy) | Answer reads and simulations, possibly wrongly; be down (the web server, and the keeper after repeated failures, then use the other; a page, the MCP server and the scripts keep the RPC they started with) | Forge a signed transaction; take over from a working SDF RPC (a fallback is used only when SDF's fails its health and passphrase check, never for reporting a later ledger) | Run the SDK checks against another RPC |
+
+## Accounts of a challenge
+
+- Every stage (phase 1, phase 2, funded) runs on its own venue account that
+  starts at the plan's size. Only the program opens it, only when the
+  account before it is up to date, flat and at its target, and only with the
+  trader's signature. Profit is never carried over, and a passed account no
+  longer counts: what happens on it afterwards changes nothing.
+- The venue has no admin and cannot tell who should own an account, so
+  anyone can open accounts in anyone's name. The program never accepts
+  those: it uses only the accounts it opened itself.
+- A delegate key is set per account. It does not follow the challenge to the
+  next account; the owner sets it again.
+- Account numbers come from one counter. If others open accounts between a
+  purchase's simulation and its ledger, the number moves on. The SDK leaves
+  room for 4 such accounts; with more, the transaction fails without taking
+  the fee and has to be signed again.
+- **Idle challenges.** A challenge has no time limit, and its payout reserve
+  stays locked until it fails or is paid out. Nobody, the admin included,
+  can end an idle one, so abandoned challenges keep part of the vault
+  locked.
 
 ## Prices and time
 
@@ -57,7 +78,9 @@ anyone can check it. Here is who can affect what.
 the same venue (`deploy.mjs --program-only`). The old program's products are
 switched off and its free vault funds move to the new one; funds reserved
 for challenges already bought stay with the old program, and those
-challenges keep running under the old code. `deployments/<network>.json`
+challenges keep running under the old code. If the price adapter is
+replaced too, the keeper goes on archiving prices in the old one, so no
+price is lost for accounts opened on it. `deployments/<network>.json`
 lists every replaced program (`prop_challenge.replaces`).
 
 On testnet the program deployed before 15 Dec 2026

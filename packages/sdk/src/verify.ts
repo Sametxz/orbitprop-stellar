@@ -8,8 +8,9 @@ import * as demoGen from "@orbitprop/contracts/demo-oracle";
 import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
 import * as programGen from "@orbitprop/contracts/prop-challenge";
 import { CancelReason, Side, type AccountInfo, type OrderReq } from "@orbitprop/contracts/venue";
-import { EventReader, type OrbitEvent } from "./events.js";
-import { clientOptions, rpcServer, type Deployment, type Network } from "./net.js";
+import { EventReader, isLastPage, type OrbitEvent } from "./events.js";
+import { clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
+import { assetContract, paymentAsset } from "./payment.js";
 import { positionPnl } from "./pnl.js";
 import { readPlain } from "./tx.js";
 import { Venue } from "./venue.js";
@@ -257,7 +258,7 @@ export interface AccountAudit {
   unverified: string[];
 }
 
-function fillOf(e: OrbitEvent): Fill | undefined {
+export function fillOf(e: OrbitEvent): Fill | undefined {
   if (e.source !== "venue" || e.event.name !== "OrderFilled") return undefined;
   const d = e.event.data;
   return {
@@ -310,18 +311,19 @@ export async function accountEvents(
     }
     oldestLedger = page.oldestLedger;
     events.push(...page.events.filter((e) => e.source === "venue" && e.event.data.account === account));
+    const stuck = page.raw === 0 && page.cursor === cursor;
     cursor = page.cursor;
-    if (page.raw === 0) break;
+    if (stuck || isLastPage(page)) break;
   }
   return { events, cursor, oldestLedger };
 }
 
 /** Prices of one market over a tick range, from the account's oracle; each with the timestamp it answers for. */
-type RangeReader = (asset: Asset, from: bigint, n: number) => Promise<Array<{ price: bigint; timestamp: bigint } | undefined>>;
+export type RangeReader = (asset: Asset, from: bigint, n: number) => Promise<Array<{ price: bigint; timestamp: bigint } | undefined>>;
 
-function rangeReader(network: Network, deployment: Deployment, oracle: string): RangeReader | undefined {
+export function rangeReader(network: Network, deployment: Deployment, oracle: string): RangeReader | undefined {
   const opts = { ...clientOptions(network), contractId: oracle };
-  if (oracle === deployment.contracts.reflector_adapter?.id) {
+  if (reflectorAdapters(deployment).includes(oracle)) {
     const c = new adapterGen.Client(opts);
     return async (asset, from, n) =>
       (await readPlain(c.prices_range({ asset: asset as adapterGen.Asset, from, n }))).map((p) => p ?? undefined);
@@ -340,7 +342,7 @@ function rangeReader(network: Network, deployment: Deployment, oracle: string): 
 export const MAX_SCAN_TICKS = 2_048;
 
 /** Prices `from..=to` of one asset, keeping only those the engine would use. */
-async function readMarks(read: RangeReader, asset: Asset, from: bigint, to: bigint, res: bigint): Promise<Marks> {
+export async function readMarks(read: RangeReader, asset: Asset, from: bigint, to: bigint, res: bigint): Promise<Marks> {
   const marks: Array<bigint | undefined> = [];
   let t = from;
   while (t <= to) {
@@ -568,16 +570,17 @@ export interface LinkCheck {
   detail: string;
 }
 
-/**
- * How the contracts point at each other on chain, against the deployment:
- * the program's venue and token, each product's oracle, the adapter's feed,
- * and whether the demo oracle is sealed (no admin left).
- */
 /** A challenge's lifetime payout cap, in token units: start * cap_bps * split_bps / 10^8. */
 export function lifetimeCap(p: { limits: { start: bigint }; rules: { cap_bps: number; split_bps: number } }): bigint {
   return (p.limits.start * BigInt(p.rules.cap_bps) * BigInt(p.rules.split_bps)) / 100_000_000n;
 }
 
+/**
+ * How the contracts point at each other on chain, against the deployment:
+ * the program's venue and token, the asset behind the token, each product's
+ * oracle, the adapter's feed, and whether the demo oracle is sealed (no
+ * admin left).
+ */
 export async function verifyLinks(network: Network, deployment: Deployment): Promise<LinkCheck[]> {
   const opts = clientOptions(network);
   const c = deployment.contracts;
@@ -587,6 +590,14 @@ export async function verifyLinks(network: Network, deployment: Deployment): Pro
   out.push({ what: "prop_challenge runs on the venue", ok: venue === c.venue.id, detail: venue });
   const token = await readPlain(program.token());
   out.push({ what: "prop_challenge pays in the token", ok: token === c.prop_challenge.token, detail: token });
+  // A token contract's id follows from the asset's code and issuer, so this
+  // needs no trust in the deployment file beyond the name it shows.
+  const pay = paymentAsset(deployment);
+  out.push({
+    what: `the token is ${pay.code}${pay.issuer ? ` issued by ${pay.issuer}` : ""}`,
+    ok: token === assetContract(network, pay),
+    detail: assetContract(network, pay),
+  });
   const known = new Set([c.demo_oracle?.id, c.reflector_adapter?.id].filter(Boolean));
   for (const p of await readPlain(program.products())) {
     out.push({

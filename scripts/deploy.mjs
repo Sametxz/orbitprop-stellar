@@ -4,15 +4,29 @@
 // from config/products.toml, fund the payout vault, then join one product and
 // run a smoke trade.
 //
-//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--prebuilt] [--program-only | --retire]
+//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--prebuilt] [--program-only [--no-retire] | --retire | --fund <n>]
+//
+// Fees and payouts are in the network's `payment` asset (config/networks.json):
+// Circle's test USDC on testnet. `local` has none, so the script issues a
+// "USDC" of its own there and sells it for XLM on the local DEX; buying USDC
+// with XLM then works the same on both networks. On testnet the vault is
+// funded by buying USDC on the DEX with friendbot XLM.
 //
 // --program-only replaces only prop-challenge in an existing deployment: the
-// oracles and the venue stay, a new program is deployed with the products,
-// the old program's products are switched off and its free vault funds move
-// to the new vault. Challenges bought from the old program stay on it. The
+// demo oracle and the venue stay, and so does the Reflector adapter unless
+// the products need assets it does not archive. A new program is deployed
+// with the products, the old program's products are switched off and its free
+// vault funds move to the new vault (bought into the new payment asset if it
+// differs). Challenges bought from the old program stay on it. The
 // deployment file is written as soon as the new program is live and lists
-// every replaced program; if a later step fails, --retire repeats the
-// switch-off and the move of free funds (both safe to repeat).
+// every replaced program. If a later step fails, do not run --program-only
+// again (it would deploy one more program): --fund <n> finishes the vault,
+// and --retire the switch-off and the move of free funds of every replaced
+// program (safe to repeat). --no-retire
+// leaves the old program on sale, so that clients can be switched over first;
+// run --retire afterwards.
+//
+// --fund <n> adds the purchases of n friendbot accounts to the vault.
 //
 // --wasm-from-ci deploys the release WASMs a CI run built (its
 // `release-wasm` artifact, fetched with the GitHub CLI) instead of building
@@ -33,6 +47,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { moveFree } from "./lib/move.mjs";
 import { ASSETS, DECIMALS, RESOLUTION, syntheticSeries } from "./lib/series.mjs";
 import { parseToml } from "./lib/toml.mjs";
 
@@ -41,15 +56,25 @@ const args = process.argv.slice(2);
 const ciFlag = args.indexOf("--wasm-from-ci");
 const CI_RUN = ciFlag >= 0 ? args[ciFlag + 1] : undefined;
 if (ciFlag >= 0 && !/^\d+$/.test(CI_RUN ?? "")) throw new Error("--wasm-from-ci needs a GitHub Actions run id");
+const fundFlag = args.indexOf("--fund");
+const FUND = fundFlag >= 0 ? Number(args[fundFlag + 1]) : undefined;
+if (fundFlag >= 0 && !(Number.isInteger(FUND) && FUND >= 1 && FUND <= 100)) throw new Error("--fund needs a number of accounts, 1 to 100");
 const PROGRAM_ONLY = args.includes("--program-only");
+const NO_RETIRE = args.includes("--no-retire");
+if (NO_RETIRE && !PROGRAM_ONLY) throw new Error("--no-retire goes with --program-only");
 const RETIRE = args.includes("--retire");
 // Use the release WASMs already built in target/ (CI builds them in another job).
 const PREBUILT = args.includes("--prebuilt");
-const NETWORK = args.find((a, i) => !a.startsWith("--") && (ciFlag < 0 || i !== ciFlag + 1)) ?? "local";
+const values = [ciFlag, fundFlag].filter((i) => i >= 0).map((i) => i + 1);
+const NETWORK = args.find((a, i) => !a.startsWith("--") && !values.includes(i)) ?? "local";
 const networks = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8"));
 const network = networks[NETWORK];
 if (!network) throw new Error(`unknown network "${NETWORK}"; config/networks.json has ${Object.keys(networks).join(", ")}`);
 if (!network.friendbotUrl) throw new Error(`network "${NETWORK}" has no friendbot; this script only deploys where keys can be funded`);
+if (!network.payment?.code) throw new Error(`network "${NETWORK}" has no payment asset in config/networks.json`);
+// The demo oracle's prices are public in advance, so only a local network may
+// stand it in for the real feed.
+if (network.reflector === "demo_oracle" && NETWORK !== "local") throw new Error("only the local network may use the demo oracle as its feed");
 const configDir = join(root, ".orbit");
 let wasmDir = join(root, "target", "wasm32v1-none", "release");
 /** The CI run the WASMs come from, recorded in the deployment. */
@@ -96,15 +121,23 @@ const DEPLOYER = `orbit-${NETWORK}-deployer`;
 
 const CHUNK = 200;
 const TOKEN = 10n ** 7n;
-/** XLM the deployer puts in the program's vault (payout reserves come from it). */
-const VAULT_SEED = 3_000n;
+/** Issues the local network's USDC. */
+const LOCAL_ISSUER = "orbit-local-usdc-issuer";
+/** USDC the local issuer puts in the vault, and sells on the local DEX. */
+const LOCAL_VAULT = 1_000_000n;
+const LOCAL_OFFER = 10_000_000n;
+/** XLM per USDC of the local offer, close to testnet's pool. */
+const LOCAL_PRICE = "43:100";
 /**
- * Extra friendbot-funded keys that each add FUNDER_AMOUNT to the vault. Every
- * join reserves its product's payout cap, so a public deployment needs a deep
- * vault (released reserves come back when a challenge fails).
+ * Friendbot accounts whose XLM buys the testnet vault's USDC. Every join
+ * reserves its product's payout cap (8,000 for a 100K), so a public
+ * deployment needs a deep vault; reserves come back when a challenge fails.
  */
-const VAULT_FUNDERS = { local: 0, testnet: 6 }[NETWORK] ?? 0;
-const FUNDER_AMOUNT = 9_900n;
+const VAULT_FUNDERS = { local: 0, testnet: 20 }[NETWORK] ?? 0;
+/** XLM each of them sells; the rest covers its reserve and fees. */
+const FUNDER_XLM = 9_900n;
+/** Least share of a quote a purchase accepts. */
+const SLIPPAGE_BPS = 200n;
 
 function stellar(args, { quiet = false } = {}) {
   const needsNetwork = !(args[0] === "keys" || (args[0] === "contract" && args[1] === "build"));
@@ -136,7 +169,7 @@ function invoke(id, fn, params, { send = "yes", source = DEPLOYER } = {}) {
 }
 
 function requirePrebuilt() {
-  for (const name of ["demo_oracle", "venue", "prop_challenge"]) {
+  for (const name of ["demo_oracle", "venue", "prop_challenge", "reflector_adapter"]) {
     if (!existsSync(join(wasmDir, `${name}.wasm`))) throw new Error(`--prebuilt: ${name}.wasm is not in ${wasmDir}`);
   }
 }
@@ -193,8 +226,8 @@ function checkProduct(key, p) {
   int("max_positions", 1, 5);
   int("max_fill_delay_ticks", 0, 100);
   if (p.finality_lag !== undefined) int("finality_lag", 0, 86_400);
-  int("p1_bps", 1, 9_999);
-  int("p2_bps", p.p1_bps + 1, 10_000);
+  int("p1_bps", 1, 10_000);
+  int("p2_bps", 1, 10_000);
   int("split_bps", 1, 10_000);
   int("cap_bps", 1, 10_000);
   int("buffer_bps", 0, 10_000);
@@ -225,6 +258,153 @@ async function fundedKey(name) {
     if (i >= 3 || res.status < 500) throw new Error(`friendbot: HTTP ${res.status}`);
     await sleep(3_000 * (i + 1));
   }
+}
+
+const whole = (units) => (units / TOKEN).toLocaleString("en-US");
+
+/** A classic operation through `stellar tx new`. */
+function classic(op, params, source) {
+  const flags = Object.entries(params).flatMap(([k, v]) => [`--${k}`, String(v)]);
+  return stellar(["tx", "new", op, "--source", source, ...flags], { quiet: true });
+}
+
+/** The payment asset (`code:issuer`) and its token contract, deployed if it is not yet. */
+async function paymentAsset() {
+  const { code } = network.payment;
+  let { issuer } = network.payment;
+  if (!issuer) {
+    if (NETWORK !== "local") throw new Error(`config/networks.json: ${NETWORK}'s payment asset needs an issuer`);
+    issuer = await fundedKey(LOCAL_ISSUER);
+  }
+  const name = `${code}:${issuer}`;
+  const sac = stellar(["contract", "id", "asset", "--asset", name], { quiet: true });
+  try {
+    stellar(["contract", "asset", "deploy", "--asset", name, "--source", DEPLOYER], { quiet: true });
+  } catch (e) {
+    // Already deployed on this network is fine; anything else is not.
+    if (!/exist/i.test(String(e?.message ?? e))) throw e;
+  }
+  if (!network.payment.issuer) {
+    // The issuer makes a market in its own asset, so XLM buys it here too
+    // (each run adds an offer).
+    classic("manage-sell-offer", { selling: name, buying: "native", amount: LOCAL_OFFER * TOKEN, price: LOCAL_PRICE }, LOCAL_ISSUER);
+  }
+  return { name, sac, asset: { code, issuer } };
+}
+
+/** Horizon's best rate for `units` of XLM sold or of the asset bought. */
+async function quote(kind, asset, units) {
+  const amount = `${units / TOKEN}.${String(units % TOKEN).padStart(7, "0")}`;
+  const type = asset.code.length <= 4 ? "credit_alphanum4" : "credit_alphanum12";
+  const query =
+    kind === "send"
+      ? { source_asset_type: "native", source_amount: amount, destination_assets: `${asset.code}:${asset.issuer}` }
+      : {
+          source_assets: "native",
+          destination_asset_type: type,
+          destination_asset_code: asset.code,
+          destination_asset_issuer: asset.issuer,
+          destination_amount: amount,
+        };
+  // A new offer reaches Horizon a moment after its ledger.
+  for (let i = 0; ; i++) {
+    const res = await fetch(`${network.horizonUrl}/paths/strict-${kind}?${new URLSearchParams(query)}`);
+    const records = res.ok ? ((await res.json())._embedded?.records ?? []) : [];
+    // Only the direct XLM/asset market: it is the deep one, and it keeps the
+    // operation free of other assets.
+    const direct = records.find((r) => r.path.length === 0);
+    if (direct) {
+      const field = kind === "send" ? direct.destination_amount : direct.source_amount;
+      const [w, frac = ""] = field.split(".");
+      return BigInt(w + frac.padEnd(7, "0"));
+    }
+    if (i >= 5) throw new Error(`no XLM market for ${asset.code} (Horizon ${res.status})`);
+    await sleep(2_000);
+  }
+}
+
+function tokenBalance(pay, address) {
+  return BigInt(invoke(pay.sac, "balance", { id: address }, { send: "no" }));
+}
+
+/** Trust the asset and sell `xlm` units of XLM for it. Returns the units held after. */
+async function sellXlm(pay, key, address, xlm) {
+  classic("change-trust", { line: pay.name }, key);
+  const out = await quote("send", pay.asset, xlm);
+  classic(
+    "path-payment-strict-send",
+    {
+      "send-asset": "native",
+      "send-amount": xlm,
+      destination: address,
+      "dest-asset": pay.name,
+      "dest-min": (out * (10_000n - SLIPPAGE_BPS)) / 10_000n,
+    },
+    key,
+  );
+  return tokenBalance(pay, address);
+}
+
+/** Make sure `address` holds `units` of the asset, buying the missing part with XLM. */
+async function ensureTokens(pay, key, address, units) {
+  classic("change-trust", { line: pay.name }, key);
+  const missing = units - tokenBalance(pay, address);
+  if (missing <= 0n) return;
+  const cost = await quote("receive", pay.asset, missing);
+  classic(
+    "path-payment-strict-receive",
+    {
+      "send-asset": "native",
+      "send-max": (cost * (10_000n + SLIPPAGE_BPS)) / 10_000n,
+      destination: address,
+      "dest-asset": pay.name,
+      "dest-amount": missing,
+    },
+    key,
+  );
+}
+
+/** `n` friendbot accounts not used before each put their XLM's worth of the asset in the vault. */
+async function fundVault(pay, program, n) {
+  let total = 0n;
+  for (let i = 0; i < n; i++) {
+    // A fresh key per purchase: the friendbot gives an address XLM only once.
+    const key = `orbit-${NETWORK}-funder-${Date.now().toString(36)}`;
+    const from = await fundedKey(key);
+    const amount = await sellXlm(pay, key, from, FUNDER_XLM * TOKEN);
+    invoke(program, "fund_vault", { from, amount: amount.toString() }, { source: key });
+    total += amount;
+    console.log(`   vault: +${whole(amount)} ${pay.asset.code} (${i + 1}/${n})`);
+  }
+  return total;
+}
+
+/** Every market of the Reflector-priced products this network gets, once each. */
+function archivedAssets(products) {
+  const archived = [
+    ...new Set(
+      Object.values(products)
+        .filter((p) => p.oracle === "reflector" && (!p.networks || p.networks.includes(NETWORK)))
+        .flatMap((p) => p.markets),
+    ),
+  ];
+  if (archived.length > 8) throw new Error(`reflector-adapter archives at most 8 assets, products need ${archived.length}`);
+  return archived;
+}
+
+/** Deploy a reflector-adapter over `source` for `archived`. */
+function deployAdapter(source, archived) {
+  console.log(`   wrap the price feed ${source} with reflector-adapter (${archived.join(", ")})`);
+  const wasm = join(wasmDir, "reflector_adapter.wasm");
+  const id = stellar(
+    [
+      "contract", "deploy", "--wasm", wasm, "--source", DEPLOYER, "--",
+      "--source", source,
+      "--assets", JSON.stringify(archived.map((sym) => ({ Other: sym }))),
+    ],
+    { quiet: true },
+  );
+  return { id, wasmSha256: sha256File(wasm), source };
 }
 
 /** Add the products of config/products.toml this network gets; returns their ids. */
@@ -271,8 +451,10 @@ function addProducts(program, oracles, products) {
 }
 
 /** Join demo_sprint, place a market order, wait for the fill. */
-async function smoke(venue, program, productIds, deployer) {
-  console.log("   smoke: join demo_sprint (fee in XLM) and place a market order");
+async function smoke(pay, venue, program, productIds, deployer) {
+  console.log(`   smoke: buy the fee in ${pay.asset.code} with XLM, join demo_sprint and place a market order`);
+  const { product } = invoke(program, "product", { id: productIds.demo_sprint }, { send: "no" });
+  await ensureTokens(pay, DEPLOYER, deployer, BigInt(product.fee));
   const account = invoke(program, "join", { trader: deployer, product: productIds.demo_sprint });
   const placed = invoke(venue, "place", {
     caller: deployer,
@@ -307,39 +489,95 @@ async function smoke(venue, program, productIds, deployer) {
   console.log(`   filled: position ${pos.id} entry ${pos.entry}; equity ${view.equity}; vault ${JSON.stringify(vault)}`);
 }
 
-/** Replace prop-challenge in an existing deployment; the rest stays. */
 /**
- * Switch off the replaced program's products and move its free vault funds
- * to the current program. Safe to run again: products already off stay off,
- * and only what is free is moved. Reserved funds stay with the old program's
+ * Retire every program this deployment has replaced, newest first. All of
+ * them: a --program-only run that failed half-way and was run again leaves
+ * two, and the older one would stay on sale.
+ */
+async function retire(pay, deployment, deployer) {
+  const { id: program, replaces } = deployment.contracts.prop_challenge;
+  const old = [replaces ?? []].flat();
+  if (old.length === 0) throw new Error("this deployment replaced no program");
+  for (const p of old) await retireOne(pay, program, p, deployer);
+}
+
+/**
+ * Switch off a replaced program's products and move its free vault funds to
+ * `program`. Safe to run again: only what is on is switched off, and only
+ * what is free is moved. Reserved funds stay with the old program's
  * challenges.
  */
-function retire(deployment, oldProducts, deployer) {
-  const program = deployment.contracts.prop_challenge.id;
-  const oldProgram = [deployment.contracts.prop_challenge.replaces ?? []].flat()[0];
-  if (!oldProgram) throw new Error("this deployment replaced no program");
-  for (const id of Object.values(oldProducts)) {
-    invoke(oldProgram, "set_active", { id, active: false });
+async function retireOne(pay, program, oldProgram, deployer) {
+  console.log(`   ${oldProgram}:`);
+  const products = invoke(oldProgram, "products", {}, { send: "no" });
+  for (const [id, p] of products.entries()) {
+    if (p.active) invoke(oldProgram, "set_active", { id, active: false });
   }
-  const oldVault = invoke(oldProgram, "vault", {}, { send: "no" });
-  const free = BigInt(oldVault.free);
-  if (free > 0n) {
-    invoke(oldProgram, "withdraw_free", { to: deployer, amount: free.toString() });
-    invoke(program, "fund_vault", { from: deployer, amount: free.toString() });
+  const vault = () => invoke(oldProgram, "vault", {}, { send: "no" });
+  const oldToken = invoke(oldProgram, "token", {}, { send: "no" });
+  const native = stellar(["contract", "id", "asset", "--asset", "native"], { quiet: true });
+  const unit = oldToken === native ? "XLM" : oldToken === pay.sac ? pay.asset.code : oldToken;
+  const same = oldToken === pay.sac;
+  if (!same && oldToken !== native) throw new Error(`the old program is paid in ${unit}; this script can sell only XLM`);
+  // Reading the balance needs the trustline.
+  if (!same) classic("change-trust", { line: pay.name }, DEPLOYER);
+  // Where a run that failed half-way left the money.
+  const file = join(configDir, `retire-${oldProgram}.json`);
+  const moved = await moveFree({
+    note: {
+      load: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined),
+      save: (n) => writeFileSync(file, JSON.stringify(n)),
+      clear: () => rmSync(file, { force: true }),
+    },
+    free: () => BigInt(vault().free),
+    held: () => tokenBalance(pay, deployer),
+    withdraw: (amount) => invoke(oldProgram, "withdraw_free", { to: deployer, amount: amount.toString() }),
+    convert: same ? undefined : (amount) => sellXlm(pay, DEPLOYER, deployer, amount),
+    fund: (amount) => invoke(program, "fund_vault", { from: deployer, amount: amount.toString() }),
+  });
+  if (moved) {
+    console.log(`   moved ${whole(moved.withdrawn)} ${unit}${same ? "" : `, sold for ${whole(moved.funded)} ${pay.asset.code}`}`);
   }
-  console.log(`   moved ${free / TOKEN} XLM; ${BigInt(oldVault.reserved) / TOKEN} XLM stays reserved for the old program's challenges`);
+  console.log(`   ${whole(BigInt(vault().reserved))} ${unit} stays reserved for the old program's challenges`);
 }
 
 /** `--retire`: finish a --program-only run that stopped after writing the file. */
 async function retireOnly() {
   const deployment = JSON.parse(readFileSync(join(root, "deployments", `${NETWORK}.json`), "utf8"));
   const deployer = await fundedKey(DEPLOYER);
-  const oldProgram = [deployment.contracts.prop_challenge.replaces ?? []].flat()[0];
-  if (!oldProgram) throw new Error("this deployment replaced no program");
-  const oldProducts = invoke(oldProgram, "products", {}, { send: "no" }).map((_, i) => i);
-  retire(deployment, oldProducts, deployer);
+  await retire(await paymentAsset(), deployment, deployer);
 }
 
+/** The price feed the adapter wraps: the network's, or the demo oracle locally. */
+function feed(demoOracle) {
+  return network.reflector === "demo_oracle" ? demoOracle : network.reflector;
+}
+
+/** Put the first funds in a new program's vault: join reserves each product's payout cap from it. */
+async function seedVault(pay, program) {
+  if (network.payment.issuer) {
+    const total = await fundVault(pay, program, VAULT_FUNDERS);
+    console.log(`   vault funded with ${whole(total)} ${pay.asset.code}`);
+  } else {
+    // A transfer from the issuer mints.
+    invoke(program, "fund_vault", { from: pay.asset.issuer, amount: (LOCAL_VAULT * TOKEN).toString() }, { source: LOCAL_ISSUER });
+    console.log(`   vault funded with ${whole(LOCAL_VAULT * TOKEN)} ${pay.asset.code}`);
+  }
+}
+
+/** `--fund n`: deepen the current program's vault. */
+async function fundOnly() {
+  if (!network.payment.issuer) throw new Error("--fund buys the network's payment asset; the local vault is minted at deploy");
+  const deployment = JSON.parse(readFileSync(join(root, "deployments", `${NETWORK}.json`), "utf8"));
+  await fundedKey(DEPLOYER);
+  const pay = await paymentAsset();
+  const program = deployment.contracts.prop_challenge;
+  if (program.token !== pay.sac) throw new Error(`the deployed program is paid in ${program.token}, not ${pay.name}`);
+  const total = await fundVault(pay, program.id, FUND);
+  console.log(`added ${whole(total)} ${pay.asset.code}; vault ${JSON.stringify(invoke(program.id, "vault", {}, { send: "no" }))}`);
+}
+
+/** Replace prop-challenge in an existing deployment; the rest stays. */
 async function redeployProgram() {
   const file = join(root, "deployments", `${NETWORK}.json`);
   const old = JSON.parse(readFileSync(file, "utf8"));
@@ -359,19 +597,32 @@ async function redeployProgram() {
   }
   console.log(`2/5 deployer key on ${NETWORK} (in .orbit/)`);
   const deployer = await fundedKey(DEPLOYER);
+  const pay = await paymentAsset();
 
-  console.log(`3/5 deploy prop-challenge on venue ${c.venue.id}`);
+  console.log(`3/5 deploy prop-challenge on venue ${c.venue.id}, paid in ${pay.asset.code}`);
+  // The adapter archives a fixed list of assets: replace it when the products
+  // need others. Accounts opened on the old one keep it.
+  const archived = archivedAssets(products);
+  let adapter = c.reflector_adapter;
+  if (archived.length > 0 && network.reflector) {
+    const has = adapter ? invoke(adapter.id, "assets", {}, { send: "no" }).map((a) => a.Other) : [];
+    if (archived.some((sym) => !has.includes(sym))) {
+      const old = adapter;
+      adapter = deployAdapter(feed(c.demo_oracle.id), archived);
+      if (old) adapter.replaces = [old.id, ...(old.replaces ?? [])];
+    }
+  }
   const programWasm = join(wasmDir, "prop_challenge.wasm");
   const program = stellar(
     [
       "contract", "deploy", "--wasm", programWasm, "--source", DEPLOYER, "--",
-      "--admin", deployer, "--venue", c.venue.id, "--token", c.prop_challenge.token,
+      "--admin", deployer, "--venue", c.venue.id, "--token", pay.sac,
     ],
     { quiet: true },
   );
   const oracles = {
     demo_oracle: c.demo_oracle.id,
-    ...(c.reflector_adapter ? { reflector: c.reflector_adapter.id } : {}),
+    ...(adapter ? { reflector: adapter.id } : {}),
   };
   const productIds = addProducts(program, oracles, products);
   const oldProgram = c.prop_challenge.id;
@@ -380,9 +631,8 @@ async function redeployProgram() {
   // stays was built by that run too.
   const sameBuild =
     build &&
-    ["demo_oracle", "reflector_adapter", "venue"].every(
-      (k) => !c[k] || c[k].wasmSha256 === sha256File(join(wasmDir, `${k}.wasm`)),
-    );
+    ["demo_oracle", "venue"].every((k) => c[k].wasmSha256 === sha256File(join(wasmDir, `${k}.wasm`))) &&
+    (!adapter || adapter.wasmSha256 === sha256File(join(wasmDir, "reflector_adapter.wasm")));
   const { build: _oldBuild, ...rest } = old;
   const deployment = {
     ...rest,
@@ -390,10 +640,12 @@ async function redeployProgram() {
     ...(sameBuild ? { build } : {}),
     contracts: {
       ...c,
+      ...(adapter ? { reflector_adapter: adapter } : {}),
       prop_challenge: {
         id: program,
         wasmSha256: sha256File(programWasm),
-        token: c.prop_challenge.token,
+        token: pay.sac,
+        asset: pay.asset,
         products: productIds,
         ...(build && !sameBuild ? { build } : {}),
         // Every program this one replaced, newest first.
@@ -405,11 +657,16 @@ async function redeployProgram() {
   // leaves the file pointing at it; `--retire` finishes the next step.
   writeFileSync(file, JSON.stringify(deployment, null, 2) + "\n");
 
-  console.log(`4/5 switch off the old program's products and move its free funds`);
-  retire(deployment, c.prop_challenge.products, deployer);
+  await seedVault(pay, program);
+  if (NO_RETIRE) {
+    console.log("4/5 the old program stays on sale; run --retire once clients use the new one");
+  } else {
+    console.log("4/5 switch off the old program's products and move its free funds");
+    await retire(pay, deployment, deployer);
+  }
 
   console.log("5/5 smoke trade");
-  await smoke(c.venue.id, program, productIds, deployer);
+  await smoke(pay, c.venue.id, program, productIds, deployer);
   console.log(`\nDone. Wrote deployments/${NETWORK}.json\n  prop_challenge ${program} (replaces ${oldProgram})`);
 }
 
@@ -434,7 +691,6 @@ async function main() {
 
   console.log("3/6 deploy demo-oracle and load a synthetic series");
   const oracleWasm = join(wasmDir, "demo_oracle.wasm");
-  const adapterWasm = join(wasmDir, "reflector_adapter.wasm");
   const oracle = stellar(
     [
       "contract", "deploy", "--wasm", oracleWasm, "--source", DEPLOYER, "--",
@@ -460,28 +716,8 @@ async function main() {
 
   const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
   for (const [key, p] of Object.entries(products)) checkProduct(key, p);
-  let adapter;
-  // The adapter archives a fixed list of assets: every market of the
-  // Reflector-priced products this network gets.
-  const archived = [
-    ...new Set(
-      Object.values(products)
-        .filter((p) => p.oracle === "reflector" && (!p.networks || p.networks.includes(NETWORK)))
-        .flatMap((p) => p.markets),
-    ),
-  ];
-  if (network.reflector && archived.length > 0) {
-    if (archived.length > 8) throw new Error(`reflector-adapter archives at most 8 assets, products need ${archived.length}`);
-    console.log(`   wrap the Reflector feed ${network.reflector} with reflector-adapter (${archived.join(", ")})`);
-    adapter = stellar(
-      [
-        "contract", "deploy", "--wasm", adapterWasm, "--source", DEPLOYER, "--",
-        "--source", network.reflector,
-        "--assets", JSON.stringify(archived.map((sym) => ({ Other: sym }))),
-      ],
-      { quiet: true },
-    );
-  }
+  const archived = archivedAssets(products);
+  const adapter = network.reflector && archived.length > 0 ? deployAdapter(feed(oracle), archived) : undefined;
 
   console.log("4/6 deploy venue");
   const venueWasm = join(wasmDir, "venue.wasm");
@@ -489,33 +725,20 @@ async function main() {
     quiet: true,
   });
 
-  console.log("5/6 native XLM token (SAC) and prop-challenge");
-  const xlm = stellar(["contract", "id", "asset", "--asset", "native"], { quiet: true });
-  try {
-    stellar(["contract", "asset", "deploy", "--asset", "native", "--source", DEPLOYER], { quiet: true });
-  } catch (e) {
-    // Already deployed on this network is fine; anything else is not.
-    if (!/exist/i.test(String(e?.message ?? e))) throw e;
-  }
+  const pay = await paymentAsset();
+  console.log(`5/6 prop-challenge, paid in ${pay.name}`);
   const programWasm = join(wasmDir, "prop_challenge.wasm");
   const program = stellar(
     [
       "contract", "deploy", "--wasm", programWasm, "--source", DEPLOYER, "--",
-      "--admin", deployer, "--venue", venue, "--token", xlm,
+      "--admin", deployer, "--venue", venue, "--token", pay.sac,
     ],
     { quiet: true },
   );
-  const oracles = { demo_oracle: oracle, ...(adapter ? { reflector: adapter } : {}) };
+  const oracles = { demo_oracle: oracle, ...(adapter ? { reflector: adapter.id } : {}) };
   const productIds = addProducts(program, oracles, products);
 
-  // join reserves each product's payout cap, so the vault needs free funds.
-  invoke(program, "fund_vault", { from: deployer, amount: (VAULT_SEED * TOKEN).toString() });
-  for (let i = 0; i < VAULT_FUNDERS; i++) {
-    const name = `orbit-${NETWORK}-funder-${i}`;
-    const from = await fundedKey(name);
-    invoke(program, "fund_vault", { from, amount: (FUNDER_AMOUNT * TOKEN).toString() }, { source: name });
-  }
-  console.log(`   vault funded with ${VAULT_SEED + BigInt(VAULT_FUNDERS) * FUNDER_AMOUNT} XLM`);
+  await seedVault(pay, program);
 
   const deployment = {
     network: NETWORK,
@@ -525,24 +748,22 @@ async function main() {
     ...(build ? { build } : {}),
     contracts: {
       demo_oracle: { id: oracle, wasmSha256: sha256File(oracleWasm), t0, series: "synthetic" },
-      ...(adapter
-        ? { reflector_adapter: { id: adapter, wasmSha256: sha256File(adapterWasm), source: network.reflector } }
-        : {}),
+      ...(adapter ? { reflector_adapter: adapter } : {}),
       venue: { id: venue, wasmSha256: sha256File(venueWasm) },
-      prop_challenge: { id: program, wasmSha256: sha256File(programWasm), token: xlm, products: productIds },
+      prop_challenge: { id: program, wasmSha256: sha256File(programWasm), token: pay.sac, asset: pay.asset, products: productIds },
     },
   };
   mkdirSync(join(root, "deployments"), { recursive: true });
   writeFileSync(join(root, "deployments", `${NETWORK}.json`), JSON.stringify(deployment, null, 2) + "\n");
 
   console.log("6/6 smoke trade");
-  await smoke(venue, program, productIds, deployer);
+  await smoke(pay, venue, program, productIds, deployer);
   console.log(
-    `\nDone. Wrote deployments/${NETWORK}.json\n  demo_oracle    ${oracle}\n${adapter ? `  reflector_adapter ${adapter}\n` : ""}  venue          ${venue}\n  prop_challenge ${program}\n  xlm (SAC)      ${xlm}`,
+    `\nDone. Wrote deployments/${NETWORK}.json\n  demo_oracle    ${oracle}\n${adapter ? `  reflector_adapter ${adapter.id}\n` : ""}  venue          ${venue}\n  prop_challenge ${program}\n  ${pay.asset.code} (SAC)     ${pay.sac}`,
   );
 }
 
-(RETIRE ? retireOnly() : PROGRAM_ONLY ? redeployProgram() : main()).catch((e) => {
+(FUND ? fundOnly() : RETIRE ? retireOnly() : PROGRAM_ONLY ? redeployProgram() : main()).catch((e) => {
   console.error(e.message);
   process.exit(1);
 });

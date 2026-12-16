@@ -59,6 +59,7 @@ pub struct PriceData {
 /// The source feed's SEP-40 functions this adapter uses.
 #[contractclient(name = "SourceClient")]
 pub trait Source {
+    fn base(env: Env) -> Asset;
     fn resolution(env: Env) -> u32;
     fn decimals(env: Env) -> u32;
     fn last_timestamp(env: Env) -> u64;
@@ -86,6 +87,7 @@ pub enum Error {
 #[derive(Clone)]
 enum DataKey {
     Source,
+    Base,
     Resolution,
     Decimals,
     Assets,
@@ -135,6 +137,7 @@ impl ReflectorAdapter {
         }
         let s = env.storage().instance();
         s.set(&DataKey::Source, &source);
+        s.set(&DataKey::Base, &src.base());
         s.set(&DataKey::Resolution, &resolution);
         s.set(&DataKey::Decimals, &decimals);
         s.set(&DataKey::Assets, &assets);
@@ -147,7 +150,15 @@ impl ReflectorAdapter {
         read_source(&env)
     }
 
-    /// The assets it archives.
+    /// The asset prices are quoted in, as the feed reports it (SEP-40).
+    pub fn base(env: Env) -> Asset {
+        env.storage()
+            .instance()
+            .get(&DataKey::Base)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::Internal))
+    }
+
+    /// The assets it archives (SEP-40).
     pub fn assets(env: Env) -> Vec<Asset> {
         env.storage()
             .instance()
@@ -187,6 +198,25 @@ impl ReflectorAdapter {
     pub fn lastprice(env: Env, asset: Asset) -> Option<PriceData> {
         let res = u64::from(read_resolution(&env));
         archived(&env, &asset, read_head(&env), res)
+    }
+
+    /// Prices of the last `records` archived ticks (at most [`MAX_RANGE`]),
+    /// newest first (SEP-40). Gaps are left out, so the list can be shorter;
+    /// `None` if none of these ticks has a price.
+    pub fn prices(env: Env, asset: Asset, records: u32) -> Option<Vec<PriceData>> {
+        let res = u64::from(read_resolution(&env));
+        let n = u64::from(records.min(MAX_RANGE));
+        let back = n.saturating_sub(1).checked_mul(res)?;
+        // Both ends are aligned, as the head is.
+        let from = read_head(&env).checked_sub(back)?;
+        let mut out = Vec::new(&env);
+        for pd in Self::prices_range(env.clone(), asset, from, n as u32)
+            .iter()
+            .flatten()
+        {
+            out.push_front(pd);
+        }
+        (!out.is_empty()).then_some(out)
     }
 
     /// Prices of ticks `from, from + res, ...`, at most `n` (and at most

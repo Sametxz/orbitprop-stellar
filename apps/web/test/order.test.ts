@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Side, U64_MAX, type AccountInfo, type AccountState } from "@orbitprop/sdk";
+import { checkExits, checkOrder, readNumber, roomFor, type Draft, type Market } from "../lib/order.ts";
+
+const T = 10_000_000n; // one token
+const P = 10n ** 14n; // price 1
+const draft: Draft = { side: Side.Long, kind: "market", size: "1000", trigger: "", stopLoss: "", takeProfit: "" };
+const btc: Market = { decimals: 14, leverage: 5, feePpm: 450, last: 103_000n * P, free: 10_000n * T };
+const check = (d: Partial<Draft>, m: Partial<Market> = {}) => checkOrder({ ...draft, ...d }, { ...btc, ...m });
+
+test("a decimal comma is refused, never dropped", () => {
+  for (const t of ["0,23", "0,5", "1000,50", "1,5", "12,34", "0,230", "1.000,50", "1,0000", ",5", "5.", "1 000", "-5", "1e3", "abc"]) {
+    const r = readNumber(t, 7);
+    assert.equal(r.value, undefined, t);
+    assert.ok(r.problem, t);
+  }
+  assert.equal(readNumber("1,250.50", 7).value, 12_505_000_000n);
+  assert.equal(readNumber("103,500", 14).value, 103_500n * P);
+  assert.equal(readNumber(" 0.23 ", 7).value, 2_300_000n);
+  assert.deepEqual(readNumber("  ", 7), {});
+  assert.ok(readNumber("0", 7).problem);
+  assert.ok(readNumber("0.12345678", 7).problem);
+});
+
+test("a limit worse than the last price is refused: it would fill at its own price", () => {
+  assert.ok(check({ kind: "limit", trigger: "104000" }).problems.trigger);
+  assert.ok(check({ kind: "limit", side: Side.Short, trigger: "102000" }).problems.trigger);
+  assert.equal(check({ kind: "limit", trigger: "102000" }).ok, true);
+  assert.equal(check({ kind: "limit", trigger: "103000" }).ok, true);
+  assert.equal(check({ kind: "limit", side: Side.Short, trigger: "104000" }).ok, true);
+});
+
+test("a stop entry goes past the last price", () => {
+  assert.ok(check({ kind: "stop", trigger: "102000" }).problems.trigger);
+  assert.equal(check({ kind: "stop", trigger: "104000" }).ok, true);
+  assert.ok(check({ kind: "stop", side: Side.Short, trigger: "104000" }).problems.trigger);
+});
+
+test("exits on the wrong side are refused before the entry is sent", () => {
+  assert.ok(check({ stopLoss: "103500" }).problems.stopLoss);
+  assert.ok(check({ takeProfit: "102000" }).problems.takeProfit);
+  assert.ok(check({ stopLoss: "0" }).problems.stopLoss);
+  assert.ok(check({ side: Side.Short, stopLoss: "102000" }).problems.stopLoss);
+  // Against the entry's own price for a waiting order.
+  assert.ok(check({ kind: "limit", trigger: "100000", stopLoss: "101000" }).problems.stopLoss);
+  const good = check({ stopLoss: "102,000", takeProfit: "105000" });
+  assert.equal(good.ok, true);
+  assert.equal(good.stopLoss, 102_000n * P);
+  // 1,000 x 1,000 / 103,000.
+  assert.equal(good.risk, (1_000n * T * 1_000n) / 103_000n);
+  // With no price on screen, they are at least checked against each other.
+  assert.ok(checkExits(Side.Long, { value: 5n }, { value: 4n }, undefined, "", 14).stopLoss);
+});
+
+test("an order is complete only with a size, a price if it needs one, and margin", () => {
+  assert.equal(check({ size: "" }).ok, false);
+  assert.equal(check({ kind: "limit" }).ok, false);
+  assert.ok(check({ size: "60000" }).problems.size);
+  assert.equal(check({ size: "49000" }).ok, true);
+});
+
+const info = { markets: [{ leverage: 5 }, { leverage: 2 }], limits: { fee_ppm: 450 } } as unknown as AccountInfo;
+const state = (positions: unknown[], orders: unknown[]) => ({ positions, orders }) as unknown as AccountState;
+const waiting = (tag: string, market: number, notional: bigint, cancel_from = U64_MAX) => ({ cancel_from, req: { tag, values: [{ market, notional }] } });
+
+test("the largest size of an empty account uses all its margin, fee included", () => {
+  const equity = 10_000n * T;
+  const { free, most } = roomFor(0, info, state([], []), equity, 0n);
+  assert.equal(free, equity);
+  const c = checkOrder({ ...draft, size: String(most / T) }, { ...btc, free });
+  assert.equal(c.ok, true);
+  assert.ok(c.margin + c.fee > equity - T); // within one token of everything
+});
+
+test("the largest size leaves room for waiting entries and open positions", () => {
+  const equity = 10_000n * T;
+  // A market order for half the account waits: 5,000 margin + 11.25 fee.
+  const half = roomFor(0, info, state([], [waiting("Open", 0, 25_000n * T)]), equity, 0n);
+  assert.equal(half.free, equity);
+  assert.ok(half.most < 25_000n * T && half.most > 24_800n * T);
+  // One being cancelled keeps nothing back.
+  assert.equal(roomFor(0, info, state([], [waiting("Limit", 0, 25_000n * T, 5n)]), equity, 0n).most, roomFor(0, info, state([], []), equity, 0n).most);
+  // A 25,000 position may move 0.5 % against the account: 125.
+  const held = roomFor(1, info, state([{ notional: 25_000n * T }], []), equity, 5_000n * T);
+  assert.equal(held.free, 5_000n * T);
+  assert.ok(held.most < 2n * 4_875n * T && held.most > 2n * 4_860n * T);
+  assert.equal(roomFor(0, info, state([{ notional: 50_000n * T }], []), equity, 10_000n * T).most, 0n);
+});

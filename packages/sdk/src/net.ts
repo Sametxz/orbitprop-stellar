@@ -8,11 +8,20 @@ export interface Network {
   friendbotUrl?: string;
   /** Other RPC providers for the same network, in order of preference (see {@link pickRpc}). */
   rpcFallbackUrls?: string[];
-  /** Reflector SEP-40 feed the deploy script wraps with reflector-adapter. */
+  /** Reflector SEP-40 feed the deploy script wraps with reflector-adapter ("demo_oracle" locally). */
   reflector?: string;
+  /** Horizon API, for DEX quotes. */
+  horizonUrl?: string;
+  /** The asset fees are paid in; the deployment records the one its program uses. */
+  payment?: { code: string; issuer?: string };
 }
 
-/** The parts of deployments/<network>.json the SDK uses. */
+/** A classic Stellar asset; without an issuer it is XLM. */
+export interface PaymentAsset {
+  code: string;
+  issuer?: string;
+}
+
 /** A GitHub Actions run that built release WASMs and recorded their hashes. */
 export interface CiBuild {
   ciRun: number;
@@ -20,21 +29,34 @@ export interface CiBuild {
   url: string;
 }
 
+/** The parts of deployments/<network>.json the SDK uses. */
 export interface Deployment {
   network: string;
   networkPassphrase: string;
   /** First ledger worth scanning for events. */
   startLedger?: number;
-  /** The CI run whose release WASMs were deployed, when they were. */
   /** The CI run that built every contract, when one did. */
   build?: CiBuild;
   contracts: {
-    demo_oracle?: { id: string; wasmSha256?: string };
-    reflector_adapter?: { id: string; source: string; wasmSha256?: string };
+    demo_oracle?: {
+      id: string;
+      wasmSha256?: string;
+      /** Ledger time of the first tick of its series. */
+      t0?: number;
+    };
+    reflector_adapter?: {
+      id: string;
+      source: string;
+      wasmSha256?: string;
+      /** Adapters it replaced, newest first; accounts opened on them keep them. */
+      replaces?: string[];
+    };
     venue: { id: string; wasmSha256?: string };
     prop_challenge: {
       id: string;
       token: string;
+      /** The classic asset behind `token`; none when it is XLM. */
+      asset?: PaymentAsset;
       products: Record<string, number>;
       wasmSha256?: string;
       /** The CI run that built this contract, when only it was redeployed. */
@@ -43,6 +65,18 @@ export interface Deployment {
       replaces?: string[];
     };
   };
+}
+
+/** Every Reflector adapter of a deployment, the current one first. Accounts keep the one they were opened on. */
+export function reflectorAdapters(deployment: Deployment): string[] {
+  const a = deployment.contracts.reflector_adapter;
+  return a ? [a.id, ...(a.replaces ?? [])] : [];
+}
+
+/** Every challenge program of a deployment, the current one first. Challenges stay on the one they were bought from. */
+export function challengePrograms(deployment: Deployment): string[] {
+  const p = deployment.contracts.prop_challenge;
+  return [p.id, ...(p.replaces ?? [])];
 }
 
 /** Validate a parsed deployments/<network>.json against its network. */
@@ -56,6 +90,9 @@ export function parseDeployment(json: unknown, network: Network): Deployment {
   if (!id(d.contracts?.venue?.id)) throw new Error("deployment: missing venue id");
   const pc = d.contracts?.prop_challenge;
   if (!id(pc?.id) || !id(pc?.token)) throw new Error("deployment: missing prop_challenge id or token");
+  if (pc.asset && !(typeof pc.asset.code === "string" && /^G[A-Z2-7]{55}$/.test(pc.asset.issuer ?? ""))) {
+    throw new Error("deployment: prop_challenge.asset needs a code and an issuer");
+  }
   return d;
 }
 

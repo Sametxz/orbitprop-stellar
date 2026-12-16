@@ -1,4 +1,4 @@
-import { contract } from "@stellar/stellar-sdk";
+import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { OrbitError, TxPendingError } from "./errors.js";
 import type { Signer } from "./signers.js";
 
@@ -30,6 +30,17 @@ export function simulated<T>(c: ContractRef, tx: contract.AssembledTransaction<c
 /** Read through simulation; nothing is signed or sent. */
 export async function read<T>(c: ContractRef, tx: Tx<contract.Result<T>>): Promise<T> {
   return simulated(c, await tx);
+}
+
+/**
+ * Read a struct by its field names. The generated clients match fields by
+ * position, so they misread a struct stored by an older build with fewer
+ * fields.
+ */
+export async function readByName(c: ContractRef, tx: Tx<contract.Result<unknown>>): Promise<Record<string, unknown>> {
+  const assembled = await tx;
+  checkSimulation(c, assembled);
+  return scValToNative(assembled.simulationData.result.retval) as Record<string, unknown>;
 }
 
 /** Read a function that cannot fail. */
@@ -78,12 +89,23 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * same way, otherwise an `OrbitError(name, "SendFailed", reason)` is thrown. If it was accepted but its
  * outcome is unknown, a {@link TxPendingError} with its hash is thrown: it may
  * still land, so callers must not blindly send it again.
+ *
+ * `adjust` may change the simulated transaction data before it is signed.
  */
-export async function write<T>(c: ContractRef, build: () => Tx<contract.Result<T>>): Promise<T> {
-  return send(c, build, (r) => {
-    if (r.isErr()) throw new OrbitError(c.name, r.unwrapErr().message || "Unknown");
-    return r.unwrap();
-  });
+export async function write<T>(
+  c: ContractRef,
+  build: () => Tx<contract.Result<T>>,
+  adjust?: (data: xdr.SorobanTransactionData) => xdr.SorobanTransactionData,
+): Promise<T> {
+  return send(
+    c,
+    build,
+    (r) => {
+      if (r.isErr()) throw new OrbitError(c.name, r.unwrapErr().message || "Unknown");
+      return r.unwrap();
+    },
+    adjust,
+  );
 }
 
 /** `write` for a function that cannot fail (it returns a plain value). */
@@ -91,11 +113,17 @@ export async function writePlain<T>(c: ContractRef, build: () => Tx<T>): Promise
   return send(c, build, (r) => r);
 }
 
-async function send<R, T>(c: ContractRef, build: () => Tx<R>, unwrap: (r: R) => T): Promise<T> {
+async function send<R, T>(
+  c: ContractRef,
+  build: () => Tx<R>,
+  unwrap: (r: R) => T,
+  adjust?: (data: xdr.SorobanTransactionData) => xdr.SorobanTransactionData,
+): Promise<T> {
   const name = c.name;
   for (let attempt = 1; ; attempt++) {
     const assembled = await build();
     checkSimulation(c, assembled);
+    if (adjust) adjustData(assembled, adjust);
     await assembled.sign();
     const hash = assembled.signed ? hex(assembled.signed.hash()) : undefined;
     let sent: contract.SentTransaction<R>;
@@ -120,6 +148,12 @@ async function send<R, T>(c: ContractRef, build: () => Tx<R>, unwrap: (r: R) => 
     }
     return unwrap(sent.result);
   }
+}
+
+/** Change the data `sign` puts in the transaction; reading `simulationData` first fixes the rest of it. */
+function adjustData(tx: contract.AssembledTransaction<unknown>, adjust: (data: xdr.SorobanTransactionData) => xdr.SorobanTransactionData): void {
+  const { transactionData } = tx.simulationData;
+  (tx as unknown as { simulationTransactionData: xdr.SorobanTransactionData }).simulationTransactionData = adjust(transactionData);
 }
 
 /** Throw the contract error a simulation hit, if any. */

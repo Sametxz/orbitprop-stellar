@@ -1,0 +1,61 @@
+import { lifetimeCap, paymentAsset, type Deployment, type Product, type ProductEntry, type Vault } from "@orbitprop/sdk";
+import { assetLabel, duration } from "./format.ts";
+
+/** A challenge on sale, as the program's contract stores it. */
+export interface Plan {
+  /** Product id in the contract; `join` takes it. */
+  id: number;
+  /** In URLs: /checkout/25k. */
+  slug: string;
+  name: string;
+  /** Priced by the sealed demo replay, not by market prices. */
+  demo: boolean;
+  active: boolean;
+  sold: number;
+  product: Product;
+  /** The most the challenge can ever pay out, set aside when it is sold. */
+  cap: bigint;
+}
+
+/** Products only the test suite uses. */
+const INTERNAL = /^e2e/;
+
+/** The catalogue in display order: plans by account size, then the demo. */
+export function plansOf(entries: ProductEntry[], deployment: Deployment): Plan[] {
+  return entries
+    .map((e, id) => ({
+      id,
+      slug: e.product.name.toLowerCase(),
+      name: displayName(e.product.name),
+      demo: e.product.oracle === deployment.contracts.demo_oracle?.id,
+      active: e.active,
+      sold: e.sold,
+      product: e.product,
+      cap: lifetimeCap(e.product),
+    }))
+    .filter((p) => !INTERNAL.test(p.slug))
+    .sort((a, b) => Number(a.demo) - Number(b.demo) || (a.product.limits.start < b.product.limits.start ? -1 : 1));
+}
+
+/** "25K" stays, "sprint" becomes "Sprint". */
+export function displayName(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Markets grouped by leverage: ["BTC, ETH 1:5", "SOL, XLM 1:2"]. */
+export function leverageGroups(product: Product): string[] {
+  const by = new Map<number, string[]>();
+  for (const m of product.markets) by.set(m.leverage, [...(by.get(m.leverage) ?? []), assetLabel(m.asset)]);
+  return [...by].sort((a, b) => b[0] - a[0]).map(([leverage, names]) => `${names.join(", ")} 1:${leverage}`);
+}
+
+export const percent = (bps: number) => `${bps / 100}%`;
+export const claimGap = (product: Product) => duration(product.rules.claim_gap_secs);
+
+/** "test USDC" on networks whose coins are free. */
+export const assetName = (deployment: Deployment) => `test ${paymentAsset(deployment).code}`;
+
+/** The vault can set the plan's maximum reward aside (the fee goes in first), so `join` would sell it. */
+export function onSale(p: Plan, vault: Vault): boolean {
+  return p.active && vault.free + p.product.fee >= p.cap;
+}

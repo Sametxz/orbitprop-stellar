@@ -1,4 +1,4 @@
-import { TxPendingError, formatUnits, type Asset } from "@orbitprop/sdk";
+import { formatUnits, type Asset } from "@orbitprop/sdk";
 
 /** Token amount with at most `dp` decimals shown (truncated, exact otherwise). */
 export function tokens(v: bigint, dp = 2): string {
@@ -12,11 +12,17 @@ export function tokens(v: bigint, dp = 2): string {
   return `${negative ? "-" : ""}${whole}${frac ? "." + frac : ""}`;
 }
 
-/** Oracle price (14 decimals by default) shown with `dp` decimals. */
-export function price(v: bigint, decimals = 14, dp = 2): string {
+/** Oracle price (14 decimals by default); smaller prices show more decimals. */
+export function price(v: bigint, decimals = 14, dp = priceDigits(v, decimals)): string {
   const s = formatUnits(v, decimals);
   const [w, f = ""] = s.split(".");
   return `${BigInt(w!).toLocaleString("en-US")}.${f.padEnd(dp, "0").slice(0, dp)}`;
+}
+
+/** 103,412.50 / 2.315 / 0.23467 */
+export function priceDigits(v: bigint, decimals = 14): number {
+  const one = 10n ** BigInt(decimals);
+  return v >= 100n * one ? 2 : v >= one ? 3 : 5;
 }
 
 export function signed(v: bigint, dp = 2): string {
@@ -36,9 +42,24 @@ export function clock(unix: bigint | number): string {
   return new Date(Number(unix) * 1000).toISOString().slice(11, 19) + " UTC";
 }
 
-export function errorText(e: unknown): string {
-  if (e instanceof TxPendingError) {
-    return `Sent, but not confirmed yet (tx ${e.hash.slice(0, 10)}…). It may still land; wait before trying again.`;
+/** "7 days", "5 minutes", "45 seconds": the largest unit that divides it. */
+export function duration(secs: bigint | number): string {
+  const n = Number(secs);
+  for (const [size, unit] of [[86_400, "day"], [3_600, "hour"], [60, "minute"]] as const) {
+    if (n >= size && n % size === 0) return `${n / size} ${unit}${n === size ? "" : "s"}`;
   }
-  return e instanceof Error ? e.message : String(e);
+  return `${n} second${n === 1 ? "" : "s"}`;
 }
+
+/** "16 Dec 2026, 14:05 UTC". */
+export function dateTime(unix: bigint | number): string {
+  const d = new Date(Number(unix) * 1000);
+  return `${day(unix)}, ${d.toISOString().slice(11, 16)} UTC`;
+}
+
+/** "16 Dec 2026". */
+export function day(unix: bigint | number): string {
+  const d = new Date(Number(unix) * 1000);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

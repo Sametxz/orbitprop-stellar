@@ -3,7 +3,7 @@
 // `pnpm deploy:local`.
 
 import assert from "node:assert/strict";
-import { Keypair, PropChallenge, Side, Stage, Venue, fund, keypairSigner, toUnits } from "@orbitprop/sdk";
+import { Keypair, PropChallenge, Side, Stage, Venue, ensurePayment, fund, keypairSigner, toUnits } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { Keeper } from "../../src/keeper.js";
 
@@ -20,6 +20,8 @@ async function main() {
   const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, traderSigner);
   const venue = new Venue(network, deployment.contracts.venue.id, traderSigner);
 
+  // Enough test USDC for both challenges below.
+  await ensurePayment(network, deployment, traderSigner, toUnits("11"));
   const account = await program.join(deployment.contracts.prop_challenge.products.demo_sprint!);
   const { order } = await venue.openMarket(account, { market: 1, side: Side.Short, notional: toUnits("250") });
   console.log(`trader account ${account} placed order ${order}`);

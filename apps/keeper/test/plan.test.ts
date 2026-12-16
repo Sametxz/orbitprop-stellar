@@ -238,6 +238,76 @@ test("a funded stage moves the challenge to its new account", () => {
   assert.deepEqual(releasable(tracks, 0).filter((r) => r.account === 1n), []);
 });
 
+test("an account its challenge has left is no longer advanced", () => {
+  const tracks = setup();
+  for (const [a, o] of [[1n, 1], [5n, 2]] as const) {
+    const t = track(tracks, a);
+    t.finalityLag = 0n;
+    t.pending.set(o, 100n);
+  }
+  seedChallenge(tracks, 1n, { account: 1n, stage: Stage.Phase1 });
+  assert.deepEqual(due(tracks, { now: 100, sweepSecs: 0 }).map((d) => d.account), [1n, 5n]);
+  apply(tracks, program("PhaseAdvanced", { challenge: 1n, stage: Stage.Phase2, account: 5n }));
+  assert.deepEqual(due(tracks, { now: 100, sweepSecs: 0 }).map((d) => d.account), [5n]);
+  // Late news of its purchase does not bring it back.
+  apply(tracks, program("Joined", { trader: "G", product: 0, account: 1n }));
+  assert.deepEqual(due(tracks, { now: 100, sweepSecs: 0 }).map((d) => d.account), [5n]);
+});
+
+test("after a restart, accounts with work are looked up and passed ones are skipped", () => {
+  const tracks: Tracks = new Map();
+  for (const a of [1n, 2n, 3n, 4n]) {
+    const t = track(tracks, a);
+    t.finalityLag = 0n;
+    if (a < 4n) t.positions.add(1);
+  }
+  // Account 4 has nothing open, so nobody needs its challenge.
+  assert.deepEqual(needsChallenge(tracks, 0), [1n, 2n, 3n]);
+  seedChallenge(tracks, 1n, { account: 3n, phase2: 2n, stage: Stage.Funded });
+  assert.deepEqual(needsChallenge(tracks, 0), []);
+  assert.deepEqual(due(tracks, { now: 100, sweepSecs: 1 }).map((d) => d.account), [3n]);
+  // In phase 2 the second account is the current one.
+  const other: Tracks = new Map();
+  for (const a of [1n, 2n]) track(other, a).halted = true;
+  seedChallenge(other, 1n, { account: 2n, phase2: 2n, stage: Stage.Phase2 });
+  assert.deepEqual(releasable(other, 0), [{ account: 2n, challenge: 1n }]);
+});
+
+test("old news of a stage change does not stop service to the current account", () => {
+  const tracks = setup();
+  const live = track(tracks, 9n);
+  live.finalityLag = 0n;
+  live.pending.set(1, 100n);
+  // Read from state: already funded on account 9. The events that led there
+  // arrive afterwards.
+  seedChallenge(tracks, 1n, { account: 9n, phase2: 5n, stage: Stage.Funded });
+  apply(tracks, program("Joined", { trader: "G", product: 0, account: 1n }));
+  apply(tracks, program("PhaseAdvanced", { challenge: 1n, stage: Stage.Phase2, account: 5n }));
+  assert.deepEqual([live.left, live.challenge], [false, 1n]);
+  assert.deepEqual(due(tracks, { now: 100, sweepSecs: 0 }).map((d) => d.account), [9n]);
+  apply(tracks, program("PhaseAdvanced", { challenge: 1n, stage: Stage.Funded, account: 9n }));
+  assert.equal(live.left, false);
+  // Passed accounts that halt are nobody's failure.
+  for (const a of [1n, 5n]) apply(tracks, venue("AccountHalted", { account: a }));
+  assert.deepEqual(releasable(tracks, 0), []);
+  assert.deepEqual(needsChallenge(tracks, 0), []);
+  // And a late read of older state changes nothing either.
+  seedChallenge(tracks, 1n, { account: 5n, phase2: 5n, stage: Stage.Phase2 });
+  assert.equal(live.challenge, 1n);
+});
+
+test("a lookup that fails does not hold up an advance", () => {
+  const tracks = setup();
+  const t = track(tracks, 1n);
+  t.finalityLag = 0n;
+  t.pending.set(1, 100n);
+  assert.deepEqual(needsChallenge(tracks, 100), [1n]);
+  t.lookUpAt = 160;
+  assert.deepEqual(needsChallenge(tracks, 100), []);
+  assert.deepEqual(due(tracks, { now: 100, sweepSecs: 0 }).map((d) => d.account), [1n]);
+  assert.deepEqual(needsChallenge(tracks, 160), [1n]);
+});
+
 test("joining ties the challenge to its account; unknown halted accounts are looked up once", () => {
   const tracks: Tracks = new Map();
   apply(tracks, program("Joined", { trader: "G", product: 0, account: 4n }));

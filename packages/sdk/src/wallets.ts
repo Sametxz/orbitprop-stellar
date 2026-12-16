@@ -1,4 +1,5 @@
-// Wallets for the browser. Each turns into a Signer. Kept free of Node APIs.
+// Keys kept in the browser. Wallet extensions are the web app's business: it
+// turns each into a Signer. Kept free of Node APIs.
 
 import { Keypair } from "@stellar/stellar-sdk";
 import { ensureFunded, isTestNetwork, type Network } from "./net.js";
@@ -9,45 +10,6 @@ export interface Wallet {
   name: string;
   /** Ask the user (or the wallet) for an account and return its signer. */
   connect(): Promise<Signer>;
-}
-
-/** Freighter browser extension. The user approves every signature in it. */
-export function freighterWallet(network: Network): Wallet {
-  return {
-    id: "freighter",
-    name: "Freighter",
-    async connect() {
-      const f = await import("@stellar/freighter-api");
-      const installed = await f.isConnected();
-      if (installed.error || !installed.isConnected) throw new Error("Freighter is not installed");
-      const access = await f.requestAccess();
-      if (access.error) throw new Error(`Freighter: ${access.error.message ?? access.error}`);
-      const net = await f.getNetworkDetails();
-      if (!net.error && net.networkPassphrase !== network.networkPassphrase) {
-        throw new Error(`Freighter is on "${net.network}"; switch it to ${network.name}`);
-      }
-      const address = access.address;
-      return {
-        address,
-        async signTransaction(xdr, opts) {
-          const r = await f.signTransaction(xdr, {
-            networkPassphrase: opts?.networkPassphrase ?? network.networkPassphrase,
-            address,
-          });
-          if (r.error) throw new Error(`Freighter: ${r.error.message ?? r.error}`);
-          return { signedTxXdr: r.signedTxXdr, signerAddress: r.signerAddress };
-        },
-        async signAuthEntry(entry, opts) {
-          const r = await f.signAuthEntry(entry, {
-            networkPassphrase: opts?.networkPassphrase ?? network.networkPassphrase,
-            address,
-          });
-          if (r.error) throw new Error(`Freighter: ${r.error.message ?? r.error}`);
-          return { signedAuthEntry: r.signedAuthEntry ?? "", signerAddress: r.signerAddress };
-        },
-      } satisfies Signer;
-    },
-  };
 }
 
 /** Minimal storage interface (window.localStorage fits). */

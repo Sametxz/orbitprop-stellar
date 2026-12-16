@@ -27,6 +27,11 @@ struct Setup {
 impl Setup {
     /// Oracle with BTC and ETH series (index k = tick t0 + k * RES), sealed at START_TIME.
     fn new(btc: &[i128], eth: &[i128]) -> Self {
+        Self::with(&[(symbol_short!("BTC"), btc), (symbol_short!("ETH"), eth)])
+    }
+
+    /// Like `new`, with any set of series.
+    fn with(series: &[(Symbol, &[i128])]) -> Self {
         let env = Env::default();
         env.mock_all_auths();
         env.ledger().set_timestamp(START_TIME);
@@ -42,7 +47,7 @@ impl Setup {
             ),
         );
         let oc = DemoOracleClient::new(&env, &oracle);
-        for (sym, series) in [(symbol_short!("BTC"), btc), (symbol_short!("ETH"), eth)] {
+        for (sym, series) in series {
             for (i, chunk) in series.chunks(demo_oracle::CHUNK as usize).enumerate() {
                 let mut v = Vec::new(&env);
                 for p in chunk {
@@ -855,13 +860,18 @@ fn release_wasm() -> std::vec::Vec<u8> {
 /// Worst realistic load for one account: every position slot open, each
 /// with brackets that never trigger.
 fn load_account(s: &Setup, id: u64) {
+    load_markets(s, id, 2);
+}
+
+/// Five positions spread over the account's first `n` markets.
+fn load_markets(s: &Setup, id: u64, n: u32) {
     let c = s.client();
     for i in 0..5u32 {
         c.place(
             &s.owner,
             &id,
             &OrderReq::Open(OpenReq {
-                market: i % 2,
+                market: i % n,
                 side: if i % 2 == 0 { Side::Long } else { Side::Short },
                 notional: 100 * TOKEN,
             }),
@@ -911,6 +921,48 @@ fn wasm_advance_fits_the_cpu_budget() {
     std::println!("advance of {MAX_TICKS} ticks: {cpu} CPU instructions");
     // One call stays under a quarter of the 400M per-transaction limit.
     assert!(cpu < 100_000_000, "{cpu}");
+}
+
+/// The same full call with the most markets an account can have: the price
+/// read per tick doubles, and it still fits.
+#[test]
+#[ignore]
+fn wasm_advance_with_four_markets_fits_the_cpu_budget() {
+    let (up, down) = (path(100, 1, 1_000), path(100, -1, 1_000));
+    let mut s = Setup::with(&[
+        (symbol_short!("BTC"), &up),
+        (symbol_short!("ETH"), &down),
+        (symbol_short!("SOL"), &up),
+        (symbol_short!("XLM"), &down),
+    ]);
+    s.venue = s.env.register(release_wasm().as_slice(), ());
+    let c = s.client();
+    let mut markets = Vec::new(&s.env);
+    for sym in ["BTC", "ETH", "SOL", "XLM"] {
+        markets.push_back(MarketSpec {
+            asset: Asset::Other(Symbol::new(&s.env, sym)),
+            leverage: 5,
+        });
+    }
+    let id = c.open_account(
+        &s.manager,
+        &s.owner,
+        &s.oracle,
+        &markets,
+        &Setup::limits(),
+        &0,
+    );
+    load_markets(&s, id, 4);
+    s.at(START_TIME + RES);
+    bracket_account(&s, id);
+    s.at(START_TIME + 2 * RES + u64::from(MAX_TICKS) * RES);
+    s.env.cost_estimate().budget().reset_unlimited();
+    let r = c.advance(&id, &u64::MAX);
+    assert_eq!((r.ticks, r.more), (MAX_TICKS, true));
+    let cpu = s.env.cost_estimate().budget().cpu_instruction_cost();
+    std::println!("advance of {MAX_TICKS} ticks, 4 markets: {cpu} CPU instructions");
+    // Half of the 400M per-transaction limit.
+    assert!(cpu < 200_000_000, "{cpu}");
 }
 
 #[test]

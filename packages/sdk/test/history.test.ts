@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Side, Stage, balanceCurve, challengeAccounts, challengeTotals, topTraders, tradeStats, tradesOf, unfilledOf, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
+import { CancelReason, type OrderReq } from "@orbitprop/contracts/venue";
+
+const fill = (f: Partial<TimedFill>): TimedFill => ({
+  order: 1,
+  position: 1,
+  market: 0,
+  side: Side.Long,
+  notional: 1_000n,
+  price: 100n,
+  tick: 600n,
+  fee: 1n,
+  realized: 0n,
+  closing: false,
+  closedAt: 720,
+  txHash: "aa",
+  ...f,
+});
+const brackets = (stop_loss: bigint | null, take_profit: bigint | null, position = 1): OrderReq => ({
+  tag: "Brackets",
+  values: [{ position, stop_loss, take_profit }],
+});
+
+test("a closing fill becomes a trade with its opening fill", () => {
+  const orders = new Map<number, OrderReq>([[2, { tag: "Close", values: [1] }]]);
+  const [t] = tradesOf([fill({}), fill({ order: 2, closing: true, price: 110n, tick: 900n, realized: 100n, txHash: "bb" })], orders);
+  assert.deepEqual(t, {
+    position: 1, market: 0, side: Side.Long, notional: 1_000n, entry: 100n, openedAt: 600n, exit: 110n,
+    closedAt: 900n, realized: 100n, fees: 2n, reason: "close", txHash: "bb",
+  });
+});
+
+test("a trade opened before the events read has no entry", () => {
+  const [t] = tradesOf([fill({ order: 2, closing: true, realized: 5n })], new Map());
+  assert.equal(t!.entry, undefined);
+  assert.equal(t!.fees, 1n);
+});
+
+test("why a trade closed: halt, stop loss or take profit, for both sides", () => {
+  const reason = (f: Partial<TimedFill>, req?: OrderReq) =>
+    tradesOf([fill({ order: 9, closing: true, ...f })], new Map(req ? [[9, req]] : []))[0]!.reason;
+  assert.equal(reason({ order: 0 }), "halt");
+  assert.equal(reason({ price: 94n }, brackets(95n, 110n)), "stop-loss");
+  assert.equal(reason({ price: 110n }, brackets(95n, 110n)), "take-profit");
+  assert.equal(reason({ price: 106n, side: Side.Short }, brackets(105n, 90n)), "stop-loss");
+  assert.equal(reason({ price: 90n, side: Side.Short }, brackets(105n, 90n)), "take-profit");
+  assert.equal(reason({ price: 110n }, brackets(null, 110n)), "take-profit");
+});
+
+test("statistics count fees and group by the closing day", () => {
+  const day = 86_400n;
+  const trades = tradesOf(
+    [
+      fill({}),
+      fill({ order: 2, closing: true, realized: 100n, tick: 900n }),
+      fill({ order: 3, position: 3 }),
+      fill({ order: 4, position: 3, closing: true, realized: -50n, tick: day + 600n }),
+      // Realized 2 but paid 2 in fees: neither a win nor a loss.
+      fill({ order: 5, position: 5 }),
+      fill({ order: 6, position: 5, closing: true, realized: 2n, tick: day + 900n }),
+    ],
+    new Map(),
+  );
+  const s = tradeStats(trades);
+  assert.deepEqual([s.trades, s.wins, s.losses, s.net, s.fees], [3, 1, 1, 46n, 6n]);
+  assert.deepEqual([s.averageWin, s.averageLoss, s.best, s.worst], [98n, -52n, 98n, -52n]);
+  assert.deepEqual([...s.days], [["1970-01-01", { net: 98n, trades: 1 }], ["1970-01-02", { net: -52n, trades: 2 }]]);
+  assert.equal(tradeStats([]).trades, 0);
+});
+
+test("the balance curve adds each fill's result, one point per tick", () => {
+  const fills = [fill({}), fill({ order: 2, position: 2 }), fill({ order: 3, closing: true, realized: -10n, tick: 900n })];
+  assert.deepEqual(balanceCurve(1_000n, fills), [{ tick: 600n, balance: 998n }, { tick: 900n, balance: 987n }]);
+});
+
+test("totals over challenges", () => {
+  const ch = (c: Partial<Challenge>): Challenge => ({
+    id: 1n, trader: "GA", product: 0, account: 1n, phase2: 0n, stage: Stage.Phase1, fee: 10n, joined_at: 1n,
+    funded_at: 0n, reserved: 8n, claimed: 0n, paid: 0n, last_claim_at: 0n, ...c,
+  });
+  const all = [
+    ch({}),
+    ch({ id: 2n, trader: "GB", stage: Stage.Funded, funded_at: 5n, reserved: 3n, paid: 5n }),
+    // Funded once, then broke a limit.
+    ch({ id: 4n, trader: "GB", stage: Stage.Failed, funded_at: 5n, reserved: 0n, paid: 1n }),
+    ch({ id: 5n, trader: "GC", stage: Stage.Failed, reserved: 0n }),
+  ];
+  const t = challengeTotals(all);
+  assert.deepEqual([t.challenges, t.open, t.everFunded, t.traders], [4, 2, 2, 3]);
+  assert.deepEqual([t.fees, t.paid, t.reserved], [40n, 6n, 11n]);
+  assert.deepEqual(t.stages, { [Stage.Phase1]: 1, [Stage.Phase2]: 0, [Stage.Funded]: 1, [Stage.Failed]: 2 });
+  assert.deepEqual(topTraders(all), [{ trader: "GB", paid: 6n, challenges: 2 }]);
+});
+
+test("a challenge's accounts, in order", () => {
+  const at = (c: Partial<Challenge>) => challengeAccounts({ id: 1n, phase2: 0n, account: 1n, funded_at: 0n, ...c });
+  assert.deepEqual(at({}), [{ stage: Stage.Phase1, account: 1n }]);
+  assert.deepEqual(at({ phase2: 4n, account: 4n }), [{ stage: Stage.Phase1, account: 1n }, { stage: Stage.Phase2, account: 4n }]);
+  assert.deepEqual(at({ phase2: 4n, account: 9n, funded_at: 5n }).map((a) => a.account), [1n, 4n, 9n]);
+});
+
+test("entries that never filled say why; the trader's own cancels are left out", () => {
+  const open: OrderReq = { tag: "Open", values: [{ market: 0, side: Side.Long, notional: 1_000n }] };
+  const orders = new Map([[4, open]]);
+  const event = (name: string, data: object) =>
+    ({ source: "venue", event: { name, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt: 1, txHash: "cc" } }) as OrbitEvent;
+  const cancelled = (reason: CancelReason) => unfilledOf(event("OrderCancelled", { order: 4, reason, tick: 900n }), orders);
+  assert.deepEqual(cancelled(CancelReason.Margin), { order: 4, req: open, reason: "margin", at: 900n, txHash: "cc" });
+  assert.equal(cancelled(CancelReason.NoPrice)!.reason, "no-price");
+  assert.equal(cancelled(CancelReason.User), undefined);
+  assert.equal(cancelled(CancelReason.PositionGone), undefined);
+  assert.equal(unfilledOf(event("IntentRejected", { at: 700n, error: 16 }), orders)!.reason, "InvalidPrice");
+  assert.equal(unfilledOf(event("OrderPlaced", { order: 5 }), orders), undefined);
+});

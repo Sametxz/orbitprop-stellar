@@ -2,7 +2,7 @@
 // the account is priced through the Reflector archive, then advance. Any
 // key may do this; it only pays fees and changes timing, never outcomes.
 
-import type { Deployment, Network } from "./net.js";
+import { reflectorAdapters, type Deployment, type Network } from "./net.js";
 import { PriceArchive } from "./oracle.js";
 import type { Signer } from "./signers.js";
 import { Venue } from "./venue.js";
@@ -26,10 +26,11 @@ export async function bringUpToDate(
   calls = 5,
 ): Promise<UpToDate> {
   const venue = new Venue(network, deployment.contracts.venue.id, signer);
-  const adapter = deployment.contracts.reflector_adapter?.id;
+  const adapters = reflectorAdapters(deployment);
   let archived = 0;
-  if (adapter && (await venue.info(account)).oracle === adapter) {
-    archived = await new PriceArchive(network, adapter, signer).catchUp(calls);
+  if (adapters.length > 0) {
+    const { oracle } = await venue.info(account);
+    if (adapters.includes(oracle)) archived = await new PriceArchive(network, oracle, signer).catchUp(calls);
   }
   const out: UpToDate = { archived, ticks: 0, fills: 0, halted: false, more: false };
   for (let i = 0; i < calls; i++) {

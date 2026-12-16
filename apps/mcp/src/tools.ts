@@ -14,8 +14,10 @@ import {
   PropChallenge,
   TxPendingError,
   Side,
+  Stage,
   Venue,
   bringUpToDate,
+  challengeAccounts,
   dailyFloor,
   formatUnits,
   freshness,
@@ -29,6 +31,7 @@ import {
   type OrderReq,
   type Placed,
   type Signer,
+  paymentAsset,
 } from "@orbitprop/sdk";
 
 type Asset = AccountInfo["markets"][number]["asset"];
@@ -163,8 +166,10 @@ export class OrbitTools {
       name: p.product.name,
       active: p.active,
       sold: p.sold,
-      fee_xlm: tokens(p.product.fee),
+      fee: tokens(p.product.fee),
+      fee_asset: paymentAsset(this.deployment).code,
       account_size: tokens(p.product.limits.start),
+      // Phase 1, then phase 2; each starts on a new account at account_size.
       profit_targets_pct: [p.product.rules.p1_bps / 100, p.product.rules.p2_bps / 100],
       daily_loss_pct: p.product.limits.daily_bps / 100,
       trailing_drawdown_pct: p.product.limits.trail_bps / 100,
@@ -177,6 +182,28 @@ export class OrbitTools {
     }));
   }
 
+  /**
+   * The challenge an account belongs to. Each phase has its own account, and
+   * only the current one counts; null for an account of another program.
+   */
+  private async challengeOf(account: bigint, owner: string, manager: string) {
+    if (manager !== this.program.contractId) return null;
+    for (const id of (await this.program.challengesOf(owner)).reverse()) {
+      if (id > account) continue;
+      const c = await this.program.challenge(id);
+      const run = challengeAccounts(c).find((a) => a.account === account);
+      if (run) {
+        return {
+          challenge: id.toString(),
+          stage: Stage[run.stage],
+          counts: c.account === account && c.stage !== Stage.Failed,
+          current_account: c.account.toString(),
+        };
+      }
+    }
+    return null;
+  }
+
   async getAccount(account: bigint) {
     const [info, view, stored, delegate] = await Promise.all([
       this.venue.info(account),
@@ -184,6 +211,7 @@ export class OrbitTools {
       this.venue.state(account),
       this.venue.delegate(account),
     ]);
+    const challenge = await this.challengeOf(account, info.owner, info.manager);
     const d = await this.priceDecimals(info.oracle);
     const px = (v: bigint) => formatUnits(v, d);
     const s = view.state;
@@ -192,6 +220,8 @@ export class OrbitTools {
     return {
       account: account.toString(),
       owner: info.owner,
+      // `counts` is false once the challenge has moved to a new account: trades here no longer matter to it.
+      challenge,
       status: s.status === 0 ? "active" : "halted",
       as_of_tick: new Date(Number(s.cursor) * 1000).toISOString(),
       // The view above is computed as of now; this is how far the chain has it.
@@ -290,7 +320,7 @@ export class OrbitTools {
     if (d?.key !== this.agent) {
       throw new Error(
         `this server's key ${this.agent} is not the live delegate of account ${account}; ` +
-          "the owner must call set_delegate for it first (the app's one-click trading does this)",
+          "the owner must give it access first, on the account's page in the web app or with set_delegate",
       );
     }
     return this.trader;

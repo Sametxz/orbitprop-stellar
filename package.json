@@ -8,7 +8,7 @@
   "scripts": {
     "build": "turbo run build",
     "lint": "turbo run lint",
-    "test": "turbo run test && node --test scripts/lib/toml.test.mjs scripts/lib/series.test.mjs scripts/lib/refused.test.mjs",
+    "test": "turbo run test && node --test scripts/lib/toml.test.mjs scripts/lib/series.test.mjs scripts/lib/refused.test.mjs scripts/lib/move.test.mjs scripts/lib/windows.test.mjs",
     "demo": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/demo.mjs",
     "showcase": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/showcase.mjs",
     "proofs": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/proofs.mjs",
@@ -22,5 +22,23 @@
   },
   "devDependencies": {
     "turbo": "2.11.14"
+  },
+  "pnpm": {
+    "overrides": {
+      "@creit.tech/stellar-wallets-kit>@hot-wallet/sdk": "-",
+      "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-app-str": "-",
+      "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-transport": "-",
+      "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-transport-webusb": "-",
+      "@creit.tech/stellar-wallets-kit>@lobstrco/signer-extension-api": "-",
+      "@creit.tech/stellar-wallets-kit>@metamask/connect-stellar": "-",
+      "@creit.tech/stellar-wallets-kit>@reown/appkit": "-",
+      "@creit.tech/stellar-wallets-kit>@trezor/connect-web": "-",
+      "@creit.tech/stellar-wallets-kit>@twind/core": "-",
+      "@creit.tech/stellar-wallets-kit>@twind/preset-autoprefix": "-",
+      "@creit.tech/stellar-wallets-kit>@twind/preset-tailwind": "-",
+      "@creit.tech/stellar-wallets-kit>@walletconnect/sign-client": "-",
+      "@creit.tech/stellar-wallets-kit>@walletconnect/types": "-",
+      "@creit.tech/stellar-wallets-kit>htm": "-"
+    }
   }
 }
