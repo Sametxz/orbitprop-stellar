@@ -19,6 +19,9 @@ export function price(v: bigint, decimals = 14, dp = priceDigits(v, decimals)): 
   return `${BigInt(w!).toLocaleString("en-US")}.${f.padEnd(dp, "0").slice(0, dp)}`;
 }
 
+/** {@link price} as a person types it into a field: no commas. */
+export const typed = (v: bigint, decimals = 14): string => price(v, decimals).replaceAll(",", "");
+
 /** 103,412.50 / 2.315 / 0.23467 */
 export function priceDigits(v: bigint, decimals = 14): number {
   const one = 10n ** BigInt(decimals);

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Stage, traderChallenges, type TraderChallenge } from "@orbitprop/sdk";
 import { assetName, displayName } from "@/lib/catalog";
 import { errorText } from "@/lib/errors";
-import { day, short, tokens } from "@/lib/format";
+import { day, short, signed, tokens } from "@/lib/format";
 import { STAGES, standing } from "@/lib/standing";
 import { HeldText, useHoldings, useSession } from "./Session";
 import { Track } from "./Track";
@@ -174,6 +174,8 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
   const { challenge: c, product, evaluation, summary } = r;
   const s = standing(product.product, evaluation.stage, summary);
   const claimable = evaluation.metrics.find((m) => m.label === "claimable")?.value ?? 0n;
+  const today = s.equity - summary.sod;
+  const room = s.equity > s.floor ? s.equity - s.floor : 0n;
   const next = evaluation.actions.includes("claim")
     ? `Claim ${tokens(claimable)}`
     : evaluation.actions.includes("progress")
@@ -186,18 +188,28 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
       <div className="who">
         <h2>{displayName(product.product.name)}</h2>
         <p>
-          {STAGES[evaluation.stage]}
-          <span className="soft">
-            {" "}
-            #{c.id.toString()}, bought {day(c.joined_at)}
-          </span>
+          {STAGES[evaluation.stage]} <span className="soft">#{c.id.toString()}</span>
+          <br />
+          <span className="soft small">bought {day(c.joined_at)}</span>
         </p>
       </div>
-      <div className="equity">
-        <span className="soft small">Equity</span>
-        <b>{tokens(s.equity)}</b>
-      </div>
-      <Track product={product.product} s={s} />
+      <dl className="figures tight">
+        <Figure label="Equity">{tokens(s.equity)}</Figure>
+        <Figure label="Today" tone={today < 0n ? "down" : today > 0n ? "up" : undefined}>
+          {signed(today)}
+        </Figure>
+        <Figure label="Room above the loss floor" tone={room < s.start / 100n ? "bad" : undefined}>
+          {tokens(room)}
+        </Figure>
+        {s.target !== undefined ? (
+          <Figure label={`Left to ${s.targetName === "Payouts open" ? "open payouts" : "the target"}`}>
+            {s.target > s.balance ? tokens(s.target - s.balance) : "0"}
+          </Figure>
+        ) : (
+          <Figure label={`Earned, ${asset}`}>{tokens(claimable)}</Figure>
+        )}
+        <Figure label="Open positions">{summary.positions}</Figure>
+      </dl>
       <div className="go">
         <Link className={next ? "btn" : "btn quiet"} href={`/account/${c.id}`}>
           {next ?? "Trade"}
@@ -208,6 +220,7 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
           </Link>
         )}
       </div>
+      <Track product={product.product} s={s} />
       {claimable > 0n && !next && (
         <p className="soft small wide">
           {tokens(claimable)} {asset} earned so far; open it to see when you can claim.

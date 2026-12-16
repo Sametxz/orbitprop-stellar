@@ -516,10 +516,10 @@ dialog .wallets li {
 }
 .challenges > li {
   display: grid;
-  grid-template-columns: minmax(0, 270px) 130px minmax(0, 1fr) minmax(130px, auto);
-  gap: 12px 36px;
+  grid-template-columns: minmax(0, 250px) minmax(0, 1fr) minmax(130px, auto);
+  gap: 18px 40px;
   align-items: center;
-  padding: 26px 0;
+  padding: 26px 0 28px;
   border-top: 1px solid var(--line);
 }
 .challenges > li:last-child {
@@ -532,13 +532,9 @@ dialog .wallets li {
   margin-top: 4px;
   line-height: 1.35;
 }
-.challenges .equity b {
-  display: block;
-  font-family: var(--cond);
-  font-size: 30px;
-  line-height: 1.15;
-  font-weight: 700;
-  font-stretch: 80%;
+.challenges .figures {
+  grid-template-columns: repeat(5, minmax(0, auto));
+  justify-content: space-between;
 }
 .challenges .go {
   display: flex;
@@ -546,8 +542,9 @@ dialog .wallets li {
   align-items: flex-end;
   gap: 4px;
 }
+.challenges .track,
 .challenges .wide {
-  grid-column: 3 / -1;
+  grid-column: 2 / -1;
 }
 .ended {
   margin: 56px 0 18px;
@@ -608,30 +605,111 @@ dialog .wallets li {
 }
 
 /* ---------- trading ---------- */
-.desk-head .title {
-  align-items: baseline;
+.up {
+  color: var(--up);
 }
-.desk-head .push {
-  margin-left: auto;
+.down {
+  color: var(--down);
+}
+/* The desk is a tool: it takes the whole window, and its bars are lower. */
+body:has(.desk-head) {
+  --gutter: 28px;
+  --max: 1800px;
+  --nav: 60px;
+}
+.desk-head .wrap {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px 56px;
+  align-items: center;
+}
+.head.desk-head {
+  padding: calc(var(--nav) + 6px) 0 18px;
+}
+.head.desk-head h1 {
+  font-size: 34px;
+}
+.desk-head .title p {
+  margin-top: 2px;
+  line-height: 1.3;
+}
+.desk-head .t3 {
+  margin-right: 6px;
+  font-size: 19px;
 }
 .figures.tight {
-  gap: 18px 32px;
+  gap: 14px 28px;
 }
 .figures.tight b {
-  font-size: 28px;
+  font-size: 26px;
+}
+.desk-head .figures {
+  margin-top: 0;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+}
+.desk-head .figure {
+  align-self: start;
+}
+.desk-head .figure dt,
+.desk-head .figure span {
+  font-size: 14px;
+  line-height: 1.3;
+}
+.figure.up b {
+  color: var(--up);
+}
+.figure.down b {
+  color: var(--down);
 }
 .desk-head .track {
-  margin-top: 30px;
+  grid-column: 1 / -1;
+}
+/* Its two ends are named by the figures above it. */
+.desk-head .track .ends {
+  display: none;
+}
+.desk-head .track .line {
+  height: 8px;
+  margin-bottom: 6px;
 }
 .block.desk {
-  padding: 32px 0 64px;
+  padding: 0 0 64px;
 }
 .stage-note {
-  padding-bottom: 28px;
+  padding: 14px 0;
 }
 .stage-note p + .row,
 .stage-note .figures + .row {
-  margin-top: 20px;
+  margin-top: 14px;
+}
+/* The payout in one line: its figures, then what can be done. */
+.stage-note.funded {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 44px;
+}
+.stage-note.funded .figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 36px;
+}
+.stage-note.funded .figures + .row {
+  flex: 1 1 380px;
+  margin-top: 0;
+}
+.stage-note.funded .figure dt,
+.stage-note.funded .figure span {
+  font-size: 14px;
+  line-height: 1.3;
+}
+.stage-note .btn {
+  min-height: 44px;
+  padding: 0 20px;
+  font-size: 17px;
+}
+.desk .note {
+  margin: 0 0 14px;
 }
 /* Stays in view at the bottom while the desk is on screen. */
 .messages {
@@ -646,31 +724,186 @@ dialog .wallets li {
   padding-bottom: 14px;
   background: var(--ink);
 }
-.floor-plan {
+.terminal {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 48px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  grid-template-rows: auto 1fr;
+  border-block: 1px solid var(--line);
 }
-.floor-plan.alone {
+.terminal.alone {
   grid-template-columns: minmax(0, 1fr);
 }
-.market-head {
-  justify-content: space-between;
+.terminal > .side {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding: 16px 0 24px 24px;
+  border-left: 1px solid var(--line);
 }
-.market .last {
-  text-align: right;
+.terminal:not(.alone) > .market,
+.terminal:not(.alone) > .books {
+  padding-right: 24px;
+}
+.quote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 36px;
+  padding: 10px 0 8px;
+}
+.quote .seg {
+  border-bottom: 0;
+  gap: 22px;
+}
+.quote .seg span {
+  font-size: 20px;
+}
+.quote .last {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   line-height: 1.2;
+  font-size: 14px;
 }
-.market .last b {
+.quote .last b {
   font-family: var(--cond);
   font-size: 30px;
   font-weight: 700;
   font-stretch: 80%;
-  margin-right: 10px;
 }
-.market .last .next {
-  display: block;
+.range {
+  display: flex;
+  gap: 4px 28px;
+  margin-left: auto;
+}
+.range dt {
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--soft);
+}
+.range dd {
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 600;
+  font-stretch: 88%;
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 20px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.tools fieldset {
+  padding-right: 20px;
+  border-right: 1px solid var(--line);
+}
+.tools .next {
+  margin-left: auto;
+  font-size: 14px;
+}
+.tools .next b {
+  color: var(--text);
+  font-weight: 600;
+}
+.picks {
+  display: flex;
+  gap: 2px;
+}
+.picks label {
+  position: relative;
+  cursor: pointer;
+}
+.picks input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.picks span {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 8px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--soft);
+}
+.picks label:hover span {
+  color: var(--text);
+}
+.picks input:checked + span {
+  color: var(--sulphur);
+  font-weight: 600;
+}
+.picks input:focus-visible + span {
+  outline: 3px solid var(--focus);
+  outline-offset: -4px;
+}
+.chart-frame {
+  position: relative;
+}
+.price-chart {
+  height: clamp(340px, calc(100svh - 450px), 820px);
+  font-family: var(--sans);
+}
+.price-chart.grab canvas {
+  cursor: ns-resize;
+}
+.legend {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  left: 0;
+  right: 90px;
+  pointer-events: none;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--soft);
+}
+.legend p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.legend p.up,
+.legend p.down {
+  color: var(--soft);
+}
+.legend b {
+  font-weight: 600;
+  color: var(--text);
+}
+.legend i {
+  font-style: normal;
+  font-weight: 500;
+}
+.legend .up i {
+  color: var(--up);
+}
+.legend .down i {
+  color: var(--down);
+}
+.latest {
+  position: absolute;
+  z-index: 3;
+  right: 96px;
+  bottom: 40px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.latest:hover {
+  border-color: var(--text);
 }
 .unfilled {
   margin-top: 32px;
@@ -679,15 +912,10 @@ dialog .wallets li {
   padding: 8px 0;
   max-width: 90ch;
 }
-.price-chart {
-  height: clamp(300px, 46vh, 460px);
-  margin-top: 16px;
-  font-family: var(--sans);
-}
 .sides {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 .sides > div,
 .sides label {
@@ -705,10 +933,10 @@ dialog .wallets li {
 .sides span {
   display: grid;
   place-items: center;
-  min-height: 48px;
+  min-height: 44px;
   border: 1px solid var(--line);
   font-family: var(--semi);
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 600;
   font-stretch: 85%;
   color: var(--soft);
@@ -721,16 +949,60 @@ dialog .wallets li {
   border-radius: 0 var(--r) var(--r) 0;
 }
 .sides input:checked + span {
-  background: var(--text);
-  border-color: var(--text);
   color: var(--ink);
+}
+.sides .buy input:checked + span {
+  background: var(--up);
+  border-color: var(--up);
+}
+.sides .sell input:checked + span {
+  background: var(--down);
+  border-color: var(--down);
 }
 .sides input:focus-visible + span {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
-.ticket .field {
-  margin-top: 16px;
+.ticket .seg span {
+  font-size: 18px;
+  line-height: 40px;
+}
+.ticket .with {
+  margin-top: 12px;
+}
+.ticket .field input {
+  height: 44px;
+}
+.with {
+  position: relative;
+}
+.with > .place,
+.with > .units {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  display: grid;
+  place-items: center;
+  height: 42px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  color: var(--soft);
+}
+.with > .place {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.with > .place:hover {
+  color: var(--text);
+}
+.with > .units {
+  pointer-events: none;
+}
+.hint {
+  margin-top: 8px;
 }
 .field input[aria-invalid] {
   border-color: var(--floor);
@@ -765,7 +1037,20 @@ dialog .wallets li {
 }
 .ticket .btn {
   width: 100%;
-  margin-top: 18px;
+  min-height: 48px;
+  margin-top: 14px;
+}
+.btn.buy {
+  background: var(--up);
+}
+.btn.buy:hover:not(:disabled) {
+  background: #74d0b2;
+}
+.btn.sell {
+  background: var(--down);
+}
+.btn.sell:hover:not(:disabled) {
+  background: #f58a76;
 }
 .ticket .btn + p {
   margin-top: 12px;
@@ -795,7 +1080,7 @@ dialog .wallets li {
   gap: 16px;
 }
 .estimate {
-  margin-top: 18px;
+  margin-top: 12px;
   font-size: 15px;
 }
 .estimate div {
@@ -844,13 +1129,34 @@ dialog .wallets li {
   font-size: 15px;
 }
 .books {
-  margin-top: 40px;
+  padding: 6px 0 24px;
+  border-top: 1px solid var(--line);
 }
 .books fieldset {
-  margin-bottom: 20px;
+  margin-bottom: 14px;
+}
+.books .seg span {
+  font-size: 18px;
 }
 .book {
-  font-size: 17px;
+  font-size: 16px;
+}
+.list.book td > span {
+  font-size: 14px;
+}
+.to-chart {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 5px;
+}
+.to-chart:hover {
+  text-decoration-color: currentColor;
 }
 .book th,
 .book td {
@@ -861,9 +1167,6 @@ dialog .wallets li {
 }
 .book .acts .link {
   margin-left: 18px;
-}
-.book .loss {
-  color: var(--floor);
 }
 .book tr.edit {
   border-top: 0;
@@ -880,7 +1183,10 @@ dialog .wallets li {
   font-weight: 400;
 }
 .brackets .field {
-  width: 180px;
+  width: 200px;
+}
+.brackets .with > .place {
+  height: 46px;
 }
 .nothing {
   padding: 8px 0 4px;
@@ -927,32 +1233,42 @@ dialog .wallets li {
   .challenges > li {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+  .challenges .figures,
   .challenges .track,
   .challenges .wide {
     grid-column: 1 / -1;
   }
   .challenges .go {
-    flex-direction: row;
-    align-items: center;
-    gap: 20px;
-    grid-column: 1 / -1;
+    grid-row: 1;
+    grid-column: 2;
   }
-  .challenges .equity {
-    text-align: right;
-  }
-  .floor-plan {
+  .desk-head .wrap {
     grid-template-columns: minmax(0, 1fr);
-    gap: 36px;
   }
-  .side {
-    max-width: 480px;
+  .desk-head .figures {
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 14px 16px;
+  }
+  .terminal {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+  .terminal > .side {
+    grid-column: 1;
+    grid-row: auto;
+    padding: 16px 0 24px;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .terminal:not(.alone) > .market,
+  .terminal:not(.alone) > .books {
+    padding-right: 0;
+  }
+  .price-chart {
+    height: clamp(320px, 52svh, 520px);
   }
 }
 @media (max-width: 699px) {
-  .desk-head .push {
-    margin-left: 0;
-    flex-basis: 100%;
-  }
   .figures {
     grid-template-columns: 1fr 1fr;
     gap: 18px 20px;
@@ -960,34 +1276,64 @@ dialog .wallets li {
   .figures b {
     font-size: 28px;
   }
-  .side {
-    max-width: none;
+  body:has(.desk-head) {
+    --gutter: 16px;
+  }
+  .desk-head .figures {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 14px;
+  }
+  .desk-head .figures b {
+    font-size: 22px;
+  }
+  /* What the hints say is on the rules page; the chart matters more here. */
+  .desk-head .figure dd span {
+    display: none;
+  }
+  .desk-head .title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 14px;
+  }
+  .head.desk-head h1 {
+    font-size: 28px;
+  }
+  .challenges .figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-content: initial;
+  }
+  .range {
+    margin-left: 0;
+  }
+  .tools {
+    gap: 0 6px;
+  }
+  .tools fieldset {
+    padding-right: 6px;
+  }
+  .picks {
+    gap: 0;
+  }
+  .picks span {
+    min-width: 34px;
+    padding: 0 6px;
+  }
+  .tools .next {
+    flex-basis: 100%;
+    margin: 0;
+    padding: 4px 0 8px;
+  }
+  .quote .seg {
+    gap: 18px;
   }
   .price-chart {
-    height: 300px;
-  }
-  .market-head .seg {
-    gap: 20px;
+    height: 360px;
   }
   .curve {
     padding-right: 84px;
   }
 }
-@media (min-width: 700px) {
-  .head.desk-head {
-    padding: calc(var(--nav) + 4px) 0 26px;
-  }
-  .desk-head .figures {
-    margin-top: 16px;
-  }
-  .desk-head .track {
-    margin-top: 18px;
-  }
-  .desk-head h1 {
-    font-size: 48px;
-  }
-}
-
 /* ---------- pages of text ---------- */
 .doc .part {
   display: grid;

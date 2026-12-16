@@ -1,20 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useState } from "react";
-import { Side, Stage, challengeAccounts, type OrderData, type Product } from "@orbitprop/sdk";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Side, Stage, U64_MAX, challengeAccounts, positionPnl, type AccountHistory, type OrderData, type Product } from "@orbitprop/sdk";
+import { span, suggestExits } from "@/lib/candles";
 import { assetName, displayName, percent } from "@/lib/catalog";
-import { assetLabel, clock, dateTime, price, short, signed, tokens } from "@/lib/format";
+import { assetLabel, clock, dateTime, short, signed, tokens, typed } from "@/lib/format";
+import { EMPTY, floorPrice, readNumber, type Draft } from "@/lib/order";
 import { STAGES, standing } from "@/lib/standing";
 import { Access } from "./Access";
-import { History } from "./History";
-import { Orders, Positions } from "./Positions";
-import { PriceChart, usePrices } from "./PriceChart";
+import { History, useHistory } from "./History";
+import { Market, useLook, windowOf } from "./Market";
+import { Orders, Positions, exitsOf, type Edit } from "./Positions";
+import { INK, type FillMark, type Level } from "./PriceChart";
 import { useSession } from "./Session";
 import { Ticket } from "./Ticket";
 import { Track } from "./Track";
 import { Figure, TxLink } from "./ui";
 import { useAccount, type Account, type AccountLive, type AccountSetup } from "./useAccount";
+import { usePrices } from "./usePrices";
 
 const TABS = ["Positions", "Orders", "History"] as const;
 
@@ -25,10 +29,42 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
   const { live, setup } = a;
   const [market, setMarket] = useState(0);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Positions");
-  const { points, error: priceError } = usePrices(setup, market, live?.view.as_of);
+  const look = useLook(setup?.info.resolution);
+  const prices = usePrices(setup, market, look.size, live?.view.as_of);
+  const account = live?.challenge.account;
+  const history = useHistory(account, live ? `${live.stored.next_id}:${live.stored.positions.length}:${live.stored.balance}` : "");
+  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const change = useCallback((p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p })), []);
+  const [edit, setEdit] = useState<Edit>();
+  // A new stage runs on a new account.
+  useEffect(() => {
+    setDraft(EMPTY);
+    setEdit(undefined);
+  }, [account]);
+  const show = (i: number) => {
+    if (i === market) return;
+    setMarket(i);
+    // One market's prices mean nothing on another.
+    change({ trigger: "", stopLoss: "", takeProfit: "" });
+    setEdit(undefined);
+  };
+
+  const { ticks } = prices;
+  const recent = useMemo(() => (setup ? span(ticks, windowOf(setup.info.resolution)) : undefined), [ticks, setup]);
+  const suggest = useCallback((side: Side, at: bigint) => suggestExits(side === Side.Long, at, recent), [recent]);
+
+  const failed = live?.evaluation.stage === Stage.Failed;
+  const may = a.mine && !failed;
+  const s = live && standing(product, live.evaluation.stage, { ...live.view.state, equity: live.view.equity });
+  const floor = s?.floor;
+  const levels = useMemo(
+    () => (live && setup && floor !== undefined ? levelsOf({ live, setup, market, floor, last: ticks.at(-1)?.price, draft: may ? draft : undefined, edit, change, setEdit: may && !a.locked ? (e) => (setEdit(e), setTab("Positions")) : undefined }) : []),
+    [live, setup, market, floor, ticks, draft, edit, may, a.locked, change],
+  );
+  const fills = useMemo(() => marksOf(history.h, market), [history.h, market]);
 
   const name = displayName(product.name);
-  if (!live || !setup) {
+  if (!live || !setup || !s) {
     return (
       <section className="head slim on-dark desk-head">
         <div className="wrap">
@@ -40,20 +76,20 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
   }
   const { view, challenge: c, evaluation } = live;
   const stage = evaluation.stage;
-  const s = standing(product, stage, { ...view.state, equity: view.equity });
-  const failed = stage === Stage.Failed;
   const open = s.equity - s.balance;
-  const last = points.at(-1);
+  const last = ticks.at(-1);
   const counts = { Positions: view.state.positions.length, Orders: view.state.orders.length, History: 0 };
   return (
     <>
       <section className="head slim on-dark desk-head">
         <div className="wrap">
-          <div className="row title">
+          <div className="title">
             <h1>{name} challenge</h1>
-            <p className="t3">{STAGES[stage]}</p>
-            <p className="soft small push">
-              #{id.toString()}, {a.mine ? "yours" : <Link href={`/trader/${c.trader}`}>by {short(c.trader)}</Link>}
+            <p>
+              <span className="t3">{STAGES[stage]}</span>{" "}
+              <span className="soft small">
+                #{id.toString()}, {a.mine ? "yours" : <Link href={`/trader/${c.trader}`}>by {short(c.trader)}</Link>}
+              </span>
             </p>
           </div>
           <dl className="figures tight">
@@ -61,13 +97,20 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
               {view.equity === null ? "price missing" : tokens(s.equity)}
             </Figure>
             <Figure label="Balance">{tokens(s.balance)}</Figure>
-            <Figure label="Open profit">{signed(open)}</Figure>
+            <Figure label="Open profit" tone={open < 0n ? "down" : open > 0n ? "up" : undefined}>
+              {signed(open)}
+            </Figure>
             <Figure label="Today’s floor" hint={`${percent(product.limits.daily_bps)} below ${tokens(view.state.sod)}`}>
               {tokens(s.daily)}
             </Figure>
             <Figure label="Max-loss floor" hint={s.maxLoss >= s.start ? "stays here" : "follows your balance up"}>
               {tokens(s.maxLoss)}
             </Figure>
+            {s.target !== undefined && (
+              <Figure label={s.targetName} hint={s.target > s.balance ? `${tokens(s.target - s.balance)} to go` : "reached"}>
+                {tokens(s.target)}
+              </Figure>
+            )}
           </dl>
           {!failed && <Track product={product} s={s} />}
         </div>
@@ -77,71 +120,71 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
         <div className="wrap">
           <Progress a={a} live={live} product={product} />
           <Freshness a={a} />
-          <div className={a.mine && !failed ? "floor-plan" : "floor-plan alone"}>
-            <div className="market">
-              <div className="row market-head">
-                <fieldset>
-                  <legend className="sr">Market</legend>
-                  <div className="seg">
-                    {setup.info.markets.map((m, i) => (
-                      <label key={i}>
-                        <input type="radio" name="market" checked={market === i} onChange={() => setMarket(i)} />
-                        <span>{assetLabel(m.asset)}</span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-                <p className="last">
-                  <b>{last ? price(last.price, setup.decimals) : "–"}</b>
-                  <span className="soft small">{last ? `at ${clock(last.tick)}` : (priceError ?? "reading prices…")}</span>
-                  {last && a.mine && !failed && <NextFill resolution={setup.info.resolution} lag={setup.info.finality_lag} asOf={view.as_of} />}
-                </p>
-              </div>
-              <PriceChart setup={setup} live={live} market={market} points={points} />
-            </div>
-            {a.mine && !failed && (
+          <div className={may ? "terminal" : "terminal alone"}>
+            <Market
+              setup={setup}
+              market={market}
+              onMarket={show}
+              prices={prices}
+              look={look}
+              levels={levels}
+              fills={fills}
+              asOf={may ? view.as_of : undefined}
+            />
+            {may && (
               <div className="side">
-                <Ticket key={c.account.toString()} a={a} setup={setup} live={live} market={market} last={last?.price} />
+                <Ticket
+                  key={c.account.toString()}
+                  a={a}
+                  setup={setup}
+                  live={live}
+                  market={market}
+                  last={last?.price}
+                  floor={s.floor}
+                  draft={draft}
+                  onDraft={change}
+                  suggest={suggest}
+                />
                 <Access a={a} live={live} />
               </div>
             )}
-          </div>
-
-          <div className="books">
-            <fieldset>
-              <legend className="sr">Show</legend>
-              <div className="seg">
-                {TABS.map((t) => (
-                  <label key={t}>
-                    <input type="radio" name="tab" checked={tab === t} onChange={() => setTab(t)} />
-                    <span>
-                      {t}
-                      {counts[t] > 0 && ` ${counts[t]}`}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            {tab === "Positions" && <Positions a={a} setup={setup} live={live} />}
-            {tab === "Orders" && <Orders a={a} setup={setup} live={live} />}
-            {tab === "History" && unwritten(live) && (
-              <p className="note unwritten">
-                A result up to {clock(view.state.cursor)} is computed but not written on chain yet. It is listed here once it is.{" "}
-                {a.mine && (
-                  <button type="button" className="link inline" disabled={a.locked} onClick={() => void a.catchUp()}>
-                    Write it now
-                  </button>
-                )}
-              </p>
-            )}
-            {tab === "History" && (
-              <History key={c.account.toString()} account={c.account} setup={setup} version={`${live.stored.next_id}:${live.stored.positions.length}:${live.stored.balance}`} />
-            )}
+            <div className="books">
+              <fieldset>
+                <legend className="sr">Show</legend>
+                <div className="seg">
+                  {TABS.map((t) => (
+                    <label key={t}>
+                      <input type="radio" name="tab" checked={tab === t} onChange={() => setTab(t)} />
+                      <span>
+                        {t}
+                        {counts[t] > 0 && ` ${counts[t]}`}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {tab === "Positions" && <Positions a={a} setup={setup} live={live} edit={edit} onEdit={setEdit} onMarket={show} suggest={suggest} />}
+              {tab === "Orders" && <Orders a={a} setup={setup} live={live} />}
+              {tab === "History" && unwritten(live) && (
+                <p className="note unwritten">
+                  A result up to {clock(view.state.cursor)} is computed but not written on chain yet. It is listed here once it is.{" "}
+                  {a.mine && (
+                    <button type="button" className="link inline" disabled={a.locked} onClick={() => void a.catchUp()}>
+                      Write it now
+                    </button>
+                  )}
+                </p>
+              )}
+              {tab === "History" && <History h={history.h} error={history.error} setup={setup} />}
+            </div>
           </div>
 
           <p className="soft small fine">
             Prices come from {setup.info.oracle !== deployment.contracts.demo_oracle?.id ? "Reflector through the price adapter" : "a demo replay that is public in advance"}, one every{" "}
-            {setup.info.resolution.toString()} seconds{setup.info.finality_lag > 0n && `, each final ${setup.info.finality_lag.toString()} seconds later`}.
+            {setup.info.resolution.toString()} seconds{setup.info.finality_lag > 0n && `, each final ${setup.info.finality_lag.toString()} seconds later`}. Candles are
+            drawn from these prices alone, the same ones that orders and loss limits are checked against, so a high or low on the chart is never a price
+            the rules did not see. Times are in UTC.
+            {prices.own !== undefined && ` Candles before ${dateTime(prices.own)} come from the price adapter this one replaced, which archived the same feed.`}{" "}
             The account is computed up to {clock(view.state.cursor)}. <Link href={`/verify?account=${c.account}`}>Verify this account yourself</Link>
             {challengeAccounts(c)
               .filter((p) => p.account !== c.account)
@@ -180,6 +223,94 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
       </section>
     </>
   );
+}
+
+const EXITS = [
+  { key: "stopLoss", title: "Stop loss", color: INK.down },
+  { key: "takeProfit", title: "Take profit", color: INK.up },
+] as const;
+
+/** The lines on the chart: positions, waiting orders, their exits, where the challenge ends, and what is being typed. */
+function levelsOf(o: {
+  live: AccountLive;
+  setup: AccountSetup;
+  market: number;
+  floor: bigint;
+  last?: bigint;
+  /** The order form, when the reader may trade. */
+  draft?: Draft;
+  edit?: Edit;
+  change: (p: Partial<Draft>) => void;
+  setEdit?: (e: Edit) => void;
+}): Level[] {
+  const { market, draft, edit, change, setEdit } = o;
+  const { decimals } = o.setup;
+  const { state, equity } = o.live.view;
+  const out: Level[] = [];
+  const read = (text: string) => readNumber(text, decimals).value;
+  const write = (v: bigint) => typed(v, decimals);
+
+  for (const p of state.positions) {
+    if (p.market !== market) continue;
+    const mark = o.live.marks.get(market);
+    const pnl = mark === undefined ? "" : ` ${signed(positionPnl(p.side, p.notional, p.entry, mark))}`;
+    out.push({ id: `in:${p.id}`, price: p.entry, title: `${p.side === Side.Long ? "Long" : "Short"}${pnl}`, color: INK.line, dashed: false });
+    const mine = edit?.position === p.id ? edit : undefined;
+    const now = exitsOf(state.orders, p.id, decimals, mine);
+    for (const { key, title, color } of EXITS) {
+      const at = read(now[key]);
+      if (at === undefined) continue;
+      const touched = mine?.[key] !== undefined;
+      out.push({
+        id: `${key}:${p.id}`,
+        price: at,
+        title: touched ? `${title}, not saved` : title,
+        color,
+        dashed: true,
+        fit: touched,
+        onMove: setEdit && ((v) => setEdit({ ...(mine ?? { position: p.id }), [key]: write(v) })),
+      });
+    }
+  }
+  for (const w of state.orders) {
+    if (w.cancel_from !== U64_MAX || (w.req.tag !== "Limit" && w.req.tag !== "Stop")) continue;
+    const r = w.req.values[0];
+    if (r.market !== market) continue;
+    const now = exitsOf(state.orders, w.id, decimals);
+    for (const { key, title, color } of EXITS) {
+      const at = read(now[key]);
+      if (at !== undefined) out.push({ id: `${key}:${w.id}`, price: at, title: `${title}, once filled`, color, dashed: true });
+    }
+    out.push({ id: `order:${w.id}`, price: r.price, title: `${r.side === Side.Long ? "Buy" : "Sell"} ${w.req.tag.toLowerCase()}`, color: INK.text, dashed: true });
+  }
+  // Without every price the equity is not known, and no line is better than a wrong one.
+  const end = equity === null ? undefined : floorPrice(market, state.positions, o.live.marks.get(market), equity, o.floor);
+  if (end !== undefined) out.push({ id: "end", price: end, title: "Challenge ends", color: INK.floor, dashed: false });
+
+  if (draft) {
+    const buy = draft.side === Side.Long;
+    const add = (key: "trigger" | "stopLoss" | "takeProfit", title: string, color: string) => {
+      const at = read(draft[key]);
+      if (at !== undefined) out.push({ id: `new:${key}`, price: at, title, color, dashed: true, fit: true, onMove: (v) => change({ [key]: write(v) }) });
+    };
+    if (draft.kind !== "market") add("trigger", `New ${buy ? "buy" : "sell"} ${draft.kind}`, INK.cloud);
+    add("stopLoss", "New stop loss", INK.down);
+    add("takeProfit", "New take profit", INK.up);
+  }
+  return out;
+}
+
+/** The account's fills in one market, for the chart. */
+function marksOf(h: AccountHistory | undefined, market: number): FillMark[] {
+  if (!h) return [];
+  const result = new Map(h.trades.map((t) => [t.position, t.realized - t.fees]));
+  return h.fills
+    .filter((f) => f.market === market)
+    .map((f) => {
+      const long = f.side === Side.Long;
+      const net = result.get(f.position);
+      return { tick: f.tick, buy: long !== f.closing, text: !f.closing || net === undefined ? "" : signed(net) };
+    });
 }
 
 /** Fills the view has computed that no transaction has written yet. */
@@ -242,7 +373,7 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
     if (now < gapEnds) waits.push(`it is ${dateTime(gapEnds)}`);
     if (busyAccount) waits.push("every position and order is closed");
     return (
-      <div className="stage-note">
+      <div className="stage-note funded">
         <dl className="figures tight">
           <Figure label="Ready to claim" hint={asset}>
             {tokens(owed)}
@@ -330,26 +461,6 @@ function entryName(o: OrderData, setup: AccountSetup): string {
   if (o.req.tag === "Close" || o.req.tag === "Brackets") return `Order #${o.id}`;
   const r = o.req.values[0];
   return `${assetLabel(setup.info.markets[r.market]!.asset)} ${r.side === Side.Long ? "long" : "short"} #${o.id}`;
-}
-
-/** How long a market order placed now takes: to the next tick, plus the wait until its price is final. */
-function NextFill({ resolution, lag, asOf }: { resolution: bigint; lag: bigint; asOf: bigint }) {
-  const [now, setNow] = useState(Number(asOf));
-  useEffect(() => {
-    // Chain time now: the last reading, plus what this clock says has passed since.
-    const at = Date.now();
-    const tick = () => setNow(Number(asOf) + Math.floor((Date.now() - at) / 1000));
-    tick();
-    const t = setInterval(tick, 1000);
-    return () => clearInterval(t);
-  }, [asOf]);
-  const res = Number(resolution);
-  const left = (Math.floor(now / res) + 1) * res + Number(lag) - now;
-  return (
-    <span className="soft small next">
-      an order now fills in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-    </span>
-  );
 }
 
 const list = (parts: string[]) => (parts.length < 3 ? parts.join(" and ") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);

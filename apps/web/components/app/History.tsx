@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { OrbitError, Side, accountHistory, balanceCurve, tradeStats, type AccountHistory, type Trade, type Unfilled } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { assetLabel, dateTime, price, signed, tokens } from "@/lib/format";
+import { tone } from "./Positions";
 import { useSession } from "./Session";
 import type { AccountSetup } from "./useAccount";
 import { Figure, TxLink } from "./ui";
@@ -15,12 +16,14 @@ const REASONS: Record<Trade["reason"], string> = {
   halt: "closed by the halt",
 };
 
-/** Closed trades, their statistics and the balance after each, from the account's events. `version` changes when there may be more. */
-export function History({ account, setup, version }: { account: bigint; setup: AccountSetup; version: string }) {
+/** An account's fills and trades, from its events. `version` changes when there may be more. */
+export function useHistory(account: bigint | undefined, version: string): { h?: AccountHistory; error?: string } {
   const { network, deployment } = useSession();
   const [h, setH] = useState<AccountHistory>();
   const [error, setError] = useState<string>();
+  useEffect(() => setH(undefined), [account]);
   useEffect(() => {
+    if (account === undefined) return;
     let on = true;
     accountHistory(network, deployment, account).then(
       (r) => {
@@ -34,7 +37,12 @@ export function History({ account, setup, version }: { account: bigint; setup: A
       on = false;
     };
   }, [network, deployment, account, version]);
+  return { h, error };
+}
 
+/** Closed trades, their statistics and the balance after each. */
+export function History({ h, error, setup }: { h?: AccountHistory; error?: string; setup: AccountSetup }) {
+  const { network } = useSession();
   if (error && !h) return <p className="note bad">{error}</p>;
   if (!h) return <p className="soft nothing">Reading the account’s events…</p>;
   const partial = !h.complete && (
@@ -100,7 +108,7 @@ export function History({ account, setup, version }: { account: bigint; setup: A
                   <td className="num">{tokens(t.notional)}</td>
                   <td className="num">{t.entry === undefined ? "–" : px(t.entry)}</td>
                   <td className="num">{px(t.exit)}</td>
-                  <td className={net < 0n ? "num loss" : "num"}>{signed(net)}</td>
+                  <td className={tone(net)}>{signed(net)}</td>
                   <td>
                     {REASONS[t.reason]}
                     <span>{dateTime(t.closedAt)}</span>

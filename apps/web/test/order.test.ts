@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Side, U64_MAX, type AccountInfo, type AccountState } from "@orbitprop/sdk";
-import { checkExits, checkOrder, readNumber, roomFor, type Draft, type Market } from "../lib/order.ts";
+import { checkExits, checkOrder, floorPrice, readNumber, roomFor, type Draft, type Market } from "../lib/order.ts";
 
 const T = 10_000_000n; // one token
 const P = 10n ** 14n; // price 1
@@ -49,6 +49,10 @@ test("exits on the wrong side are refused before the entry is sent", () => {
   assert.equal(good.stopLoss, 102_000n * P);
   // 1,000 x 1,000 / 103,000.
   assert.equal(good.risk, (1_000n * T * 1_000n) / 103_000n);
+  assert.equal(good.gain, (1_000n * T * 2_000n) / 103_000n);
+  // A short earns below its entry.
+  assert.equal(check({ side: Side.Short, takeProfit: "102000" }).gain, (1_000n * T * 1_000n) / 103_000n);
+  assert.equal(check({ size: "", stopLoss: "102000" }).risk, undefined);
   // With no price on screen, they are at least checked against each other.
   assert.ok(checkExits(Side.Long, { value: 5n }, { value: 4n }, undefined, "", 14).stopLoss);
 });
@@ -86,4 +90,19 @@ test("the largest size leaves room for waiting entries and open positions", () =
   assert.equal(held.free, 5_000n * T);
   assert.ok(held.most < 2n * 4_875n * T && held.most > 2n * 4_860n * T);
   assert.equal(roomFor(0, info, state([{ notional: 50_000n * T }], []), equity, 10_000n * T).most, 0n);
+});
+
+test("the price where the loss floor is reached", () => {
+  const at = (side: Side, notional: bigint, entry = 100_000n * P, market = 0) => ({ market, side, notional: notional * T, entry });
+  const near = (v: bigint | undefined, want: bigint) => assert.ok(v !== undefined && v - want < P && want - v < P, `${v}`);
+  // 2,000 long from 100,000, now worth 10 more: 30 to lose is 1.5 % of 2,000.
+  near(floorPrice(0, [at(Side.Long, 2_000n)], 100_500n * P, 1_010n * T, 980n * T), 99_000n * P);
+  near(floorPrice(0, [at(Side.Short, 2_000n)], 100_000n * P, 1_000n * T, 980n * T), 101_000n * P);
+  // Another market's positions stay where they are, and a full hedge never gets there.
+  near(floorPrice(0, [at(Side.Long, 2_000n), at(Side.Long, 9_000n, P, 1)], 100_000n * P, 1_000n * T, 980n * T), 99_000n * P);
+  assert.equal(floorPrice(0, [at(Side.Long, 2_000n), at(Side.Short, 2_000n)], 100_000n * P, 1_000n * T, 980n * T), undefined);
+  assert.equal(floorPrice(1, [at(Side.Long, 2_000n)], P, 1_000n * T, 980n * T), undefined);
+  // So small a position cannot lose that much; a floor already passed has no price.
+  assert.equal(floorPrice(0, [at(Side.Long, 10n)], 100_000n * P, 1_000n * T, 980n * T), undefined);
+  assert.equal(floorPrice(0, [at(Side.Long, 2_000n)], 100_000n * P, 970n * T, 980n * T), undefined);
 });

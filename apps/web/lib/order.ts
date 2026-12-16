@@ -55,6 +55,8 @@ export interface Draft {
   takeProfit: string;
 }
 
+export const EMPTY: Draft = { side: Side.Long, kind: "market", size: "", trigger: "", stopLoss: "", takeProfit: "" };
+
 export interface Market {
   decimals: number;
   leverage: number;
@@ -74,6 +76,8 @@ export interface Checked {
   fee: bigint;
   /** Loss if the stop loss fills at its price, before fees. */
   risk?: bigint;
+  /** Profit if the take profit fills at its price, before fees. */
+  gain?: bigint;
   /** Per field, why the order cannot be sent. */
   problems: { size?: string; trigger?: string; stopLoss?: string; takeProfit?: string };
   /** Everything needed is there and nothing is wrong. */
@@ -107,7 +111,11 @@ export function checkOrder(d: Draft, m: Market): Checked {
   const fee = notional === undefined ? 0n : feeOf(notional, m.feePpm);
   if (notional !== undefined && margin + fee > m.free) problems.size = `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`;
 
-  const move = at !== undefined && sl.value !== undefined && !problems.stopLoss ? (long ? at - sl.value : sl.value - at) : undefined;
+  const result = (exit: bigint | undefined, problem: string | undefined) => {
+    if (at === undefined || at === 0n || exit === undefined || problem || notional === undefined) return undefined;
+    const move = exit > at ? exit - at : at - exit;
+    return (notional * move) / at;
+  };
   const clean = !problems.size && !problems.trigger && !problems.stopLoss && !problems.takeProfit;
   return {
     notional,
@@ -116,10 +124,36 @@ export function checkOrder(d: Draft, m: Market): Checked {
     takeProfit: tp.value,
     margin,
     fee,
-    risk: move !== undefined && notional !== undefined && at ? (notional * move) / at : undefined,
+    risk: result(sl.value, problems.stopLoss),
+    gain: result(tp.value, problems.takeProfit),
     problems,
     ok: clean && notional !== undefined && (d.kind === "market" || level !== undefined),
   };
+}
+
+/**
+ * The price of `market` at which the account's equity is down to `floor`,
+ * if every other price stays where it is; none when nothing is open there or
+ * no price above zero gets it there. The exit fee is left out, as the floor
+ * is checked against the equity before it.
+ */
+export function floorPrice(
+  market: number,
+  positions: ReadonlyArray<{ market: number; side: Side; notional: bigint; entry: bigint }>,
+  mark: bigint | undefined,
+  equity: bigint,
+  floor: bigint,
+): bigint | undefined {
+  if (mark === undefined || equity <= floor) return undefined;
+  // Equity per unit of price, kept precise: notional / entry is tiny.
+  const scale = 10n ** 18n;
+  let slope = 0n;
+  for (const p of positions) {
+    if (p.market === market) slope += ((p.side === Side.Long ? 1n : -1n) * p.notional * scale) / p.entry;
+  }
+  if (slope === 0n) return undefined;
+  const at = mark - ((equity - floor) * scale) / slope;
+  return at > 0n ? at : undefined;
 }
 
 const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) + 999_999n) / 1_000_000n;

@@ -113,6 +113,40 @@ async function moveOn(page: Page, challenge: bigint, button: string, stage: Stag
   log(`${title.toLowerCase()} runs on a new account, ${after.account}`);
 }
 
+/** Candles of every length, and a stop loss put on the chart and dragged there. */
+async function chart(page: Page) {
+  const box = page.locator(".price-chart");
+  await page.locator(".legend").getByText("BTC 1m").waitFor();
+  for (const frame of ["30s", "5m", "15m", "1m"]) {
+    await page.getByRole("radio", { name: frame, exact: true }).check();
+    await page.locator(".legend").getByText(`BTC ${frame}`).waitFor();
+  }
+  await page.getByRole("radio", { name: "Line", exact: true }).check();
+  await page.getByRole("checkbox", { name: "EMA" }).check();
+  await page.locator(".legend").getByText("EMA 20").waitFor();
+  await page.getByRole("radio", { name: "Candles", exact: true }).check();
+
+  await page.getByRole("button", { name: "Place a stop loss on the chart" }).click();
+  const field = page.locator(".ticket").getByLabel("Stop loss");
+  const placed = Number(await field.inputValue());
+  await page.waitForTimeout(500);
+  // The pointer turns into a handle on the line.
+  const { x, y, height } = (await box.boundingBox())!;
+  let line: number | undefined;
+  for (let at = 20; at < height - 40 && line === undefined; at += 4) {
+    await page.mouse.move(x + 150, y + at);
+    if (await box.evaluate((e) => e.classList.contains("grab"))) line = y + at;
+  }
+  assert.ok(line, "the stop loss has a line on the chart");
+  await page.mouse.down();
+  await page.mouse.move(x + 150, line - 40, { steps: 5 });
+  await page.mouse.up();
+  const moved = Number(await field.inputValue());
+  assert.ok(moved > placed, `dragging it up raises the stop loss: ${placed} to ${moved}`);
+  await field.fill("");
+  log("the chart shows every candle length, and its stop loss line can be dragged");
+}
+
 async function journey() {
   const browser = await chromium.launch({ channel });
   try {
@@ -139,12 +173,22 @@ async function journey() {
     log(`bought Sprint with XLM: ${account}`);
 
     const messages = page.locator(".messages");
+    await chart(page);
     await page.getByLabel(/^Size, BTC exposure$/).fill("1000");
     await page.getByRole("button", { name: "Buy BTC", exact: true }).click();
     await messages.getByText(/Order #\d+ placed/).waitFor();
     const close = page.getByRole("button", { name: "Close", exact: true });
     await close.waitFor();
     log("a market order opened a BTC long");
+
+    await page.getByRole("button", { name: "Set exits", exact: true }).click();
+    await page.getByRole("button", { name: "Place a stop loss on the chart" }).last().click();
+    const exit = page.locator(".brackets").getByLabel("Stop loss");
+    assert.ok(Number(await exit.inputValue()) > 0);
+    await exit.fill("1"); // far away: it must not close the position here
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("cell", { name: "1.000", exact: true }).waitFor();
+    log("the position has a stop loss");
 
     await close.click();
     await messages.getByText(/It closes at the|queued/).waitFor();

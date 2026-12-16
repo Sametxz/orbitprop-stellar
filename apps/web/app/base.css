@@ -61,6 +61,8 @@
   --text-ink-2: #3e5358;
   --sulphur: #ebe08a;
   --floor: #e08a63;
+  --up: #5cc0a0;
+  --down: #ec6f58;
   --shadow: #160907;
   --line-d: #f6f1ea38;
   --line-l: #16282d40;
@@ -406,6 +408,7 @@ h2 {
   font-size: 16px;
   font-weight: 500;
   text-decoration: none;
+  white-space: nowrap;
 }
 .nav-links a:hover {
   text-decoration: underline;
@@ -502,7 +505,12 @@ dialog li {
   font-weight: 500;
 }
 
-@media (max-width: 819px) {
+@media (min-width: 860px) and (max-width: 959px) {
+  .nav-links a {
+    padding: 0 10px;
+  }
+}
+@media (max-width: 859px) {
   .connect {
     order: 2;
     margin-left: 0;

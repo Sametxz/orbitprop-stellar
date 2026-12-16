@@ -39,7 +39,7 @@ export function TxLink({ network, hash, children }: { network: Network; hash: st
 }
 
 /** A labelled figure. */
-export function Figure({ label, children, hint, tone }: { label: ReactNode; children: ReactNode; hint?: ReactNode; tone?: "bad" }) {
+export function Figure({ label, children, hint, tone }: { label: ReactNode; children: ReactNode; hint?: ReactNode; tone?: "bad" | "up" | "down" }) {
   return (
     <div className={tone ? `figure ${tone}` : "figure"}>
       <dt>{label}</dt>

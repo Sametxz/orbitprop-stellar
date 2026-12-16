@@ -1,176 +1,416 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { IChartApi, IPriceLine, ISeriesApi, UTCTimestamp } from "lightweight-charts";
-import { Side, U64_MAX, priceHistory } from "@orbitprop/sdk";
-import { errorText } from "@/lib/errors";
-import { assetLabel, dateTime, price, priceDigits } from "@/lib/format";
-import { useSession } from "./Session";
-import type { AccountLive, AccountSetup } from "./useAccount";
+import type { AutoscaleInfo, IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
+import { average, frameName, type Candle } from "@/lib/candles";
+import { clock, dateTime, price, priceDigits } from "@/lib/format";
+import { Extremes } from "./extremes";
 
-/** Prices loaded at first: a day of 5-minute prices, or an hour of 10-second ones. */
-const ticksShown = (resolution: bigint) => (resolution >= 60n ? 288 : 360);
+export type ChartKind = "candles" | "line";
 
-/** Least time between two reads of one market. */
-const RETRY_MS = 5_000;
-
-export interface Point {
-  tick: bigint;
-  price: bigint;
-}
-
-/** An asset's recent prices from the account's own oracle, extended as new ones appear. */
-export function usePrices(setup: AccountSetup | undefined, market: number, asOf: bigint | undefined): { points: Point[]; error?: string } {
-  const { network, deployment } = useSession();
-  const [points, setPoints] = useState<Point[]>([]);
-  const [error, setError] = useState<string>();
-  const info = setup?.info;
-  const asset = info?.markets[market]?.asset;
-  const newest = info && asOf !== undefined ? (asOf / info.resolution) * info.resolution : undefined;
-  const key = info && `${info.oracle}:${market}`;
-  // What each market has loaded, kept while the reader looks at another one.
-  const books = useRef(new Map<string, { points: Point[]; asking: boolean; asked: number }>());
-  const shown = useRef(key);
-  shown.current = key;
-
-  useEffect(() => setPoints((key && books.current.get(key)?.points) || []), [key]);
-
-  // Runs at every poll: a price is published and archived some time after its
-  // tick, so the newest one is asked for again until it is there.
-  useEffect(() => {
-    if (!info || !asset || !key || newest === undefined) return;
-    const book = books.current.get(key) ?? { points: [], asking: false, asked: 0 };
-    books.current.set(key, book);
-    const known = book.points.at(-1)?.tick;
-    if (book.asking || (known !== undefined && known >= newest) || Date.now() - book.asked < RETRY_MS) return;
-    book.asking = true;
-    book.asked = Date.now();
-    const from = known === undefined ? newest - info.resolution * BigInt(ticksShown(info.resolution) - 1) : known + info.resolution;
-    priceHistory(network, deployment, info.oracle, asset, from > 0n ? from : 0n, newest, info.resolution)
-      .then(
-        (m) => {
-          const found = m.marks.flatMap((p, i) => (p === undefined ? [] : [{ tick: m.from + BigInt(i) * m.resolution, price: p }]));
-          if (found.length) book.points = [...book.points, ...found];
-          if (shown.current !== key) return;
-          setError(undefined);
-          if (found.length) setPoints(book.points);
-        },
-        (e) => shown.current === key && setError(errorText(e)),
-      )
-      .finally(() => (book.asking = false));
-  }, [network, deployment, info, asset, key, newest, asOf]);
-  return { points, error };
-}
-
-interface Line {
+/** A price with a name: an entry, a waiting order, an exit. */
+export interface Level {
+  id: string;
   price: bigint;
   title: string;
   color: string;
   dashed: boolean;
+  /** Set when it can be dragged to another price. */
+  onMove?: (price: bigint) => void;
+  /** Being set right now: the price axis makes room for it. */
+  fit?: boolean;
 }
 
-const INK = { text: "#b9c6c6", line: "#f6f1ea", grid: "#f6f1ea14", floor: "#e08a63", cloud: "#e3cfaf" };
+/** A fill, at the candle it happened in. */
+export interface FillMark {
+  tick: bigint;
+  buy: boolean;
+  text: string;
+}
 
-/** The market's price with the account's entries, exits and waiting orders on it. */
-export function PriceChart({ setup, live, market, points }: { setup: AccountSetup; live: AccountLive; market: number; points: Point[] }) {
+export const INK = {
+  text: "#b9c6c6",
+  line: "#f6f1ea",
+  grid: "#f6f1ea12",
+  floor: "#e08a63",
+  cloud: "#e3cfaf",
+  up: "#5cc0a0",
+  down: "#ec6f58",
+  fast: "#ebe08a",
+  slow: "#9db8d6",
+};
+const AVERAGES = [
+  { n: 20, color: INK.fast },
+  { n: 50, color: INK.slow },
+] as const;
+
+/** Width of a candle with its gap, in pixels, until the reader zooms. */
+const BAR = 9;
+/** Empty candles kept at the right edge. */
+const AHEAD = 6;
+/** Older prices are asked for when fewer candles than this are left beyond the left edge. */
+const MARGIN = 20;
+/** The axis makes room for a level this near the last price, as a share of it: one typed digit must not flatten the candles. */
+const FIT = 0.1;
+/** How near a line the pointer grabs it. */
+const REACH = { mouse: 7, touch: 18 };
+/** A finger grabs a line only by its name, this near the price axis: elsewhere it scrolls the page or the chart. */
+const HANDLE = 130;
+/** A line follows only after the pointer has moved this far, so that a tap changes nothing. */
+const SLACK = 5;
+
+interface Parts {
+  api: IChartApi;
+  main: ISeriesApi<"Candlestick"> | ISeriesApi<"Line">;
+  averages: Array<{ n: number; series: ISeriesApi<"Line"> }>;
+  extremes: Extremes;
+  marks: ISeriesMarkersPluginApi<Time>;
+  lines: Map<string, IPriceLine>;
+  dashed: 2;
+  /** Prices the axis must show besides the candles. */
+  room: number[];
+}
+
+/**
+ * A market's candles with the account's entries, exits, waiting orders and
+ * fills on them. The wheel and pinching zoom, dragging moves through time, and
+ * a level with `onMove` can be dragged up and down.
+ */
+export function PriceChart(props: {
+  name: string;
+  market: number;
+  size: number;
+  kind: ChartKind;
+  averages: boolean;
+  list: Candle[];
+  decimals: number;
+  levels: Level[];
+  fills: FillMark[];
+  older: () => void;
+}) {
+  const { name, market, size, kind, list, decimals, levels, fills } = props;
   const box = useRef<HTMLDivElement>(null);
-  const chart = useRef<{ api: IChartApi; series: ISeriesApi<"Line">; lines: IPriceLine[]; LineStyle: typeof import("lightweight-charts").LineStyle } | undefined>(undefined);
-  const [ready, setReady] = useState(false);
-  const { decimals, info } = setup;
+  const parts = useRef<Parts | undefined>(undefined);
+  /** Counts the charts built: everything on the chart is put on each new one. */
+  const [built, setBuilt] = useState(0);
+  const [hover, setHover] = useState<number>();
+  const [away, setAway] = useState(false);
   const scale = 10 ** decimals;
-  const last = points.at(-1);
-  const digits = last ? priceDigits(last.price, decimals) : 2;
-  const { state } = live.view;
-
-  const lines = useMemo(() => {
-    const out: Line[] = [];
-    const here = new Set(state.positions.filter((p) => p.market === market).map((p) => p.id));
-    for (const p of state.positions) {
-      if (p.market === market) out.push({ price: p.entry, title: p.side === Side.Long ? "Long" : "Short", color: INK.line, dashed: false });
-    }
-    for (const o of state.orders) {
-      if (o.cancel_from !== U64_MAX) continue;
-      if (o.req.tag === "Limit" || o.req.tag === "Stop") {
-        const r = o.req.values[0];
-        if (r.market === market) out.push({ price: r.price, title: `${o.req.tag} #${o.id}`, color: INK.text, dashed: true });
-      } else if (o.req.tag === "Brackets" && here.has(o.req.values[0].position)) {
-        const b = o.req.values[0];
-        if (b.stop_loss != null) out.push({ price: b.stop_loss, title: "Stop loss", color: INK.floor, dashed: true });
-        if (b.take_profit != null) out.push({ price: b.take_profit, title: "Take profit", color: INK.cloud, dashed: true });
-      }
-    }
-    return out;
-  }, [state, market]);
+  const last = list.at(-1);
+  const digits = last ? priceDigits(last.close, decimals) : 2;
+  const older = useRef(props.older);
+  older.current = props.older;
+  const view = useRef<{ key: string; from: number; to: number } | undefined>(undefined);
+  const scope = `${market}:${size}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
 
   useEffect(() => {
     let gone = false;
     void import("lightweight-charts").then((lc) => {
       if (gone || !box.current) return;
+      const font = getComputedStyle(box.current).fontFamily;
+      const show = (v: number) => price(BigInt(Math.round(v * 1e6)), 6);
+      const at = (t: Time) => (size < 60 ? clock(t as number) : dateTime(t as number));
       const api = lc.createChart(box.current, {
         autoSize: true,
-        layout: { background: { color: "transparent" }, textColor: INK.text, fontFamily: getComputedStyle(box.current).fontFamily, fontSize: 13 },
-        grid: { vertLines: { visible: false }, horzLines: { color: INK.grid } },
-        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.12 } },
-        timeScale: { borderVisible: false, timeVisible: true, secondsVisible: info.resolution < 60n, rightOffset: 4 },
-        crosshair: { vertLine: { color: INK.text, labelBackgroundColor: "#0b1517" }, horzLine: { color: INK.text, labelBackgroundColor: "#0b1517" } },
-        // The wheel scrolls the page; dragging, pinching and the axes move the chart.
-        handleScroll: { vertTouchDrag: false, mouseWheel: false },
-        handleScale: { mouseWheel: false },
-        localization: { priceFormatter: (v: number) => price(BigInt(Math.round(v * 10 ** decimals)), decimals) },
+        layout: { background: { color: "transparent" }, textColor: INK.text, fontFamily: font, fontSize: 13 },
+        grid: { vertLines: { color: INK.grid }, horzLines: { color: INK.grid } },
+        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: 0.1 } },
+        timeScale: { borderVisible: false, timeVisible: true, secondsVisible: size < 60, rightOffset: AHEAD, barSpacing: BAR, minBarSpacing: 2 },
+        crosshair: {
+          mode: lc.CrosshairMode.Normal,
+          vertLine: { color: INK.text, labelBackgroundColor: "#0b1517" },
+          horzLine: { color: INK.text, labelBackgroundColor: "#0b1517" },
+        },
+        // A finger moving up or down scrolls the page.
+        handleScroll: { vertTouchDrag: false },
+        localization: { priceFormatter: show, timeFormatter: at },
       });
-      const series = api.addSeries(lc.LineSeries, { color: INK.line, lineWidth: 2, priceLineVisible: false, lastValueVisible: true });
-      chart.current = { api, series, lines: [], LineStyle: lc.LineStyle };
-      setReady(true);
+      const main =
+        kind === "candles"
+          ? api.addSeries(lc.CandlestickSeries, {
+              upColor: INK.up,
+              downColor: INK.down,
+              wickUpColor: INK.up,
+              wickDownColor: INK.down,
+              borderVisible: false,
+            })
+          : api.addSeries(lc.LineSeries, { color: INK.line, lineWidth: 2 });
+      main.applyOptions({
+        priceLineStyle: lc.LineStyle.Dotted,
+        priceLineColor: INK.text,
+        autoscaleInfoProvider: (candles: () => AutoscaleInfo | null) => {
+          const info = candles();
+          const range = info?.priceRange;
+          if (!info || !range) return info;
+          const room = parts.current?.room ?? [];
+          return { ...info, priceRange: { minValue: Math.min(range.minValue, ...room), maxValue: Math.max(range.maxValue, ...room) } };
+        },
+      });
+      const averages = props.averages
+        ? AVERAGES.map(({ n, color }) => ({
+            n,
+            series: api.addSeries(lc.LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+          }))
+        : [];
+      const extremes = new Extremes(show, INK.line, font);
+      main.attachPrimitive(extremes);
+      parts.current = { api, main, averages, extremes, marks: lc.createSeriesMarkers<Time>(main, []), lines: new Map(), dashed: lc.LineStyle.Dashed, room: [] };
+      api.subscribeCrosshairMove((m) => setHover(m.time === undefined ? undefined : (m.time as number)));
+      api.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+        if (!r) return;
+        if (r.from < MARGIN) older.current();
+        setAway(api.timeScale().scrollPosition() < -1);
+        if (main.data().length) view.current = { key: scopeRef.current, from: r.from, to: r.to };
+      });
+      setBuilt((n) => n + 1);
     });
     return () => {
       gone = true;
-      chart.current?.api.remove();
-      chart.current = undefined;
-      setReady(false);
+      parts.current?.api.remove();
+      parts.current = undefined;
     };
-  }, [info.resolution, decimals]);
+  }, [kind, props.averages, size, decimals]);
 
-  // New data: append single prices, so that a reader's zoom stays.
-  const shown = useRef({ first: -1n, market: -1 });
+  // New data: append to the candles there, so that a reader's view stays.
+  const shown = useRef<{ key?: string; first?: number; last: number }>({ last: 0 });
   useEffect(() => {
-    const c = chart.current;
-    if (!c || !ready) return;
-    const toPoint = (p: Point) => ({ time: Number(p.tick) as UTCTimestamp, value: Number(p.price) / scale });
-    const first = points[0]?.tick ?? -1n;
-    if (first === shown.current.first && market === shown.current.market && first !== -1n && c.series.data().length > 0) {
-      const have = Number(c.series.data().at(-1)!.time);
-      for (const p of points) if (Number(p.tick) > have) c.series.update(toPoint(p));
-      return;
+    const c = parts.current;
+    if (!c || !built) return;
+    const key = `${built}:${scope}`;
+    const of = (v: bigint) => Number(v) / scale;
+    const closes = list.map((b) => of(b.close));
+    const bar = (b: Candle) => ({ time: b.time as UTCTimestamp, open: of(b.open), high: of(b.high), low: of(b.low), close: of(b.close), value: of(b.close) });
+    const means = c.averages.map(({ n, series }) => ({ series, values: average(closes, n) }));
+    const old = shown.current;
+    const first = list[0]?.time;
+    if (old.key === key && old.first === first && first !== undefined) {
+      list.forEach((b, i) => {
+        if (b.time < old.last) return;
+        c.main.update(bar(b));
+        for (const m of means) if (m.values[i] !== undefined) m.series.update({ time: b.time as UTCTimestamp, value: m.values[i] });
+      });
+    } else {
+      // Older candles come in on the left: what the reader looks at moves along by as many.
+      const before = old.key === key && old.first !== undefined ? c.api.timeScale().getVisibleLogicalRange() : null;
+      const added = list.findIndex((b) => b.time >= old.first!);
+      // New candles move the chart at once, and that is no view anyone chose.
+      const kept = view.current;
+      c.main.applyOptions({ priceFormat: { type: "price", precision: digits, minMove: 10 ** -digits } });
+      (c.main as ISeriesApi<"Candlestick">).setData(list.map(bar));
+      for (const m of means) {
+        m.series.setData(m.values.map((value, i) => ({ time: list[i]!.time as UTCTimestamp, ...(value === undefined ? {} : { value }) })));
+      }
+      if (before && added > 0) c.api.timeScale().setVisibleLogicalRange({ from: before.from + added, to: before.to + added });
+      if (first !== undefined && (old.key !== key || old.first === undefined)) {
+        const time = c.api.timeScale();
+        c.main.priceScale().applyOptions({ autoScale: true });
+        // The same candles drawn another way keep the view; others start at the latest.
+        if (kept?.key === scope) time.setVisibleLogicalRange({ from: kept.from, to: kept.to });
+        else {
+          time.applyOptions({ barSpacing: BAR });
+          time.scrollToPosition(AHEAD, false);
+        }
+      }
     }
-    shown.current = { first, market };
-    c.series.applyOptions({ priceFormat: { type: "price", precision: digits, minMove: 10 ** -digits } });
-    c.series.setData(points.map(toPoint));
-    c.api.timeScale().fitContent();
-  }, [points, ready, market, digits, scale]);
+    shown.current = { key, first, last: last?.time ?? 0 };
+    c.extremes.set(kind === "candles" ? list.map((b) => ({ high: of(b.high), low: of(b.low) })) : closes.map((v) => ({ high: v, low: v })));
+    const range = c.api.timeScale().getVisibleLogicalRange();
+    if (first !== undefined && range && range.from < MARGIN) older.current();
+  }, [list, last, built, scope, kind, digits, scale]);
 
   useEffect(() => {
-    const c = chart.current;
-    if (!c || !ready) return;
-    c.lines.forEach((l) => c.series.removePriceLine(l));
-    c.lines = lines.map((l) =>
-      c.series.createPriceLine({
-        price: Number(l.price) / scale,
-        title: l.title,
-        color: l.color,
-        lineWidth: 1,
-        lineStyle: l.dashed ? c.LineStyle.Dashed : c.LineStyle.Solid,
-        axisLabelVisible: true,
-      }),
-    );
-  }, [lines, ready, scale]);
+    const c = parts.current;
+    if (!c || !built) return;
+    const start = list[0]?.time ?? Infinity;
+    const marks: SeriesMarker<Time>[] = fills
+      .map((f) => ({ f, time: Number(f.tick) - (Number(f.tick) % size) }))
+      .filter(({ time }) => time >= start)
+      .map(({ f, time }) => ({
+        time: time as UTCTimestamp,
+        position: f.buy ? ("belowBar" as const) : ("aboveBar" as const),
+        shape: f.buy ? ("arrowUp" as const) : ("arrowDown" as const),
+        color: INK.line,
+        text: f.text,
+      }));
+    c.marks.setMarkers(marks);
+  }, [fills, list, built, size]);
 
-  const name = assetLabel(info.markets[market]!.asset);
+  const held = useDrag(box, parts, levels, digits, decimals);
+  useEffect(() => {
+    const c = parts.current;
+    if (!c || !built) return;
+    // The axis keeps still while a line is dragged, and makes room once it is let go.
+    if (!held) {
+      const near = Number(last?.close ?? 0n) / scale;
+      c.room = levels.filter((l) => l.fit).map((l) => Number(l.price) / scale).filter((p) => Math.abs(p - near) <= near * FIT);
+    }
+    const keep = new Set(levels.map((l) => l.id));
+    for (const [id, line] of c.lines) {
+      if (keep.has(id)) continue;
+      c.main.removePriceLine(line);
+      c.lines.delete(id);
+    }
+    for (const l of levels) {
+      const options = {
+        price: Number(l.price) / scale,
+        title: l.onMove ? `${l.title} ↕` : l.title,
+        color: l.color,
+        lineWidth: 1 as const,
+        lineStyle: l.dashed ? c.dashed : (0 as const),
+        axisLabelVisible: true,
+      };
+      const line = c.lines.get(l.id);
+      if (line) line.applyOptions(options);
+      else c.lines.set(l.id, c.main.createPriceLine(options));
+    }
+    // Has the axis measured again, also when a level only went away.
+    c.main.priceScale().applyOptions({});
+  }, [levels, built, scale, held, last]);
+
+  const shownCandle = (hover !== undefined && list.find((b) => b.time === hover)) || last;
   return (
-    <div
-      className="price-chart"
-      ref={box}
-      role="img"
-      aria-label={last ? `${name} price, last ${(Number(last.price) / scale).toFixed(digits)} at ${dateTime(last.tick)}` : `${name} price`}
-    />
+    <div className="chart-frame">
+      {shownCandle && <Legend name={name} size={size} c={shownCandle} list={list} decimals={decimals} averages={props.averages} />}
+      <div
+        className="price-chart"
+        ref={box}
+        role="img"
+        aria-label={last ? `${name} price in ${frameName(size)} candles, last ${price(last.close, decimals)}` : `${name} price`}
+      />
+      {away && (
+        <button type="button" className="latest" onClick={() => parts.current?.api.timeScale().scrollToRealTime()}>
+          Latest price
+        </button>
+      )}
+    </div>
   );
+}
+
+/** The candle under the pointer, or the newest one, in figures. */
+function Legend({ name, size, c, list, decimals, averages }: { name: string; size: number; c: Candle; list: Candle[]; decimals: number; averages: boolean }) {
+  const px = (v: bigint) => price(v, decimals);
+  const change = (Number(c.close - c.open) / Number(c.open)) * 100;
+  const means = useMemo(() => {
+    if (!averages) return undefined;
+    const closes = list.map((b) => Number(b.close));
+    return AVERAGES.map(({ n, color }) => ({ n, color, values: average(closes, n) }));
+  }, [averages, list]);
+  const i = means ? list.indexOf(c) : -1;
+  return (
+    <div className="legend" aria-hidden="true">
+      <p className={c.close < c.open ? "down" : "up"}>
+        <b>
+          {name} {frameName(size)}
+        </b>
+        <span>
+          O <i>{px(c.open)}</i>
+        </span>
+        <span>
+          H <i>{px(c.high)}</i>
+        </span>
+        <span>
+          L <i>{px(c.low)}</i>
+        </span>
+        <span>
+          C <i>{px(c.close)}</i>
+        </span>
+        <span>
+          <i>
+            {change > 0 ? "+" : ""}
+            {change.toFixed(2)}%
+          </i>
+        </span>
+      </p>
+      {means && (
+        <p>
+          {means.map((m) => {
+            const v = m.values[i];
+            return (
+              <span key={m.n}>
+                EMA {m.n} <i style={{ color: m.color }}>{v === undefined ? "–" : px(BigInt(Math.round(v)))}</i>
+              </span>
+            );
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Lets the pointer drag the levels that can move, before the chart sees the press. True while one is held. */
+function useDrag(box: React.RefObject<HTMLDivElement | null>, parts: React.RefObject<Parts | undefined>, levels: Level[], digits: number, decimals: number): boolean {
+  const [holding, setHolding] = useState(false);
+  const now = useRef({ levels, digits, decimals });
+  now.current = { levels, digits, decimals };
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    /** The line held, how far from it it was taken, and where. */
+    let held: { id: string; off: number; from: number; moved: boolean } | undefined;
+    const y = (e: PointerEvent) => e.clientY - el.getBoundingClientRect().top;
+    const near = (e: PointerEvent) => {
+      const c = parts.current;
+      const width = c?.api.timeScale().width() ?? 0;
+      const x = e.clientX - el.getBoundingClientRect().left;
+      if (!c || x > width || (e.pointerType !== "mouse" && x < width - HANDLE)) return undefined;
+      let best: { id: string; off: number } | undefined;
+      let reach = e.pointerType === "mouse" ? REACH.mouse : REACH.touch;
+      for (const l of now.current.levels) {
+        if (!l.onMove) continue;
+        const at = c.main.priceToCoordinate(Number(l.price) / 10 ** now.current.decimals);
+        if (at === null || Math.abs(at - y(e)) > reach) continue;
+        reach = Math.abs(at - y(e));
+        best = { id: l.id, off: at - y(e) };
+      }
+      return best;
+    };
+    const down = (e: PointerEvent) => {
+      const line = e.button === 0 ? near(e) : undefined;
+      held = line && { ...line, from: y(e), moved: false };
+      if (held) {
+        el.setPointerCapture(e.pointerId);
+        setHolding(true);
+      }
+    };
+    const move = (e: PointerEvent) => {
+      if (!held) {
+        if (e.pointerType === "mouse") el.classList.toggle("grab", !!near(e));
+        return;
+      }
+      if (!held.moved && Math.abs(y(e) - held.from) < SLACK) return;
+      held.moved = true;
+      const { id, off } = held;
+      const { levels, digits, decimals } = now.current;
+      const v = parts.current?.main.coordinateToPrice(Math.min(Math.max(y(e) + off, 0), el.clientHeight - 30));
+      if (v === null || v === undefined || v <= 0) return;
+      // To the decimals on the axis, so that the field shows a price a person would type.
+      levels.find((l) => l.id === id)?.onMove?.(BigInt(Math.round(v * 10 ** digits)) * 10n ** BigInt(decimals - digits));
+    };
+    const up = () => {
+      held = undefined;
+      setHolding(false);
+    };
+    // While a level is held, the chart must not move.
+    const block = (e: Event) => {
+      if (!held) return;
+      e.stopPropagation();
+      if (e.cancelable) e.preventDefault();
+    };
+    const capture = { capture: true, passive: false };
+    el.addEventListener("pointerdown", down, true);
+    el.addEventListener("pointermove", move, true);
+    el.addEventListener("pointerup", up, true);
+    el.addEventListener("pointercancel", up, true);
+    for (const t of ["mousedown", "touchstart", "touchmove"]) el.addEventListener(t, block, capture);
+    return () => {
+      el.removeEventListener("pointerdown", down, true);
+      el.removeEventListener("pointermove", move, true);
+      el.removeEventListener("pointerup", up, true);
+      el.removeEventListener("pointercancel", up, true);
+      for (const t of ["mousedown", "touchstart", "touchmove"]) el.removeEventListener(t, block, capture);
+    };
+  }, [box, parts]);
+  return holding;
 }

@@ -1,16 +1,37 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment } from "react";
 import { Side, Status, U64_MAX, formatUnits, positionPnl, type OrderData } from "@orbitprop/sdk";
-import { assetLabel, clock, price, signed, tokens } from "@/lib/format";
+import { assetLabel, clock, price, signed, tokens, typed } from "@/lib/format";
 import { checkExits, readNumber } from "@/lib/order";
-import { NumberField } from "./Ticket";
+import { NumberField, Place } from "./Ticket";
 import type { Account, AccountLive, AccountSetup } from "./useAccount";
 
 interface Props {
   a: Account;
   setup: AccountSetup;
   live: AccountLive;
+}
+
+/** Exits to start from, for a position that is (or will be) worth `at`. */
+export type Suggest = (side: Side, at: bigint) => { stopLoss: bigint; takeProfit: bigint };
+
+/**
+ * New exits for a position, typed or dragged on the chart, that nobody has
+ * signed yet. Only what was changed is here: the other one stays what the
+ * account has when the edit is saved, also if it changed meanwhile.
+ */
+export interface Edit {
+  position: number;
+  stopLoss?: string;
+  takeProfit?: string;
+}
+
+/** A position's exits with an edit's changes, to the last decimal: saving one must not round the other. */
+export function exitsOf(orders: OrderData[], position: number, decimals: number, edit?: Edit): { stopLoss: string; takeProfit: string } {
+  const b = bracketsOf(orders, position);
+  const now = (v: bigint | null | undefined) => (v == null ? "" : formatUnits(v, decimals));
+  return { stopLoss: edit?.stopLoss ?? now(b?.stop_loss), takeProfit: edit?.takeProfit ?? now(b?.take_profit) };
 }
 
 /** The position's stop loss and take profit that are not being replaced or cancelled. */
@@ -21,10 +42,17 @@ export function bracketsOf(orders: OrderData[], position: number) {
   return undefined;
 }
 
-export function Positions({ a, setup, live }: Props) {
+export function Positions({
+  a,
+  setup,
+  live,
+  edit,
+  onEdit,
+  onMarket,
+  suggest,
+}: Props & { edit?: Edit; onEdit: (e: Edit | undefined) => void; onMarket: (i: number) => void; suggest: Suggest }) {
   const { info, decimals } = setup;
   const { state } = live.view;
-  const [editing, setEditing] = useState<number>();
   const px = (v: bigint) => price(v, decimals);
   const may = a.mine && state.status !== Status.Halted;
   const account = live.challenge.account;
@@ -70,12 +98,17 @@ export function Positions({ a, setup, live }: Props) {
               <Fragment key={p.id}>
                 <tr>
                   <th scope="row">
-                    <b>{assetLabel(info.markets[p.market]!.asset)}</b> {p.side === Side.Long ? "long" : "short"}
+                    <button type="button" className="to-chart" title="Show it on the chart" onClick={() => onMarket(p.market)}>
+                      {assetLabel(info.markets[p.market]!.asset)}
+                    </button>{" "}
+                    <span className={p.side === Side.Long ? "up" : "down"}>{p.side === Side.Long ? "long" : "short"}</span>
                   </th>
                   <td className="num">{tokens(p.notional)}</td>
                   <td className="num">{px(p.entry)}</td>
                   <td className="num">{mark === undefined ? "–" : px(mark)}</td>
-                  <td className={pnl !== undefined && pnl < 0n ? "num loss" : "num"}>{pnl === undefined ? "–" : signed(pnl)}</td>
+                  <td className={tone(pnl)}>
+                    {pnl === undefined ? "–" : signed(pnl)}
+                  </td>
                   <td className="num">{b?.stop_loss != null ? px(b.stop_loss) : "–"}</td>
                   <td className="num">{b?.take_profit != null ? px(b.take_profit) : "–"}</td>
                   {may && (
@@ -84,10 +117,13 @@ export function Positions({ a, setup, live }: Props) {
                         type="button"
                         className="link"
                         disabled={a.locked}
-                        aria-expanded={editing === p.id}
-                        onClick={() => setEditing(editing === p.id ? undefined : p.id)}
+                        aria-expanded={edit?.position === p.id}
+                        onClick={() => {
+                          onMarket(p.market);
+                          onEdit(edit?.position === p.id ? undefined : { position: p.id });
+                        }}
                       >
-                        Edit
+                        {b ? "Edit exits" : "Set exits"}
                       </button>
                       <button
                         type="button"
@@ -107,13 +143,13 @@ export function Positions({ a, setup, live }: Props) {
                     </td>
                   )}
                 </tr>
-                {may && editing === p.id && (
+                {may && edit?.position === p.id && (
                   <tr className="edit">
                     <td colSpan={8}>
                       <BracketsForm
-                        key={b?.id ?? 0}
-                        sl={b?.stop_loss ?? undefined}
-                        tp={b?.take_profit ?? undefined}
+                        now={exitsOf(state.orders, p.id, decimals, edit)}
+                        onChange={(change) => onEdit({ ...edit, ...change })}
+                        exits={mark === undefined ? undefined : suggest(p.side, mark)}
                         side={p.side}
                         mark={mark}
                         decimals={decimals}
@@ -121,7 +157,7 @@ export function Positions({ a, setup, live }: Props) {
                         onSave={(stopLoss, takeProfit) =>
                           a.act("Setting stop loss and take profit…", async () => {
                             const r = await a.trader!.setBrackets(account, p.id, { stopLoss, takeProfit });
-                            setEditing(undefined);
+                            onEdit(undefined);
                             return r.queued ? "Queued while the account catches up." : `Set. They count from the ${clock(r.activeFrom)} price.`;
                           })
                         }
@@ -130,7 +166,7 @@ export function Positions({ a, setup, live }: Props) {
                           (() =>
                             a.act("Removing stop loss and take profit…", async () => {
                               await a.cancel(b.id);
-                              setEditing(undefined);
+                              onEdit(undefined);
                               return "Removed, from the next price on.";
                             }))
                         }
@@ -147,9 +183,13 @@ export function Positions({ a, setup, live }: Props) {
   );
 }
 
+/** Green for a gain, red for a loss. */
+export const tone = (v: bigint | undefined) => (v === undefined || v === 0n ? "num" : v < 0n ? "num down" : "num up");
+
 function BracketsForm(props: {
-  sl?: bigint;
-  tp?: bigint;
+  now: { stopLoss: string; takeProfit: string };
+  onChange: (change: Partial<Edit>) => void;
+  exits?: ReturnType<Suggest>;
   side: Side;
   mark?: bigint;
   decimals: number;
@@ -157,11 +197,9 @@ function BracketsForm(props: {
   onSave: (sl: bigint | undefined, tp: bigint | undefined) => void;
   onRemove?: () => void;
 }) {
-  const { decimals, disabled } = props;
-  const [sl, setSl] = useState(props.sl === undefined ? "" : formatUnits(props.sl, decimals));
-  const [tp, setTp] = useState(props.tp === undefined ? "" : formatUnits(props.tp, decimals));
-  const a = readNumber(sl, decimals);
-  const b = readNumber(tp, decimals);
+  const { decimals, disabled, now, onChange, exits } = props;
+  const a = readNumber(now.stopLoss, decimals);
+  const b = readNumber(now.takeProfit, decimals);
   const problems = checkExits(props.side, a, b, props.mark, "the last price", decimals);
   const problem = problems.stopLoss ?? problems.takeProfit;
   return (
@@ -172,8 +210,12 @@ function BracketsForm(props: {
         if (!problem) props.onSave(a.value, b.value);
       }}
     >
-      <NumberField label="Stop loss" value={sl} placeholder="none" onChange={setSl} invalid={!!problems.stopLoss} />
-      <NumberField label="Take profit" value={tp} placeholder="none" onChange={setTp} invalid={!!problems.takeProfit} />
+      <NumberField label="Stop loss" value={now.stopLoss} placeholder="none" onChange={(stopLoss) => onChange({ stopLoss })} invalid={!!problems.stopLoss}>
+        {exits && !now.stopLoss && <Place what="stop loss" onClick={() => onChange({ stopLoss: typed(exits.stopLoss, decimals) })} />}
+      </NumberField>
+      <NumberField label="Take profit" value={now.takeProfit} placeholder="none" onChange={(takeProfit) => onChange({ takeProfit })} invalid={!!problems.takeProfit}>
+        {exits && !now.takeProfit && <Place what="take profit" onClick={() => onChange({ takeProfit: typed(exits.takeProfit, decimals) })} />}
+      </NumberField>
       <button type="submit" className="btn quiet" disabled={disabled || !!problem || (a.value ?? b.value) === undefined}>
         Save
       </button>
