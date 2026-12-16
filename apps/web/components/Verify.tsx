@@ -3,9 +3,12 @@
 import { useEffect, useState } from "react";
 import {
   Breach,
+  CHAINLINK_DECIMALS,
+  FAR_APART,
   PropChallenge,
   Side,
   rpcServer,
+  secondOpinion,
   verifyAccount,
   verifyContracts,
   verifyLinks,
@@ -16,6 +19,7 @@ import {
   type Network,
   type ProductEntry,
   type Proofs,
+  type SecondOpinion,
 } from "@orbitprop/sdk";
 import { displayName } from "@/lib/catalog";
 import { errorText } from "@/lib/errors";
@@ -172,6 +176,8 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
         )}
       </Section>
 
+      {network.chainlink && deployment.contracts.reflector_adapter && <SecondOracle network={network} deployment={deployment} />}
+
       {proofs && (
         <Section tone="light" title="Attempts to cheat.">
           <p className="lead">
@@ -209,6 +215,68 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
         </Section>
       )}
     </>
+  );
+}
+
+/** The newest prices that count here, next to Chainlink's of the same time. */
+function SecondOracle({ network, deployment }: { network: Network; deployment: Deployment }) {
+  const [rows, setRows] = useState<SecondOpinion[]>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    secondOpinion(network, deployment).then(setRows, (e: unknown) => setError(errorText(e)));
+  }, [network, deployment]);
+  return (
+    <Section tone="night" title="Does a second oracle agree?">
+      <p className="lead">
+        The newest prices that count here, next to the ones Chainlink had on Stellar at the same time. Ours are averages of five minutes of trades, and
+        Chainlink writes a new price only when the market has moved by half a percent. So up to half a percent apart is normal, and more for a moment
+        when the market moves fast.
+      </p>
+      {error && (
+        <p className="note bad" role="alert">
+          {error}
+        </p>
+      )}
+      {!rows && !error && <p className="soft">Reading both oracles…</p>}
+      {rows && (
+        <div className="scroll">
+          <table className="list">
+            <thead>
+              <tr>
+                <th scope="col">Market</th>
+                <th scope="col">Reflector, used here</th>
+                <th scope="col">Chainlink, to compare</th>
+                <th scope="col">Apart</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.asset}>
+                  <th scope="row">{r.asset}</th>
+                  <td>
+                    {r.price === undefined ? "none" : price(r.price, r.decimals)}
+                    <span>
+                      trades from {clock(r.from).slice(0, 5)} to {clock(r.until).slice(0, 5)} UTC
+                    </span>
+                  </td>
+                  <td>
+                    {r.round ? price(r.round.price, CHAINLINK_DECIMALS) : "none"}
+                    <span>{r.round ? `observed ${clock(r.round.time)}` : r.listed ? "gives no price now" : `no feed on ${network.name}`}</span>
+                  </td>
+                  <td className={r.apart !== undefined && Math.abs(r.apart) > FAR_APART ? "result bad" : undefined}>
+                    {r.apart === undefined ? "–" : `${Math.abs(r.apart).toFixed(2)}%`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="soft small after">
+        Chainlink’s prices fill no order here: one that is already on chain can be old, and <a href="/faq">whoever watches an exchange</a> would know the
+        next one.
+      </p>
+    </Section>
   );
 }
 

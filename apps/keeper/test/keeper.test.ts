@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Keypair, keypairSigner, Stage, Status, type Deployment, type Network } from "@orbitprop/sdk";
-import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, CHUNK, CHUNKS_PER_PASS, Keeper, LOW_BALANCE, PAGES_PER_PASS, RELEASES_PER_PASS } from "../src/keeper.js";
+import { FAR_APART, Keypair, keypairSigner, Stage, Status, type Deployment, type Network } from "@orbitprop/sdk";
+import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, CHUNK, CHUNKS_PER_PASS, COMPARE_EVERY_SECS, Keeper, LOW_BALANCE, PAGES_PER_PASS, RELEASES_PER_PASS } from "../src/keeper.js";
 
 // No RPC is reached: what the keeper reads is replaced.
 const network: Network = {
@@ -240,6 +240,33 @@ test("the keeper says when its own key runs low, every so often", async () => {
   await k.tick();
   const alerts = logs.filter((l) => l.alert === "low-balance");
   assert.deepEqual(alerts.map((a) => a.xlm), ["499.9999999"]);
+});
+
+test("the keeper says when its prices are far from Chainlink's, and goes on when it cannot compare", async () => {
+  const { k, logs } = chain(1, []);
+  const inner = k as unknown as { opinion: () => Promise<unknown>; now: number; follow: () => Promise<number> };
+  const opinions = [
+    async () => [{ asset: "BTC", from: 900n, apart: 0.4 }, { asset: "ETH", from: 900n, apart: -2.5 }, { asset: "SOL", from: 900n }],
+    async () => [{ asset: "BTC", from: 1_200n, apart: FAR_APART }],
+    async () => {
+      throw new Error("rpc timeout");
+    },
+  ];
+  let asked = 0;
+  inner.opinion = () => opinions[asked++]!();
+  inner.follow = async () => 0;
+  inner.now = 1_000;
+  await k.tick();
+  inner.now += COMPARE_EVERY_SECS - 1;
+  await k.tick();
+  assert.equal(asked, 1);
+  for (let i = 0; i < 2; i++) {
+    inner.now += COMPARE_EVERY_SECS;
+    await k.tick();
+  }
+  assert.equal(asked, 3);
+  assert.deepEqual(logs.filter((l) => l.alert === "prices-apart"), [{ at: 1_000, alert: "prices-apart", tick: 900n, markets: [{ asset: "ETH", percent: -2.5 }] }]);
+  assert.deepEqual(logs.filter((l) => l.step === "compare").map((l) => l.error), ["rpc timeout"]);
 });
 
 test("stored entries read and transactions signed count as progress", async () => {

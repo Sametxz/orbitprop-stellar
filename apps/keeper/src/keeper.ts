@@ -1,5 +1,6 @@
 import {
   EventReader,
+  FAR_APART,
   LedgerReader,
   MAX_BATCH,
   PriceArchive,
@@ -14,8 +15,10 @@ import {
   isOver,
   ledgerOf,
   reflectorAdapters,
+  secondOpinion,
   type Deployment,
   type Network,
+  type SecondOpinion,
   type Signer,
 } from "@orbitprop/sdk";
 import {
@@ -92,6 +95,8 @@ export class Keeper {
   private readonly behindAlertAt = new Map<string, number>();
   private balanceCheckedAt = -Infinity;
   private readonly balance: () => Promise<bigint>;
+  private comparedAt = -Infinity;
+  private readonly opinion: () => Promise<SecondOpinion[]>;
 
   constructor(
     network: Network,
@@ -115,6 +120,7 @@ export class Keeper {
     this.programs = new Map(challengePrograms(deployment).map((id) => [id, new PropChallenge(network, id, counted)]));
     this.archives = reflectorAdapters(deployment).map((id) => new PriceArchive(network, id, counted));
     this.balance = async () => (await holdings(network, { code: "XLM" }, signer.address)).spendableXlm;
+    this.opinion = () => secondOpinion(network, deployment);
     this.log = opts.log ?? ((e) => console.log(JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
   }
 
@@ -221,6 +227,7 @@ export class Keeper {
     await this.lookUpChallenges();
     const count = await this.advanceDue(backoff);
     await this.releaseEnded(backoff);
+    await this.comparePrices();
     if (errors.length > 0) throw errors[0];
     return { events, advanced: count };
   }
@@ -379,8 +386,28 @@ export class Keeper {
       this.log({ at: this.now, step: "balance", error: message(e) });
     }
   }
+
+  /**
+   * Say when the newest prices are far from Chainlink's. Nobody can take an
+   * archived price back, so a wrong one counts; but the admin can stop selling
+   * plans that use it. Comes last in a pass: nothing waits for it.
+   */
+  private async comparePrices(): Promise<void> {
+    if (this.now - this.comparedAt < COMPARE_EVERY_SECS) return;
+    this.comparedAt = this.now;
+    try {
+      const far = (await this.opinion()).filter((o) => o.apart !== undefined && Math.abs(o.apart) > FAR_APART);
+      if (far.length > 0) {
+        this.log({ at: this.now, alert: "prices-apart", tick: far[0]!.from, markets: far.map((o) => ({ asset: o.asset, percent: o.apart })) });
+      }
+    } catch (e) {
+      this.log({ at: this.now, step: "compare", error: message(e) });
+    }
+  }
 }
 
+/** Seconds between two comparisons with Chainlink's prices: ours has a new one every five minutes. */
+export const COMPARE_EVERY_SECS = 300;
 /** Most event pages (of 200) per pass, so that somebody's flood of events does not hold up the prices. */
 export const PAGES_PER_PASS = 20;
 /** Venue accounts per step of reading what is stored: a step is one request per program, and up to two for the accounts. */

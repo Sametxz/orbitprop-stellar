@@ -10,6 +10,7 @@ export { checkCovers, transfer } from "./covers.js";
 export * from "./programs.js";
 export * from "./events.js";
 export * from "./oracle.js";
+export * from "./chainlink.js";
 export * from "./pnl.js";
 export * from "./wallets.js";
 export * from "./freshness.js";

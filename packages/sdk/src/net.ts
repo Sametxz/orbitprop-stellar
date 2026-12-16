@@ -1,4 +1,5 @@
 import { rpc } from "@stellar/stellar-sdk";
+import type { ChainlinkFeeds } from "./chainlink.js";
 
 /** One entry of config/networks.json. */
 export interface Network {
@@ -14,6 +15,8 @@ export interface Network {
   horizonUrl?: string;
   /** The asset fees are paid in; the deployment records the one its program uses. */
   payment?: { code: string; issuer?: string };
+  /** Chainlink's prices on this network, which ours are compared with. */
+  chainlink?: ChainlinkFeeds;
 }
 
 /** A classic Stellar asset; without an issuer it is XLM. */
