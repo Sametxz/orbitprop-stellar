@@ -6,6 +6,7 @@ import type { EventMeta, OrbitEvent } from "./events.js";
 import { reflectorAdapters, type Deployment, type Network } from "./net.js";
 import { accountEvents, fillOf, rangeReader, readMarks, type Fill, type Marks } from "./verify.js";
 import type { Asset } from "./oracle.js";
+import { unwrittenEvents, withUnwritten } from "./unwritten.js";
 
 export interface TimedFill extends Fill {
   /** Ledger close time and transaction of the advance that wrote it. */
@@ -63,8 +64,15 @@ export interface AccountHistory {
   complete: boolean;
 }
 
+/**
+ * An account's fills and trades, up to its last final price. Those that no
+ * transaction has written yet are read from a simulation; their `txHash` is
+ * empty.
+ */
 export async function accountHistory(network: Network, deployment: Deployment, account: bigint): Promise<AccountHistory> {
-  const { events } = await accountEvents(network, deployment, account);
+  // Read ahead first: what is written in between is then in both, and counted once.
+  const ahead = await unwrittenEvents(network, deployment, account).catch(() => []);
+  const events = withUnwritten((await accountEvents(network, deployment, account)).events, ahead);
   const orders = new Map<number, OrderReq>();
   const fills: TimedFill[] = [];
   const unfilled: Unfilled[] = [];

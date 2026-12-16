@@ -1,5 +1,8 @@
 import * as gen from "@orbitprop/contracts/venue";
-import { clientOptions, rpcServer, type Network } from "./net.js";
+import type { xdr } from "@stellar/stellar-sdk";
+import { withSpareTicks } from "./footprint.js";
+import { clientOptions, type Network } from "./net.js";
+import { Oracle } from "./oracle.js";
 import type { Signer } from "./signers.js";
 import { read, readPlain, requireSigner, write, type ContractRef } from "./tx.js";
 
@@ -21,37 +24,6 @@ export type {
   Delegate,
   ContractEvent as VenueEvent,
 } from "@orbitprop/contracts/venue";
-
-/**
- * Seconds a trader write may take from its simulation to the ledger that
- * includes it: "now" is the last closed ledger's time, and a write lands in
- * the next ledger or the one after (about 5 s each). On 10 s ticks every
- * moment is this close to a boundary, so writes there are simulated just
- * after a tick becomes final; a write that still lands two ledgers later
- * straddles the next one, fails, and is resent. On Reflector's 300 s ticks
- * a write waits only in the last seconds before a tick becomes final.
- *
- * On an archive-backed product a tick also becomes final only once it is
- * archived; the keeper archives each tick as Reflector publishes it, well
- * before its finality lag ends, so the lag is the boundary that counts.
- */
-export const LANDING_SECS = 10;
-
-/**
- * How long to wait before simulating a trader write at ledger time `now`,
- * so that no tick becomes final between the simulation and the ledger the
- * write lands in. A trader write first settles the account to the newest
- * final tick; when that changes in between, the write needs oracle entries
- * its simulated footprint lacks and fails as a whole. 0 when the next tick
- * becomes final more than `landing` seconds from now; otherwise the
- * seconds until it does.
- */
-export function quietWait(now: bigint, resolution: bigint, finalityLag: bigint, landing = BigInt(LANDING_SECS)): bigint {
-  if (resolution <= 0n || now < finalityLag) return 0n;
-  const nextFinal = ((now - finalityLag) / resolution + 1n) * resolution + finalityLag;
-  const wait = nextFinal - now;
-  return wait > landing ? 0n : wait;
-}
 
 /** `until` that means "as far as is final now". */
 export const U64_MAX = 18_446_744_073_709_551_615n;
@@ -90,7 +62,7 @@ export interface Brackets {
 export class Venue {
   readonly client: gen.Client;
   private readonly reader: gen.Client;
-  /** Account infos never change; kept to time trader writes. */
+  /** Account infos never change. */
   private readonly infos = new Map<bigint, gen.AccountInfo>();
 
   constructor(
@@ -174,8 +146,8 @@ export class Venue {
   /** Cancel an order from the next tick on. Returns true if the cancel was queued. */
   async cancel(account: bigint, order: number): Promise<boolean> {
     const caller = requireSigner(C.name, this.signer).address;
-    await this.quietMoment(account);
-    return write(C, () => this.client.cancel({ caller, account, order }));
+    const keys = await this.ahead(account);
+    return write(C, () => this.client.cancel({ caller, account, order }), (data) => withSpareTicks(data, keys));
   }
 
   /**
@@ -200,45 +172,37 @@ export class Venue {
   }
 
   /**
-   * Wait, if needed, until a write to an account with positions or orders
-   * is not about to straddle a tick becoming final (see {@link quietWait}).
-   * An account without them reads no prices when it settles, so it never
-   * waits. Best effort: a failed read just skips the wait, and the send
-   * path still resends a write that failed this way.
+   * What a trader write may read of the oracle although its simulation did
+   * not. The write first settles the account up to the newest final tick, and
+   * on a short tick another one often becomes final before the write is in a
+   * ledger. An account without positions or orders reads no prices. Best
+   * effort: without it such a write fails as a whole and is sent again.
    */
-  private async quietMoment(account: bigint): Promise<void> {
+  private async ahead(account: bigint): Promise<xdr.LedgerKey[]> {
     try {
       let info = this.infos.get(account);
       if (!info) {
         info = await this.info(account);
         this.infos.set(account, info);
       }
+      const { markets, oracle } = info;
       const st = await this.state(account);
-      if (st.positions.length === 0 && st.orders.length === 0 && st.intents.length === 0) return;
-      const server = rpcServer(this.network);
-      const res = BigInt(info.resolution);
-      const lag = BigInt(info.finality_lag);
-      const start = BigInt((await server.getLatestLedger()).closeTime);
-      let wait = quietWait(start, res, lag);
-      if (wait === 0n) return;
-      const target = start + wait;
-      // Wait for a ledger at or past the moment the tick becomes final.
-      for (let i = 0; i < 30; i++) {
-        await new Promise((r) => setTimeout(r, Number(wait) * 1000 + 500));
-        const now = BigInt((await server.getLatestLedger()).closeTime);
-        if (now >= target) return;
-        wait = target - now > 1n ? 1n : target - now;
-      }
+      const used = new Set(st.positions.map((p) => p.market));
+      for (const { req } of st.orders) if (req.tag !== "Close" && req.tag !== "Brackets") used.add(req.values[0].market);
+      const feed = new Oracle(this.network, oracle);
+      // Prices are stored many ticks to an entry, so the next tick's is where the last one's is.
+      const reads = await Promise.all([...used].map((m) => feed.client.price({ asset: markets[m]!.asset, timestamp: st.cursor })));
+      return reads.flatMap((r) => r.simulationData.transactionData.resources.footprint.readOnly);
     } catch {
-      // Timing only; never block a write on it.
+      return [];
     }
   }
 
   /** Orders are signed by the owner or by its delegate. */
   private async place(account: bigint, req: gen.OrderReq): Promise<Placed> {
     const caller = requireSigner(C.name, this.signer).address;
-    await this.quietMoment(account);
-    const p = await write(C, () => this.client.place({ caller, account, req }));
+    const keys = await this.ahead(account);
+    const p = await write(C, () => this.client.place({ caller, account, req }), (data) => withSpareTicks(data, keys));
     return { order: p.order, activeFrom: p.active_from, queued: p.queued };
   }
 

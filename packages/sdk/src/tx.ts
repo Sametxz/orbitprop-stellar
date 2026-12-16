@@ -80,8 +80,8 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *
  * Venue calls settle the account up to the last final tick, which depends on
  * the ledger time. A transaction simulated just before a tick becomes final
- * can land just after it and then needs storage its simulated footprint does
- * not have, so it fails as a whole (nothing is applied). Such a transaction is
+ * can land just after it and then needs more than it declared. `adjust` gives
+ * it room for that; one that fails all the same changed nothing, and is
  * simulated again and resent, up to {@link SEND_ATTEMPTS} times.
  *
  * If the network refuses the transaction outright nothing was applied; a

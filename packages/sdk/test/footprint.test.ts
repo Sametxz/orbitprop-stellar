@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SorobanDataBuilder, Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { SPARE_ACCOUNTS, withSpareAccounts } from "../src/footprint.js";
+import { SPARE_ACCOUNTS, withSpareAccounts, withSpareTicks } from "../src/footprint.js";
 
 const VENUE = "CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7";
 const PROGRAM = "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT";
@@ -41,4 +41,12 @@ test("a stage change adds accounts, not challenges", () => {
 test("a call that opens no account is left as it is", () => {
   const d = data([key(VENUE, "Info", 7n)], [key(VENUE, "State", 7n)]);
   assert.equal(withSpareAccounts(d), d);
+});
+
+test("a trader's write has room for the next ticks and names their prices once", () => {
+  const d = data([key(VENUE, "Info", 7n)], [key(VENUE, "State", 7n)]);
+  const out = withSpareTicks(d, [key(PROGRAM, "Chunk", 3n), key(VENUE, "Info", 7n), key(PROGRAM, "Chunk", 3n)]);
+  assert.deepEqual(names(out.resources.footprint.readOnly), ["Info 7", "Chunk 3"]);
+  assert.deepEqual(names(out.resources.footprint.readWrite), ["State 7"]);
+  assert.ok(out.resources.instructions > 1_000_000 && out.resources.writeBytes > 500 && BigInt(out.resourceFee) > 70_000n);
 });

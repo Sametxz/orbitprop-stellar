@@ -1,7 +1,8 @@
-// The venue numbers accounts from one counter. A transaction that opens an
-// account names its storage in advance, by the number the simulation saw; if
-// somebody else opens an account in between, the number moves on and the
-// transaction would fail. So it names the storage of the next few numbers too.
+// A transaction names its storage and its limits in advance, as the simulation
+// saw them. Two things can move on before it is in a ledger, and it would fail:
+// the venue numbers accounts from one counter, so somebody else may open one in
+// between; and another price may become final, which a trader's write settles
+// first. So both kinds of transaction get room for what may come.
 
 import { SorobanDataBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 
@@ -54,5 +55,30 @@ export function withSpareAccounts(data: xdr.SorobanTransactionData, spare = SPAR
     .appendFootprint([], extra)
     .setResources(resources.instructions + spare * SPARE_INSTRUCTIONS, resources.diskReadBytes, resources.writeBytes + spare * SPARE_BYTES)
     .setResourceFee(BigInt(resourceFee) + BigInt(spare) * SPARE_FEE)
+    .build();
+}
+
+/** Room for the work of settling a few more ticks (about 1M instructions each with one market, and more with more). */
+const TICKS_INSTRUCTIONS = 8_000_000;
+/** Room for what those ticks may add to the account's entry: fills that open a position or close one. */
+const TICKS_BYTES = 1_000;
+/** Added to the fee limit, in stroops: mostly rent for a larger entry. What is not used is refunded. */
+const TICKS_FEE = 2_000_000n;
+
+/**
+ * The transaction data of a trader's write, with room to settle the ticks
+ * that become final between its simulation and the ledger it lands in.
+ * `prices` are the oracle entries those ticks are read from.
+ */
+export function withSpareTicks(data: xdr.SorobanTransactionData, prices: readonly xdr.LedgerKey[]): xdr.SorobanTransactionData {
+  const { resources, resourceFee } = data;
+  const { readOnly, readWrite } = resources.footprint;
+  const id = (k: xdr.LedgerKey) => k.toXDR("base64");
+  const known = new Set([...readOnly, ...readWrite].map(id));
+  const extra = prices.filter((k) => !known.has(id(k)) && known.add(id(k)));
+  return new SorobanDataBuilder(data)
+    .appendFootprint(extra, [])
+    .setResources(resources.instructions + TICKS_INSTRUCTIONS, resources.diskReadBytes, resources.writeBytes + TICKS_BYTES)
+    .setResourceFee(BigInt(resourceFee) + TICKS_FEE)
     .build();
 }
