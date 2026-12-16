@@ -129,8 +129,8 @@ export class Venue {
   }
 
   /**
-   * Open once the price crosses `price` (at least for a long, at most for a
-   * short). Fills at the tick price.
+   * Open at market once the price reaches `price` (at least for a long, at most
+   * for a short): it fills at the price after the one that did.
    */
   openStop(account: bigint, o: PricedOrder): Promise<Placed> {
     return this.place(account, { tag: "Stop", values: [o] });
@@ -138,8 +138,10 @@ export class Venue {
 
   /**
    * Set the stop loss and take profit of a position, or of the position a
-   * pending entry will open (pass the entry's order id). Replaces earlier
-   * brackets from the next tick on; cancel the returned order to remove them.
+   * pending entry will open (pass the entry's order id). A take profit fills
+   * at its price; a price that reaches the stop loss closes the position at the
+   * one after it. Replaces earlier brackets from the next tick on; cancel the
+   * returned order to remove them.
    */
   setBrackets(account: bigint, position: number, b: Brackets): Promise<Placed> {
     return this.place(account, {

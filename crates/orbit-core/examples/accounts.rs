@@ -195,6 +195,9 @@ fn event(e: &Event) -> Option<String> {
             r#"["filled",{order},{position},{market},{},{notional},{price},{tick},{fee},{realized},{closing}]"#,
             side(s)
         ),
+        Event::Triggered { order, price, tick } => {
+            format!(r#"["triggered",{order},{price},{tick}]"#)
+        }
         Event::Cancelled {
             order,
             reason,

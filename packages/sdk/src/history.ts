@@ -4,7 +4,7 @@
 import { CancelReason, Error as VenueError, Side, type Breach, type IntentReq, type OrderReq } from "@orbitprop/contracts/venue";
 import type { EventMeta, OrbitEvent } from "./events.js";
 import { reflectorAdapters, type Deployment, type Network } from "./net.js";
-import { accountEvents, fillOf, rangeReader, readMarks, type Fill, type Marks } from "./verify.js";
+import { accountEvents, fillOf, rangeReader, reachedOf, readMarks, type Fill, type Marks, type Reached } from "./verify.js";
 import type { Asset } from "./oracle.js";
 import { unwrittenEvents, withUnwritten } from "./unwritten.js";
 
@@ -67,6 +67,8 @@ export interface AccountHistory {
   orders: ReadonlyMap<number, OrderReq>;
   /** Why each order that left the book without a fill did, by its id. */
   cancelled: ReadonlyMap<number, CancelReason>;
+  /** The price that reached each stop entry or stop loss, by the order's id. */
+  reached: ReadonlyMap<number, Reached>;
   /** The loss that ended the account. */
   halt?: { tick: bigint; equity: bigint; breach: Breach };
   /** Its trader did nothing for too long, and that ended it. */
@@ -99,6 +101,7 @@ export async function accountHistory(network: Network, deployment: Deployment, a
 export function historyOf(events: readonly OrbitEvent[]): AccountHistory {
   const orders = new Map<number, OrderReq>();
   const cancelled = new Map<number, CancelReason>();
+  const reached = new Map<number, Reached>();
   const queued: Queued = new Map();
   const fills: TimedFill[] = [];
   const unfilled: Unfilled[] = [];
@@ -111,6 +114,8 @@ export function historyOf(events: readonly OrbitEvent[]): AccountHistory {
     if (event.name === "AccountOpened") complete = true;
     if (event.name === "OrderPlaced" && event.data.order !== undefined && event.data.req) orders.set(event.data.order, event.data.req);
     if (event.name === "OrderCancelled" && event.data.order !== undefined && event.data.reason !== undefined) cancelled.set(event.data.order, event.data.reason);
+    const r = reachedOf(e);
+    if (r) reached.set(r.order, { tick: r.tick, price: r.price });
     if (event.name === "IntentQueued" && event.data.at !== undefined) {
       const { at, req } = event.data;
       queued.set(at, [...(queued.get(at) ?? []), { req, txHash: e.meta.txHash }]);
@@ -124,7 +129,7 @@ export function historyOf(events: readonly OrbitEvent[]): AccountHistory {
     const f = fillOf(e);
     if (f) fills.push({ ...f, ...timing(e.meta) });
   }
-  return { fills, trades: tradesOf(fills, orders, expired !== undefined), unfilled, orders, cancelled, halt, expired, complete };
+  return { fills, trades: tradesOf(fills, orders, expired !== undefined, reached), unfilled, orders, cancelled, reached, halt, expired, complete };
 }
 
 /** Requests the venue queued, by the ledger time they were made at; hardly ever more than one at a time. */
@@ -148,8 +153,11 @@ export function unfilledOf(e: OrbitEvent, orders: ReadonlyMap<number, OrderReq>,
 
 const timing = (m: EventMeta) => ({ closedAt: m.closedAt, txHash: m.txHash });
 
-/** Pair each closing fill with the fill that opened its position. `expired`: that, and no loss, ended the account. */
-export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderReq>, expired = false): Trade[] {
+/**
+ * Pair each closing fill with the fill that opened its position. `expired`:
+ * that, and no loss, ended the account. `reached`: the orders whose stop was.
+ */
+export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderReq>, expired = false, reached: ReadonlyMap<number, unknown> = new Map()): Trade[] {
   const open = new Map<number, TimedFill>();
   const trades: Trade[] = [];
   for (const f of fills) {
@@ -170,19 +178,17 @@ export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderRe
       realized: f.realized,
       // The fee follows from the size, so a fill that is older than the events cost the same.
       fees: f.fee + (o?.fee ?? f.fee),
-      reason: f.order === 0 ? (expired ? "expired" : "halt") : reasonOf(f, orders.get(f.order)),
+      reason: f.order === 0 ? (expired ? "expired" : "halt") : reasonOf(f, orders.get(f.order), reached.has(f.order)),
       txHash: f.txHash,
     });
   }
   return trades;
 }
 
-function reasonOf(f: Fill, req: OrderReq | undefined): CloseReason {
+function reasonOf(f: Fill, req: OrderReq | undefined, reached: boolean): CloseReason {
   if (req?.tag !== "Brackets") return "close";
-  const { stop_loss: sl } = req.values[0];
-  // The engine tests the stop loss first, so a price at or past it is one.
-  const stopped = sl != null && (f.side === Side.Long ? f.price <= sl : f.price >= sl);
-  return stopped ? "stop-loss" : "take-profit";
+  // A take profit fills at exactly its price, a stop loss at whatever price comes next.
+  return !reached && f.price === req.values[0].take_profit ? "take-profit" : "stop-loss";
 }
 
 /** Balance after each tick with a fill, starting from `start`. */

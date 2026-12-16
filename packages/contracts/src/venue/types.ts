@@ -180,13 +180,14 @@ export interface Delegate {
    */
   { tag: "Limit"; values: readonly [PricedReq] } |
   /**
-   * Open once the price crosses `price`; fills at the tick price.
+   * Open at market once the price reaches `price`: fills at the next tick's
+   * price, not at the one that reached it.
    */
   { tag: "Stop"; values: readonly [PricedReq] } |
   /**
-   * Set a position's stop loss (fills at the tick price) and take profit
-   * (fills at its price), replacing earlier brackets from the next tick on.
-   * Cancel the order to remove them.
+   * Set a position's stop loss (once reached, the position closes at the
+   * next tick's price) and take profit (fills at its price), replacing
+   * earlier brackets from the next tick on. Cancel the order to remove them.
    */
   { tag: "Brackets"; values: readonly [BracketsReq] };
 
@@ -208,6 +209,11 @@ export interface OrderData {
   cancel_from: bigint;
   id: number;
   req: OrderReq;
+  /**
+   * A price has reached this stop entry, or the stop loss of these
+   * brackets: it fills at its market's next price from `active_from` on.
+   */
+  triggered: boolean;
 }
 
 /**
@@ -288,11 +294,13 @@ export interface AccountView {
    */
   equity: bigint;
   /**
-   * Ticks up to this time are final (`as_of - finality_lag`).
+   * Ticks up to this time are final: `as_of - finality_lag`, or the last one
+   * the price source has published; 0 if it does not say.
    */
   final_until: bigint;
   /**
-   * False if the cursor could not reach the last final tick in one call.
+   * False if the cursor could not reach the last final tick in one call, or
+   * the price source does not say which that is.
    */
   settled: boolean;
   state: AccountState;
@@ -513,7 +521,8 @@ export interface AccountSummary {
   orders: number;
   positions: number;
   /**
-   * False if the cursor could not reach the last final tick in one call.
+   * False if the cursor could not reach the last final tick in one call, or
+   * the price source does not say which that is.
    */
   settled: boolean;
   /**
@@ -564,6 +573,19 @@ export interface OrderCancelledEvent {
 }
 
 /**
+ * A price reached a stop entry or a stop loss: it fills at the next one.
+ */
+export interface OrderTriggeredEvent {
+  name: "OrderTriggered";
+  data: {
+    account: bigint;
+    order?: number;
+    price?: bigint;
+    tick?: bigint;
+  };
+}
+
+/**
  * Event: DelegateRevoked
  */
 export interface DelegateRevokedEvent {
@@ -572,4 +594,4 @@ export interface DelegateRevokedEvent {
     account: bigint;
   };
 }
-    export type ContractEvent = TickGapEvent | DelegateSetEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | AccountExpiredEvent | IntentRejectedEvent | OrderCancelledEvent | DelegateRevokedEvent;
+    export type ContractEvent = TickGapEvent | DelegateSetEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | AccountExpiredEvent | IntentRejectedEvent | OrderCancelledEvent | OrderTriggeredEvent | DelegateRevokedEvent;

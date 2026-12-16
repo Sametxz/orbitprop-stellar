@@ -48,6 +48,12 @@ export interface Marks {
   marks: Array<bigint | undefined>;
 }
 
+/** The price that reached a stop entry or stop loss, and its tick: the order fills at the next price. */
+export interface Reached {
+  tick: bigint;
+  price: bigint;
+}
+
 export interface FillContext {
   /** Prices of the fill's market; must reach the fill's tick. */
   marks?: Marks;
@@ -57,6 +63,8 @@ export interface FillContext {
   opening?: Fill;
   /** The order that opened that position (for brackets: whether they could act on its first tick). */
   openingReq?: OrderReq;
+  /** What the order's `order_triggered` event says, if one was read. */
+  reached?: Reached;
   feePpm: number;
   /** How many ticks a market order or close waits for a price before it is cancelled. */
   maxFillDelayTicks?: number;
@@ -90,36 +98,38 @@ export interface LastMark {
   at: bigint;
 }
 
+const isEntry = (req: OrderReq) => req.tag === "Open" || req.tag === "Limit" || req.tag === "Stop";
+
+/** What the engine does with an order at one tick: fill it at `price`, or note that `price` reached its stop. */
+export interface OrderStep {
+  does: "fill" | "reach";
+  price: bigint;
+}
+
 /**
- * The price the engine fills an order at, at tick `t`, or undefined if it does
- * not fill there. `last` is the last price of its market up to `t`. `side` is
- * the order's side; for brackets and closes, the position's. "end" stands for
- * the closes of an account that halts or expires.
+ * What the engine does with an order at tick `t`; undefined: nothing. `last`
+ * is the last price of its market up to `t`. `side` is the order's side; for
+ * brackets and closes, the position's. `reached`: an earlier price reached its
+ * stop, so it is a market order now. "end" stands for the closes of an account
+ * that halts or expires.
  */
-export function engineFill(req: OrderReq | "end", side: Side, t: bigint, last: LastMark): bigint | undefined {
-  const long = side === Side.Long;
-  const mark = last.price;
-  if (req === "end") return mark;
-  if (last.at !== t) return req.tag === "Close" && t - last.at >= STALE_SECS ? mark : undefined;
-  switch (req.tag) {
-    case "Open":
-    case "Close":
-      return mark;
-    case "Limit": {
-      const px = req.values[0].price;
-      return (long && mark <= px) || (!long && mark >= px) ? px : undefined;
-    }
-    case "Stop": {
-      const px = req.values[0].price;
-      return (long && mark >= px) || (!long && mark <= px) ? mark : undefined;
-    }
-    case "Brackets": {
-      const { stop_loss: sl, take_profit: tp } = req.values[0];
-      if (sl != null && ((long && mark <= sl) || (!long && mark >= sl))) return mark;
-      if (tp != null && ((long && mark >= tp) || (!long && mark <= tp))) return tp;
-      return undefined;
-    }
-  }
+export function engineStep(req: OrderReq | "end", side: Side, t: bigint, last: LastMark, reached = false): OrderStep | undefined {
+  const { price } = last;
+  const market: OrderStep = { does: "fill", price };
+  if (req === "end") return market;
+  const closes = req.tag === "Close" || (req.tag === "Brackets" && reached);
+  if (last.at !== t) return closes && t - last.at >= STALE_SECS ? market : undefined;
+  if (req.tag === "Open" || closes || reached) return market;
+  let stop: bigint | null | undefined;
+  let limit: bigint | null | undefined;
+  if (req.tag === "Brackets") ({ stop_loss: stop, take_profit: limit } = req.values[0]);
+  else if (req.tag === "Stop") stop = req.values[0].price;
+  else if (req.tag === "Limit") limit = req.values[0].price;
+  // Who buys waits for a stop above the price and a limit below it.
+  const buys = (side === Side.Long) === isEntry(req);
+  if (stop != null && (buys ? price >= stop : price <= stop)) return { does: "reach", price };
+  if (limit != null && (buys ? price <= limit : price >= limit)) return { does: "fill", price: limit };
+  return undefined;
 }
 
 export const markAt = (m: Marks, t: bigint): bigint | undefined => {
@@ -139,39 +149,81 @@ export function lastMark(m: Marks, t: bigint): LastMark | undefined {
   return undefined;
 }
 
-const isEntry = (req: OrderReq) => req.tag === "Open" || req.tag === "Limit" || req.tag === "Stop";
-
-/**
- * The first tick in `from..=to` at which the engine would fill `req`, or
- * undefined. Ticks before the prices read are skipped (`fromRead` tells).
- */
-export function firstTrigger(req: OrderReq, side: Side, marks: Marks, from: bigint, to: bigint): { tick?: bigint; fromRead: boolean } {
-  const start = from > marks.from ? from : marks.from;
-  const fromRead = from >= marks.from;
-  for (let t = start; t <= to; t += marks.resolution) {
-    const last = lastMark(marks, t);
-    if (last && engineFill(req, side, t, last) !== undefined) return { tick: t, fromRead };
-  }
-  return { fromRead };
+/** What becomes of an order, by the engine's rules and the prices of its market. */
+export interface Course {
+  /** The price that reached its stop. */
+  reached?: Reached;
+  /** Where it fills, if there is margin for it. */
+  fill?: { tick: bigint; price: bigint };
+  /** The tick at which it gives up waiting for a price. */
+  gaveUp?: bigint;
 }
 
-/** First tick brackets may act on: their position's first tick if a market order opened it (brackets run after market orders), otherwise the next. */
-function bracketsFrom(activeFrom: bigint, opening: Fill, openingReq: OrderReq | undefined, res: bigint): bigint {
-  const start = openingReq?.tag === "Open" ? opening.tick : opening.tick + res;
-  return start > activeFrom ? start : activeFrom;
+/**
+ * Follow an order from `from`, the first tick it may act at, through `to`.
+ * `wait` is how many ticks a market order or a reached stop entry waits for a
+ * price. What happened before the prices begin is not known: what an event
+ * says of its stop, `told`, is taken as given there, and only there.
+ */
+export function followOrder(req: OrderReq, side: Side, marks: Marks, from: bigint, to: bigint, wait?: number, told?: Reached): Course {
+  const res = marks.resolution;
+  const start = from > marks.from ? from : marks.from;
+  const read = marks.from + BigInt(marks.marks.length) * res;
+  let reached = told && told.tick >= from && told.tick < marks.from ? told : undefined;
+  let last = lastMark(marks, start);
+  for (let t = start; t <= to && t < read; t += res) {
+    const price = markAt(marks, t);
+    if (price !== undefined) last = { price, at: t };
+    const step = last && engineStep(req, side, t, last, reached !== undefined);
+    if (step?.does === "fill") return { reached, fill: { tick: t, price: step.price } };
+    if (step) {
+      reached = { tick: t, price: step.price };
+      continue;
+    }
+    const waits = req.tag === "Open" || req.tag === "Close" || (req.tag === "Stop" && reached !== undefined);
+    // A close whose last price is older than those read may have filled at that.
+    if (wait === undefined || !waits || (req.tag === "Close" && last === undefined)) continue;
+    const deadline = (reached ? reached.tick + res : from) + BigInt(wait) * res;
+    if (t >= deadline) return t === deadline ? { reached, gaveUp: t } : { reached };
+  }
+  return { reached };
+}
+
+/**
+ * First tick an order may act at. Brackets wait for their position. They act
+ * after the market orders of a tick and before its limits, so from that tick
+ * on unless a limit opened it. If the order that did is not known, `seen`
+ * decides: the first tick at which they are known to have acted.
+ */
+function actsFrom({ req, activeFrom }: PlacedOrder, res: bigint, opening?: Fill, openingReq?: OrderReq, seen?: bigint): bigint {
+  // A position that was opened before the events read was there before the order.
+  if (req.tag !== "Brackets" || !opening) return activeFrom;
+  const atOnce = openingReq ? openingReq.tag !== "Limit" : seen === opening.tick;
+  const first = atOnce ? opening.tick : opening.tick + res;
+  return first > activeFrom ? first : activeFrom;
+}
+
+/** What is wrong with what an event says, or does not say, of the price that reached a stop. */
+function checkReached(course: Course, told: Reached | undefined): string[] {
+  const { reached } = course;
+  if (reached?.tick === told?.tick && reached?.price === told?.price) return [];
+  const at = (r: Reached) => `at tick ${r.tick} (price ${r.price})`;
+  if (!told) return [`its stop was reached ${at(reached!)}, but no event says so`];
+  return [`an event says that its stop was reached ${at(told)}, but ${reached ? `that was ${at(reached)}` : "no price reached it"}`];
 }
 
 /**
  * Check one fill against the engine's rules:
- * - its price is the one the engine fills its order kind at, given the
- *   oracle price at its tick (market, close, stop and stop loss at the tick
- *   price; limit and take profit at their own price, only once the tick price
- *   reaches it; a stop loss before a take profit; the closes of an account
- *   that ended, and a close in a market without prices for a day, at the last
- *   price there was);
- * - no earlier tick since the order became active would have filled it;
- * - a market order or close fills within its wait for a price, and no
- *   order fills after it was cancelled or the account's time had run out;
+ * - it is where its order fills, and at that price, given the oracle prices
+ *   since the order became active: a market order or close at the first price;
+ *   a stop entry or stop loss at the first price after the one that reached
+ *   it; a limit or take profit at its own price, at the first tick whose price
+ *   is there; a stop loss before a take profit; the closes of an account that
+ *   ended, and a close in a market without prices for a day, at the last price
+ *   there was;
+ * - a market order, close or reached stop entry fills within its wait for a
+ *   price, and no order fills after it was cancelled or the account's time had
+ *   run out;
  * - it matches its order (market, side, size) or the position it closes;
  * - the fee is the product's, and a close realizes exactly the PnL from entry.
  */
@@ -191,6 +243,7 @@ export function checkFill(f: Fill, c: FillContext): FillVerdict {
       if (o.market !== f.market || o.side !== f.side || o.notional !== f.notional) {
         problems.push("does not match the position it closes (market, side or size)");
       }
+      if (o.tick > f.tick) problems.push(`closes a position that opened later (tick ${o.tick})`);
       const pnl = positionPnl(f.side, f.notional, o.price, f.price);
       if (f.realized !== pnl) problems.push(`realized ${f.realized}, expected ${pnl}`);
     }
@@ -219,42 +272,44 @@ export function checkFill(f: Fill, c: FillContext): FillVerdict {
     if (tag === "Brackets" && req.values[0].position !== f.position) {
       problems.push("closed another position than its brackets name");
     }
-    if (c.placed && f.tick < c.placed.activeFrom) {
-      problems.push(`filled at tick ${f.tick}, before the order was active (${c.placed.activeFrom})`);
-    }
-    if ((tag === "Open" || tag === "Close") && c.placed && c.maxFillDelayTicks !== undefined && c.marks) {
-      const deadline = c.placed.activeFrom + BigInt(c.maxFillDelayTicks) * c.marks.resolution;
-      if (f.tick > deadline) problems.push(`filled at tick ${f.tick}, after its wait for a price ended (${deadline})`);
-    }
   }
 
-  // Price at the fill's tick, or the last one before it.
+  // The last price up to the fill's tick.
   const last = c.marks && lastMark(c.marks, f.tick);
-  if (last === undefined) {
+  if (!c.marks || last === undefined) {
     unverified.push(`no oracle price read for tick ${f.tick}`);
     return { problems, unverified };
   }
   const source = last.at === f.tick ? `oracle price ${last.price}` : `no oracle price; the last was ${last.price} at tick ${last.at}`;
-  const expected = engineFill(req, f.side, f.tick, last);
-  if (expected === undefined) problems.push(`the order would not fill at tick ${f.tick} (${source})`);
-  else if (f.price !== expected) problems.push(`price ${f.price}, expected ${expected} (${source})`);
-
-  // No earlier tick would have filled it.
-  if (req !== "end" && c.placed && c.marks) {
-    let from = c.placed.activeFrom;
-    if (req.tag === "Brackets") {
-      if (!c.opening) from = f.tick;
-      else from = bracketsFrom(from, c.opening, c.openingReq, c.marks.resolution);
-    }
-    const r = firstTrigger(req, f.side, c.marks, from, f.tick - c.marks.resolution);
-    if (!r.fromRead) unverified.push("earlier ticks were not read");
-    if (r.tick !== undefined) problems.push(`it would already have filled at tick ${r.tick} (oracle price ${lastMark(c.marks, r.tick)?.price})`);
+  const priced = (expected: bigint) => {
+    if (f.price !== expected) problems.push(`price ${f.price}, expected ${expected} (${source})`);
+  };
+  if (req === "end" || !c.placed) {
+    priced(last.price);
+    return { problems, unverified };
   }
+
+  // Where its order fills.
+  const from = actsFrom(c.placed, c.marks.resolution, c.opening, c.openingReq, c.reached?.tick ?? f.tick);
+  if (f.tick < from) {
+    problems.push(`filled at tick ${f.tick}, before the order was active (${from})`);
+    return { problems, unverified };
+  }
+  if (from < c.marks.from) unverified.push("earlier ticks were not read");
+  const course = followOrder(req, f.side, c.marks, from, f.tick, c.maxFillDelayTicks, c.reached);
+  const { fill, gaveUp } = course;
+  if (fill && fill.tick < f.tick) problems.push(`it would already have filled at tick ${fill.tick} (oracle price ${lastMark(c.marks, fill.tick)?.price})`);
+  else if (fill) priced(fill.price);
+  else if (gaveUp !== undefined) problems.push(`filled at tick ${f.tick}, after its wait for a price ended (${gaveUp})`);
+  else problems.push(`the order would not fill at tick ${f.tick} (${source})`);
+  problems.push(...checkReached(course, c.reached));
   return { problems, unverified };
 }
 
 export interface CheckedFill extends Fill {
   tickPrice?: bigint;
+  /** The price that reached its stop, before this one filled it. */
+  reached?: Reached;
   problems: string[];
   unverified: string[];
 }
@@ -296,6 +351,13 @@ export function fillOf(e: OrbitEvent): Fill | undefined {
     realized: d.realized ?? 0n,
     closing: d.closing ?? false,
   };
+}
+
+/** What an `order_triggered` event says: the price that reached a stop. */
+export function reachedOf(e: OrbitEvent): (Reached & { order: number }) | undefined {
+  if (e.source !== "venue" || e.event.name !== "OrderTriggered") return undefined;
+  const { order, tick, price } = e.event.data;
+  return order === undefined || tick === undefined || price === undefined ? undefined : { order, tick, price };
 }
 
 /**
@@ -424,7 +486,9 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
  * reconcile the balance stored on chain with the fills, and replay the loss
  * limits: the account must have ended when they were first broken or its time
  * ran out, and not before. `read` reads the prices of the account's oracle;
- * without it they are not checked.
+ * without it they are not checked. Two things are not judged: whether an
+ * entry's margin fitted, only that one cancelled for that would have filled
+ * there; and whether its trader asked for a cancel, which no event says.
  */
 export async function auditAccount(record: AccountRecord, read: RangeReader | undefined): Promise<AccountAudit> {
   const { account, info, stored, events, settled, ours } = record;
@@ -437,6 +501,7 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
   const res = info.resolution;
   const placed = new Map<number, PlacedOrder>();
   const cancelled = new Map<number, { tick: bigint; reason?: number }>();
+  const reached = new Map<number, Reached>();
   const all: Fill[] = [];
   let ending: Ending | undefined;
   for (const e of events) {
@@ -445,12 +510,16 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
     if (e.event.name === "OrderPlaced" && d.order !== undefined && d.req && d.active_from !== undefined) {
       placed.set(d.order, { req: d.req, activeFrom: d.active_from });
     } else if (e.event.name === "OrderCancelled" && d.order !== undefined && d.tick !== undefined) {
+      if (cancelled.has(d.order)) problems.push(`order ${d.order} was cancelled twice`);
       cancelled.set(d.order, { tick: d.tick, reason: d.reason });
     } else if (e.event.name === "AccountHalted" || e.event.name === "AccountExpired") {
       ending = { tick: d.tick ?? 0n, equity: d.equity ?? 0n, breach: d.breach };
     } else {
       const f = fillOf(e);
       if (f) all.push(f);
+      const r = reachedOf(e);
+      if (r && reached.has(r.order)) problems.push(`order ${r.order}: its stop was reached twice`);
+      if (r) reached.set(r.order, { tick: r.tick, price: r.price });
     }
   }
 
@@ -478,7 +547,20 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
   // Positions as fills describe them: opened (tick) and closed (tick, by which order).
   const openFill = new Map<number, Fill>();
   const closeFill = new Map<number, Fill>();
-  for (const f of all) (f.closing ? closeFill : openFill).set(f.position, f);
+  for (const f of all) {
+    const of = f.closing ? closeFill : openFill;
+    if (of.has(f.position)) problems.push(`position ${f.position} was ${f.closing ? "closed" : "opened"} twice`);
+    of.set(f.position, f);
+  }
+  // From its opening on every event of an account was read.
+  const complete = events.some((e) => e.source === "venue" && e.event.name === "AccountOpened");
+  if (complete) {
+    for (const f of all) {
+      if (f.order !== 0 && !placed.has(f.order)) problems.push(`order ${f.order} filled but was never placed`);
+      if (f.closing && !openFill.has(f.position)) problems.push(`position ${f.position} closed but was never opened`);
+    }
+    for (const id of reached.keys()) if (!placed.has(id)) problems.push(`order ${id}: its stop was reached but it was never placed`);
+  }
   // The tick the account's time runs out at, and the last at which its orders act.
   const expiry = expiryTick(stored.touched_at, info.limits.idle_secs, res);
   const acting = (t: bigint) => (expiry !== undefined && t >= expiry ? expiry - res : t);
@@ -494,63 +576,97 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
           placed: p,
           opening: f.closing ? open : undefined,
           openingReq: open ? placed.get(open.order)?.req : undefined,
+          reached: reached.get(f.order),
           feePpm: info.limits.fee_ppm,
           maxFillDelayTicks: info.limits.max_fill_delay_ticks,
           cancelledAt: f.order === 0 ? undefined : cancelled.get(f.order)?.tick,
           expiry,
         })
       : { problems: [`market ${f.market} does not exist`], unverified: [] };
-    fills.push({ ...f, tickPrice: m ? markAt(m, f.tick) : undefined, ...verdict });
+    fills.push({ ...f, tickPrice: m ? markAt(m, f.tick) : undefined, reached: reached.get(f.order), ...verdict });
   }
   for (const f of fills) {
     problems.push(...f.problems.map((p) => `fill of order ${f.order} at tick ${f.tick}: ${p}`));
     unverified.push(...f.unverified.map((p) => `fill of order ${f.order} at tick ${f.tick}: ${p}`));
   }
 
-  // Orders that never filled: none may have met its trigger while it stood.
+  // Whether order `a` has its turn before `b` at tick `t`: market orders and
+  // stops that were reached before go first, then the other brackets, each by number.
+  const before = (a: number, b: number, t: bigint) => {
+    const later = (id: number) => placed.get(id)?.req.tag === "Brackets" && (reached.get(id)?.tick ?? t) >= t;
+    return later(a) === later(b) ? a < b : later(b);
+  };
+  // Whether the reason a cancel gives was there, as far as other events tell.
+  const groundless = (req: OrderReq, { reason, tick }: { tick: bigint; reason?: number }): string | undefined => {
+    const ended = ending?.tick === tick;
+    if (reason === CancelReason.Margin && !isEntry(req)) return "for its margin, but it needs none";
+    if (reason === CancelReason.Halt && !(ended && ending!.breach !== undefined)) return "because the account halted, but it did not then";
+    if (reason === CancelReason.Expired && !(ended && ending!.breach === undefined)) return "because the account expired, but it did not then";
+    if (reason !== CancelReason.PositionGone) return undefined;
+    const position = req.tag === "Close" ? req.values[0] : req.tag === "Brackets" ? req.values[0].position : undefined;
+    const gone = position === undefined ? undefined : (closeFill.get(position) ?? cancelled.get(position));
+    return (gone && gone.tick <= tick) || (position !== undefined && !complete) ? undefined : "because its position was gone, but it was not";
+  };
+  // Orders that never filled: what they came to must be what the prices make of them.
   const filled = new Set(all.map((f) => f.order));
   for (const [id, p] of placed) {
     if (filled.has(id)) continue;
+    const { req } = p;
     const c = cancelled.get(id);
-    // A halt cancels after the tick's orders ran; other cancels take effect at their tick.
-    const end = acting(c ? (c.reason === CancelReason.Halt ? c.tick : c.tick - res) : stored.cursor);
-    let market: number;
-    let side: Side;
-    let start = p.activeFrom;
-    if (p.req.tag === "Open" || p.req.tag === "Limit" || p.req.tag === "Stop") {
-      market = p.req.values[0].market;
-      side = p.req.values[0].side;
-    } else {
-      const position = p.req.tag === "Close" ? p.req.values[0] : p.req.values[0].position;
-      const o = openFill.get(position);
-      if (!o) continue; // its position never opened (or opened before the events read)
-      market = o.market;
-      side = o.side;
-      if (p.req.tag === "Brackets") start = bracketsFrom(start, o, placed.get(o.order)?.req, res);
-      // The position closed by another order: market closes run before brackets, halts after.
-      const closed = closeFill.get(position);
-      if (closed) {
-        const until = acting(closed.order === 0 ? closed.tick : closed.tick - res);
-        if (until < end) {
-          const r = firstTrigger(p.req, side, marks.get(market) ?? { from: 0n, resolution: res, marks: [] }, start, until);
-          if (r.tick !== undefined) problems.push(`order ${id} should have filled at tick ${r.tick} but did not`);
-          continue;
-        }
-      }
+    const why = c && groundless(req, c);
+    if (why) {
+      problems.push(`order ${id}: was cancelled at tick ${c.tick} ${why}`);
+      continue;
     }
-    const m = marks.get(market);
+    let of: { market: number; side: Side };
+    let opening: Fill | undefined;
+    let last = c ? c.tick : stored.cursor;
+    // A cancel, and the end of the account's time, come before the tick's orders; a halt comes after them.
+    if (c?.reason === CancelReason.User || c?.reason === CancelReason.Expired) last -= res;
+    if (req.tag === "Close" || req.tag === "Brackets") {
+      const position = req.tag === "Close" ? req.values[0] : req.values[0].position;
+      const closed = closeFill.get(position);
+      opening = openFill.get(position);
+      if (!opening && !closed) {
+        // Its position never opened, or nothing says in which market it is.
+        if (complete && reached.has(id)) problems.push(`order ${id}: its stop was reached although its position never opened`);
+        continue;
+      }
+      if (closed && !c) {
+        problems.push(`order ${id}: stands although its position closed at tick ${closed.tick}`);
+        continue;
+      }
+      of = (opening ?? closed)!;
+      if (c?.reason === CancelReason.PositionGone && !(closed && before(id, closed.order, c.tick))) last -= res;
+    } else {
+      of = req.values[0];
+    }
+    last = acting(last);
+    const m = marks.get(of.market);
     if (!m) continue;
-    // A market order or close that met no price is cancelled at its deadline (NoPrice); that is expected.
-    const r = firstTrigger(p.req, side, m, start, end);
-    if (!r.fromRead) unverified.push(`order ${id}: ticks before the prices read were not checked`);
-    if (r.tick !== undefined) problems.push(`order ${id} should have filled at tick ${r.tick} (oracle price ${lastMark(m, r.tick)?.price}) but did not`);
+    const told = reached.get(id);
+    const start = actsFrom(p, res, opening, opening && placed.get(opening.order)?.req, told?.tick);
+    const read = last < m.from + BigInt(m.marks.length) * res;
+    const sure = read && start >= m.from;
+    if (!sure) unverified.push(`order ${id}: not every tick it stood at was read`);
+    const course = followOrder(req, of.side, m, start, last, info.limits.max_fill_delay_ticks, told);
+    const { fill, gaveUp } = course;
+    const wrong: string[] = [];
+    if (fill && !(c?.reason === CancelReason.Margin && c.tick === fill.tick)) {
+      wrong.push(`should have filled at tick ${fill.tick} (oracle price ${lastMark(m, fill.tick)?.price}) but did not`);
+    } else if (sure && !fill && c?.reason === CancelReason.Margin) {
+      wrong.push(`was cancelled for its margin at tick ${c.tick}, where it would not have filled`);
+    }
+    if (gaveUp !== undefined && c?.reason !== CancelReason.NoPrice) wrong.push(`should have been cancelled at tick ${gaveUp}: its wait for a price was over`);
+    else if (sure && c?.reason === CancelReason.NoPrice && gaveUp !== c.tick) wrong.push(`was cancelled at tick ${c.tick}, but its wait for a price was not over`);
+    if (read) wrong.push(...checkReached(course, told));
+    problems.push(...wrong.map((w) => `order ${id}: ${w}`));
   }
 
   // Nothing can have happened after the last tick the account was processed to.
   const latest = [...all, ...(ending ? [ending] : [])].reduce((m, e) => (e.tick > m ? e.tick : m), 0n);
   if (settled && latest > stored.cursor) problems.push(`account: its events go on to tick ${latest}, but it was processed only to ${stored.cursor}`);
 
-  const complete = events.some((e) => e.source === "venue" && e.event.name === "AccountOpened");
   let expectedBalance: bigint | undefined;
   let limitsReplayed = false;
   if (complete) {

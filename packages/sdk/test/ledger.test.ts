@@ -42,7 +42,7 @@ const state = struct({
   hwm: i128(1_000n),
   intents: xdr.ScVal.scvVec([]),
   next_id: u32(2),
-  orders: xdr.ScVal.scvVec([struct({ active_from: u64(900n), cancel_from: u64(1n << 60n), id: u32(1), req: open })]),
+  orders: xdr.ScVal.scvVec([struct({ active_from: u64(900n), cancel_from: u64(1n << 60n), id: u32(1), req: open, triggered: xdr.ScVal.scvBool(true) })]),
   positions: xdr.ScVal.scvVec([
     struct({ entry: i128(100n), id: u32(3), mark: i128(110n), marked_at: u64(300n), market: u32(0), notional: i128(50n), side: u32(Side.Long) }),
   ]),

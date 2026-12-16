@@ -758,7 +758,8 @@ fn an_idle_account_expires_for_good() {
 }
 
 /// A price source that stops: the price of the k-th tick since
-/// `START_TIME` is 100 + k, up to the tick it is told to stop after.
+/// `START_TIME` is 100 + k, up to the tick it is told to stop after. It can
+/// also stop saying how far it has published.
 mod stopping_oracle {
     use super::{P, RES, START_TIME};
     use crate::{Asset, PriceData};
@@ -772,10 +773,16 @@ mod stopping_oracle {
         pub fn stop_after(env: Env, tick: u64) {
             env.storage().instance().set(&symbol_short!("last"), &tick);
         }
+        pub fn be_silent(env: Env, yes: bool) {
+            let key = symbol_short!("silent");
+            env.storage().instance().set(&key, &yes);
+        }
         pub fn resolution(_env: Env) -> u32 {
             RES as u32
         }
         pub fn last_timestamp(env: Env) -> u64 {
+            let key = symbol_short!("silent");
+            assert!(!env.storage().instance().get(&key).unwrap_or(false));
             env.ledger().timestamp()
         }
         pub fn prices_range(env: Env, _asset: Asset, from: u64, n: u32) -> Vec<Option<PriceData>> {
@@ -1016,17 +1023,25 @@ fn stop_entry_with_brackets_and_limit_entry() {
         realized,
         closing: realized != 0,
     };
-    let entry = btc[k0 + 2];
+    let entry = btc[k0 + 3];
     let gain = orbit_core::pnl::pnl(CoreSide::Long, 100 * TOKEN, entry, tp).unwrap();
     let expected = [
-        // The stop fills at the tick price once reached.
-        fill(1, 1, 0, entry, tick(2), 0),
+        // The stop fills at the price after the one that reached it.
+        fill(1, 1, 0, entry, tick(3), 0),
         // The limit fills at its price at the first tick below it.
         fill(3, 3, 1, px, tick(3), 0),
         // The take profit fills at its price, below the tick price.
         fill(2, 1, 0, tp, tick(6), gain),
     ];
+    let reached = OrderTriggered {
+        account: id,
+        order: 1,
+        price: btc[k0 + 2],
+        tick: tick(2),
+    };
     let events = s.env.events().all();
+    let reached = reached.to_xdr(&s.env, &s.venue);
+    assert_eq!(events.events()[0], reached);
     let filled: std::vec::Vec<_> = events
         .events()
         .iter()
@@ -1040,6 +1055,82 @@ fn stop_entry_with_brackets_and_limit_entry() {
     let st = c.state(&id);
     assert_eq!(st.positions.len(), 1);
     assert_eq!(st.orders.len(), 0);
+}
+
+/// A stop loss that was reached is stored as that, whoever advances the account
+/// in between, and closes the position at the next price even if that is above
+/// the stop again.
+#[test]
+fn a_reached_stop_loss_is_stored_and_closes_at_the_next_price() {
+    let t0 = Setup::new(&flat(60), &flat(60)).t0;
+    let k = ((START_TIME - t0) / RES) as usize + 3;
+    let mut btc = flat(60);
+    (btc[k], btc[k + 1]) = (96 * P, 99 * P);
+    let run = |stranger: bool| {
+        let s = Setup::new(&btc, &flat(60));
+        let c = s.client();
+        let id = s.open();
+        c.place(&s.owner, &id, &long_btc(100));
+        let exits = BracketsReq {
+            position: 1,
+            stop_loss: Some(97 * P),
+            take_profit: Some(98 * P),
+        };
+        // The price has been above the take profit, and will be again.
+        s.at(START_TIME + 2 * RES);
+        c.place(&s.owner, &id, &OrderReq::Brackets(exits));
+        let reached = START_TIME + 3 * RES;
+        s.at(reached);
+        if stranger {
+            c.advance(&id, &u64::MAX);
+            let o = c.state(&id).orders.get(0).unwrap();
+            assert_eq!((o.id, o.triggered), (2, true));
+            assert_eq!(o.active_from, reached + RES);
+            assert_eq!(c.state(&id).positions.len(), 1);
+        }
+        s.at(reached + 2 * RES);
+        c.advance(&id, &u64::MAX);
+        c.state(&id)
+    };
+    let st = run(true);
+    assert_eq!(run(false), st);
+    let fee = 450_000;
+    assert_eq!((st.positions.len(), st.orders.len()), (0, 0));
+    assert_eq!(st.balance, 1_000 * TOKEN - TOKEN - 2 * fee); // 100 to 99
+}
+
+/// A price source that does not say how far it has published, or a call so
+/// deep that the question fails: nothing is processed, the account is not
+/// called settled, and what its trader does waits.
+#[test]
+fn an_account_is_not_settled_if_its_price_source_is_silent() {
+    use stopping_oracle::{StoppingOracle, StoppingOracleClient};
+    let run = |silent: bool| {
+        let mut s = Setup::new(&flat(2), &flat(2));
+        s.oracle = s.env.register(StoppingOracle, ());
+        let source = StoppingOracleClient::new(&s.env, &s.oracle);
+        let c = s.client();
+        let id = s.open_as(&s.manager, 0);
+        c.place(&s.owner, &id, &long_btc(100));
+        source.be_silent(&silent);
+        s.at(START_TIME + 5 * RES);
+        let (v, sm) = (c.view(&id), c.summary(&id));
+        assert_eq!((v.settled, sm.settled), (!silent, !silent));
+        assert_eq!(sm.positions, u32::from(!silent));
+        let until = if silent { 0 } else { START_TIME + 5 * RES };
+        assert_eq!(v.final_until, until);
+        let r = c.advance(&id, &u64::MAX);
+        assert_eq!((r.ticks, r.more), (if silent { 0 } else { 5 }, false));
+        let p = c.place(&s.owner, &id, &OrderReq::Close(1));
+        assert_eq!(p.queued, silent);
+        source.be_silent(&false);
+        s.at(START_TIME + 9 * RES);
+        c.advance(&id, &u64::MAX);
+        c.state(&id)
+    };
+    let st = run(false);
+    assert_eq!((st.positions.len(), st.orders.len()), (0, 0));
+    assert_eq!(run(true), st);
 }
 
 #[test]
@@ -1350,12 +1441,12 @@ fn the_heaviest_calls_stay_under_the_event_size_limit() {
     for id in &ids {
         batch.push_back(*id);
     }
-    c.advance_many(&batch, &u64::MAX);
+    let reports = c.advance_many(&batch, &u64::MAX);
     let (n, bytes) = event_bytes(&s);
     std::println!("advance_many of {MAX_BATCH} into the crash: {n} events, {bytes} bytes");
-    assert!(
-        n as u32 <= MAX_EVENTS + 2 * MAX_INTENTS as u32,
-        "{n} events"
-    );
+    assert!(n as u32 <= MAX_EVENTS - INTENT_EVENTS, "{n} events");
     assert!(bytes < LIMIT * 3 / 4, "{bytes} bytes");
+    // It stops where the events end, and does not write the accounts after that.
+    assert!((1..MAX_BATCH).contains(&reports.len()));
+    assert!(reports.iter().all(|r| r.ticks > 0 && !r.more));
 }

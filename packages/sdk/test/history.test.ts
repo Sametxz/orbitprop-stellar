@@ -39,8 +39,8 @@ test("a trade opened before the events read has no entry", () => {
 });
 
 test("why a trade closed: the account's end, stop loss or take profit, for both sides", () => {
-  const reason = (f: Partial<TimedFill>, req?: OrderReq, expired?: boolean) =>
-    tradesOf([fill({ order: 9, closing: true, ...f })], new Map(req ? [[9, req]] : []), expired)[0]!.reason;
+  const reason = (f: Partial<TimedFill>, req?: OrderReq, expired?: boolean, reached = new Map()) =>
+    tradesOf([fill({ order: 9, closing: true, ...f })], new Map(req ? [[9, req]] : []), expired, reached)[0]!.reason;
   assert.equal(reason({ order: 0 }), "halt");
   assert.equal(reason({ order: 0 }, undefined, true), "expired");
   assert.equal(reason({ price: 94n }, brackets(95n, 110n), true), "stop-loss");
@@ -49,6 +49,9 @@ test("why a trade closed: the account's end, stop loss or take profit, for both 
   assert.equal(reason({ price: 106n, side: Side.Short }, brackets(105n, 90n)), "stop-loss");
   assert.equal(reason({ price: 90n, side: Side.Short }, brackets(105n, 90n)), "take-profit");
   assert.equal(reason({ price: 110n }, brackets(null, 110n)), "take-profit");
+  // A stop loss closes at the price after the one that reached it, which can be any, even better than the entry.
+  assert.equal(reason({ price: 97n }, brackets(95n, 110n)), "stop-loss");
+  assert.equal(reason({ price: 110n }, brackets(95n, 110n), false, new Map([[9, {}]])), "stop-loss");
 });
 
 test("statistics count fees and group by the closing day", () => {

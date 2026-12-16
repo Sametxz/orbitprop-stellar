@@ -40,8 +40,8 @@
 
 use orbit_core::engine::{
     self, Account, CancelReason as CoreCancel, Config, EngineError, Event as CoreEvent, Intent,
-    IntentKind, OrderKind, Status as CoreStatus, Submitted, MAX_INTENTS, MAX_MARKETS, MAX_ORDERS,
-    MAX_POSITIONS,
+    IntentKind, OrderKind, Status as CoreStatus, Submitted, MAX_EVENTS_PER_TICK, MAX_INTENTS,
+    MAX_MARKETS, MAX_ORDERS, MAX_POSITIONS,
 };
 use orbit_core::pnl::Side as CoreSide;
 use orbit_core::risk::{Breach as CoreBreach, RiskParams, RiskState};
@@ -216,11 +216,12 @@ pub enum OrderReq {
     Close(u32),
     /// Open once the price is at `price` or better; fills at exactly `price`.
     Limit(PricedReq),
-    /// Open once the price crosses `price`; fills at the tick price.
+    /// Open at market once the price reaches `price`: fills at the next tick's
+    /// price, not at the one that reached it.
     Stop(PricedReq),
-    /// Set a position's stop loss (fills at the tick price) and take profit
-    /// (fills at its price), replacing earlier brackets from the next tick on.
-    /// Cancel the order to remove them.
+    /// Set a position's stop loss (once reached, the position closes at the
+    /// next tick's price) and take profit (fills at its price), replacing
+    /// earlier brackets from the next tick on. Cancel the order to remove them.
     Brackets(BracketsReq),
 }
 
@@ -271,6 +272,9 @@ pub struct OrderData {
     pub active_from: u64,
     /// `u64::MAX` unless a cancel is pending.
     pub cancel_from: u64,
+    /// A price has reached this stop entry, or the stop loss of these
+    /// brackets: it fills at its market's next price from `active_from` on.
+    pub triggered: bool,
 }
 
 #[contracttype]
@@ -336,10 +340,12 @@ pub struct AccountView {
     /// Equity at the cursor, with every position at its mark.
     pub equity: i128,
     pub used_margin: i128,
-    /// False if the cursor could not reach the last final tick in one call.
+    /// False if the cursor could not reach the last final tick in one call, or
+    /// the price source does not say which that is.
     pub settled: bool,
     pub as_of: u64,
-    /// Ticks up to this time are final (`as_of - finality_lag`).
+    /// Ticks up to this time are final: `as_of - finality_lag`, or the last one
+    /// the price source has published; 0 if it does not say.
     pub final_until: u64,
 }
 
@@ -361,7 +367,8 @@ pub struct AccountSummary {
     /// Intents waiting for the cursor.
     pub intents: u32,
     pub cursor: u64,
-    /// False if the cursor could not reach the last final tick in one call.
+    /// False if the cursor could not reach the last final tick in one call, or
+    /// the price source does not say which that is.
     pub settled: bool,
     /// When the account expires if its trader does nothing until then;
     /// `u64::MAX` if it does not.
@@ -492,6 +499,17 @@ pub struct OrderCancelled {
     pub account: u64,
     pub order: u32,
     pub reason: CancelReason,
+    pub tick: u64,
+}
+
+/// A price reached a stop entry or a stop loss: it fills at the next one.
+#[contractevent(topics = ["order_triggered"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrderTriggered {
+    #[topic]
+    pub account: u64,
+    pub order: u32,
+    pub price: i128,
     pub tick: u64,
 }
 
@@ -719,8 +737,9 @@ impl Venue {
     /// `advance` for several accounts in one call. They share one call's
     /// budget of ticks and events; each account reached adds its own reads
     /// and writes (see the release-WASM budget tests).
-    /// Returns a report per account in order, stopping early once the budget
-    /// is spent: accounts without a report are left for a later call.
+    /// Returns a report per account in order, stopping early once what is left
+    /// of the budget would not do for any tick: accounts without a report are
+    /// left for a later call.
     pub fn advance_many(
         env: Env,
         accounts: Vec<u64>,
@@ -732,7 +751,7 @@ impl Venue {
         let mut budget = Budget::full();
         let mut out = Vec::new(&env);
         for account in accounts.iter() {
-            if budget.ticks == 0 || budget.events == 0 {
+            if budget.ticks == 0 || budget.events < MAX_EVENTS_PER_TICK {
                 break;
             }
             let (report, used) = advance_one(&env, account, until, budget)?;
@@ -756,7 +775,7 @@ impl Venue {
             used_margin: acc.used_margin(&config)?,
             settled,
             as_of: env.ledger().timestamp(),
-            final_until: final_until(&env, &info),
+            final_until: final_until(&env, &info).unwrap_or(0),
         })
     }
 
@@ -806,14 +825,14 @@ fn live_delegate(env: &Env, account: u64) -> Option<Delegate> {
     (env.ledger().sequence() <= d.until_ledger).then_some(d)
 }
 
-/// The account advanced in memory as far as one call allows, and whether it
-/// reached the last final tick.
+/// The account advanced in memory as far as one call allows, and whether it is
+/// known to have reached the last final tick.
 fn current(env: &Env, account: u64) -> Result<(AccountInfo, Config, Account, bool), Error> {
     let info = load_info(env, account)?;
     let config = config_of(&info)?;
     let mut acc = load_state(env, account)?;
     let now = env.ledger().timestamp();
-    let report = run(
+    let (report, known) = run(
         env,
         account,
         &info,
@@ -823,7 +842,7 @@ fn current(env: &Env, account: u64) -> Result<(AccountInfo, Config, Account, boo
         Budget::full(),
         false,
     )?;
-    Ok((info, config, acc, !report.more))
+    Ok((info, config, acc, known && !report.more))
 }
 
 /// Ticks and events one call may still spend.
@@ -860,7 +879,7 @@ fn advance_one(
     let info = load_info(env, account)?;
     let config = config_of(&info)?;
     let mut acc = load_state(env, account)?;
-    let report = run(env, account, &info, &config, &mut acc, until, budget, true)?;
+    let (report, _) = run(env, account, &info, &config, &mut acc, until, budget, true)?;
     save_state(env, account, &acc);
     Ok((
         AdvanceReport {
@@ -882,21 +901,21 @@ fn final_by_lag(env: &Env, info: &AccountInfo) -> u64 {
 }
 
 /// Latest time whose ticks are final: `now - finality_lag`, and never past
-/// the last tick the oracle has published.
-fn final_until(env: &Env, info: &AccountInfo) -> u64 {
-    let by_lag = final_by_lag(env, info);
-    // An oracle that cannot say how far it has published gets no ticks
-    // processed rather than ticks it might still publish.
+/// the last tick the oracle has published. `None` if the oracle does not say
+/// how far that is: it can fail, and so can any call made deep enough in
+/// somebody's stack of contracts.
+fn final_until(env: &Env, info: &AccountInfo) -> Option<u64> {
     let published = OracleClient::new(env, &info.oracle)
         .try_last_timestamp()
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or(0);
-    by_lag.min(published)
+        .ok()?
+        .ok()?;
+    Some(final_by_lag(env, info).min(published))
 }
 
 /// Advance to `min(until, final_until)`, publishing events when `publish_events` is set.
-/// The only place ticks are processed.
+/// The only place ticks are processed. Also returns whether the oracle said
+/// how far it has published: if not, no tick is processed rather than one it
+/// might still publish.
 #[allow(clippy::too_many_arguments)]
 fn run(
     env: &Env,
@@ -907,8 +926,9 @@ fn run(
     until: u64,
     budget: Budget,
     publish_events: bool,
-) -> Result<engine::Report, Error> {
-    let until = until.min(final_until(env, info));
+) -> Result<(engine::Report, bool), Error> {
+    let last = final_until(env, info);
+    let until = until.min(last.unwrap_or(0));
     let mut prices = Prices::new(env, info, until);
     let report = acc.advance(
         config,
@@ -922,7 +942,7 @@ fn run(
             }
         },
     )?;
-    Ok(report)
+    Ok((report, last.is_some()))
 }
 
 /// Settle-on-touch for a trader intent: advance as far as one call allows,
@@ -1152,6 +1172,13 @@ fn publish(env: &Env, account: u64, e: CoreEvent) {
             tick,
         }
         .publish(env),
+        CoreEvent::Triggered { order, price, tick } => OrderTriggered {
+            account,
+            order,
+            price,
+            tick,
+        }
+        .publish(env),
         CoreEvent::Halted {
             tick,
             equity,
@@ -1295,6 +1322,7 @@ fn state_of(env: &Env, acc: &Account) -> AccountState {
             req: order_req(&o.kind),
             active_from: o.active_from,
             cancel_from: o.cancel_from,
+            triggered: o.triggered,
         });
     }
     AccountState {
@@ -1352,6 +1380,7 @@ fn account_of(s: &AccountState) -> Result<Account, Error> {
             kind: order_kind(&o.req),
             active_from: o.active_from,
             cancel_from: o.cancel_from,
+            triggered: o.triggered,
         });
     }
     Ok(Account {

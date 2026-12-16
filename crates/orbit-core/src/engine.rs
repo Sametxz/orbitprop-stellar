@@ -9,24 +9,36 @@
 //! - **Cursor.** `advance` walks the account's `cursor` over every tick in
 //!   order; no tick is skipped while the account holds positions or live orders.
 //! - **Tick order (T2).** day roll and the price of every open position ->
-//!   market orders -> stop loss and take profit -> limit and stop entries ->
-//!   risk test. Within each stage orders go in id order. A breach halts the
-//!   account and closes everything at that tick.
-//! - **Fill price (T3).** Market, stop entries and stop losses fill at the tick
-//!   price. Limit entries and take profits fill at exactly their price, never
-//!   better, even when the tick price is better.
+//!   market orders and triggered stops -> stop loss and take profit -> limit
+//!   and stop entries -> risk test. Within each stage orders go in id order. A
+//!   breach halts the account and closes everything at that tick.
+//! - **Fill price (T3).** Market orders fill at the tick price. A stop entry or
+//!   stop loss that the tick price reaches is triggered: from then on it is a
+//!   market order, and fills at the price of the *next* tick. Limit entries
+//!   and take profits fill at exactly their price, never better, even when the
+//!   tick price is better.
+//! - **Blind fills (T9).** No order is picked by the price it gets. A tick's
+//!   price may be the average of the trades since the tick, and by the end of
+//!   that time the market has on average gone further than it says. So an
+//!   order that was filled at a price *because of* that price would have part
+//!   of the move for nothing. That is why a stop does not fill at the price
+//!   that reached it, and why the margin an entry may use is counted from the
+//!   prices before the tick: neither the tick price, nor a bracket that fills
+//!   at it, changes what fits. For the same reason an active limit entry sets
+//!   its margin aside from later ones whether or not it is reached.
 //! - **Brackets.** A stop loss / take profit order belongs to a position, or to
 //!   the position a pending entry will open (a position's id is the id of the
 //!   order that opened it). Placing brackets replaces the position's earlier
 //!   brackets from the same tick on. When a position closes, the orders that
 //!   belong to it are cancelled with `PositionGone`.
-//! - **Missing data (T5).** If its market has no price a market order waits;
-//!   after `max_fill_delay_ticks` more ticks it is cancelled with `NoPrice`.
-//!   Conditional orders (limit, stop, brackets) just wait. A position keeps the
+//! - **Missing data (T5).** If its market has no price a market order or
+//!   triggered stop entry waits; after `max_fill_delay_ticks` more ticks it is
+//!   cancelled with `NoPrice`. Conditional orders (limit, stop, brackets) just
+//!   wait, and so does a triggered stop loss. A position keeps the
 //!   last price its market had (its mark), and equity, margin and the risk test
 //!   use that, so a market without prices never switches the loss limits off.
-//!   After [`STALE_SECS`] without a price a position can be closed at its
-//!   mark, so a market that is gone for good keeps nobody in.
+//!   After [`STALE_SECS`] without a price a close or triggered stop loss fills
+//!   at the mark, so a market that is gone for good keeps nobody in.
 //! - **Idle accounts (T8).** With `idle_secs` set, an account whose trader has
 //!   had no intent accepted for that long expires at the next tick: positions
 //!   close at their marks, orders are cancelled and nothing can be placed any
@@ -88,8 +100,8 @@ fn clamp_value(v: i128) -> i128 {
 }
 
 /// Upper bound on the events one processed tick can emit: two per queued
-/// intent applied before it, a price-missing and a cancel per order, a close
-/// per position and the halt itself.
+/// intent applied before it, a price-missing or trigger and a cancel per order,
+/// a close per position and the halt itself.
 pub const MAX_EVENTS_PER_TICK: u32 = (2 * MAX_INTENTS + 2 * MAX_ORDERS + MAX_POSITIONS + 1) as u32;
 
 /// Errors from engine operations.
@@ -194,8 +206,8 @@ pub enum OrderKind {
         notional: i128,
         price: i128,
     },
-    /// Open once the tick price crosses `price` (at least `price` for a long,
-    /// at most for a short); fills at the tick price.
+    /// Open at market once the tick price reaches `price` (at least `price`
+    /// for a long, at most for a short): fills at the next tick's price.
     Stop {
         market: u32,
         side: Side,
@@ -203,8 +215,9 @@ pub enum OrderKind {
         price: i128,
     },
     /// Stop loss and take profit of a position, or of the position the
-    /// pending entry with this id will open. The stop loss is checked first
-    /// and fills at the tick price; the take profit fills at its price.
+    /// pending entry with this id will open. The stop loss is checked first;
+    /// once reached, it closes the position at the next tick's price and the
+    /// take profit no longer counts. The take profit fills at its price.
     Brackets {
         position: u32,
         stop_loss: Option<i128>,
@@ -215,9 +228,25 @@ pub enum OrderKind {
 /// How an entry order fills.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Entry {
+    /// At the tick price: a market order, or a stop that was triggered before.
     Market,
+    /// At exactly this price, once the tick price is there or better.
     Limit(i128),
-    Stop(i128),
+}
+
+/// Whether `price` has reached a stop at `at` that buys (from below) or
+/// sells (from above).
+fn reaches_stop(buys: bool, price: i128, at: i128) -> bool {
+    if buys {
+        price >= at
+    } else {
+        price <= at
+    }
+}
+
+/// Whether `price` is good enough for a limit at `at` to buy or sell.
+fn reaches_limit(buys: bool, price: i128, at: i128) -> bool {
+    reaches_stop(!buys, price, at)
 }
 
 impl OrderKind {
@@ -242,15 +271,6 @@ impl OrderKind {
                 ..
             } => Some((market, side, notional)),
             _ => None,
-        }
-    }
-
-    /// The stage of a tick in which the order is processed (T2).
-    fn stage(&self) -> u8 {
-        match self {
-            OrderKind::Open { .. } | OrderKind::Close { .. } => 0,
-            OrderKind::Brackets { .. } => 1,
-            OrderKind::Limit { .. } | OrderKind::Stop { .. } => 2,
         }
     }
 
@@ -294,6 +314,21 @@ pub struct Order {
     pub active_from: u64,
     /// First tick at which the order is cancelled; [`NEVER`] if not cancelled.
     pub cancel_from: u64,
+    /// A stop entry, or brackets whose stop loss, the price has reached: a
+    /// market order from `active_from` on.
+    pub triggered: bool,
+}
+
+impl Order {
+    /// The stage of a tick in which the order is processed (T2).
+    fn stage(&self) -> u8 {
+        match self.kind {
+            OrderKind::Open { .. } | OrderKind::Close { .. } => 0,
+            OrderKind::Stop { .. } | OrderKind::Brackets { .. } if self.triggered => 0,
+            OrderKind::Brackets { .. } => 1,
+            OrderKind::Limit { .. } | OrderKind::Stop { .. } => 2,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -392,6 +427,9 @@ pub enum Event {
         reason: CancelReason,
         tick: u64,
     },
+    /// `price`, its market's at `tick`, reached a stop entry or stop loss: it
+    /// fills at the next price.
+    Triggered { order: u32, price: i128, tick: u64 },
     Halted {
         tick: u64,
         equity: i128,
@@ -681,6 +719,7 @@ impl Account {
             kind,
             active_from,
             cancel_from: NEVER,
+            triggered: false,
         });
         self.touched_at = now;
         Ok((id, active_from))
@@ -841,8 +880,10 @@ impl Account {
         P: FnMut(u32, u64) -> Option<i128>,
         S: FnMut(Event),
     {
-        // 1. Day roll, and the price of every open position whose market has one.
+        // 1. Day roll, and the price of every open position whose market has
+        // one. What entries may use as margin is counted before that (T9).
         self.risk = risk::day_roll(&self.risk, t, self.balance);
+        let mut free = self.equity()?.saturating_sub(self.used_margin(config)?);
         for pos in self.positions.iter_mut().flatten() {
             if let Some(price) = usable(prices(pos.market, t)) {
                 pos.mark = price;
@@ -850,12 +891,13 @@ impl Account {
             }
         }
 
-        // 2. Market orders, 3. brackets, 4. limit and stop entries; each in id
-        // order. None acts any more on an account that expires here.
+        // 2. Market orders and triggered stops, 3. brackets, 4. limit and stop
+        // entries; each in id order. None acts any more on an account that
+        // expires here.
         let expires = t >= self.expires_at(config);
         if !expires {
             for stage in 0..3 {
-                self.process_orders(config, stage, t, prices, emit)?;
+                self.process_orders(config, stage, t, &mut free, prices, emit)?;
             }
         }
 
@@ -875,12 +917,14 @@ impl Account {
         Ok(())
     }
 
-    /// Process the orders of one stage of tick `t`.
+    /// Process the orders of one stage of tick `t`. `free` is the margin that
+    /// entries may still use at this tick.
     fn process_orders<P, S>(
         &mut self,
         config: &Config,
         stage: u8,
         t: u64,
+        free: &mut i128,
         prices: &mut P,
         emit: &mut S,
     ) -> Result<(), EngineError>
@@ -892,7 +936,7 @@ impl Account {
             let Some(order) = self.orders[slot] else {
                 continue;
             };
-            if order.kind.stage() != stage {
+            if order.stage() != stage {
                 continue;
             }
             if t >= order.cancel_from {
@@ -913,6 +957,7 @@ impl Account {
                     (market, side, notional),
                     Entry::Market,
                     t,
+                    free,
                     prices,
                     emit,
                 )?,
@@ -927,6 +972,7 @@ impl Account {
                     (market, side, notional),
                     Entry::Limit(price),
                     t,
+                    free,
                     prices,
                     emit,
                 )?,
@@ -934,18 +980,37 @@ impl Account {
                     market,
                     side,
                     notional,
-                    price,
-                } => self.fill_open(
+                    ..
+                } if order.triggered => self.fill_open(
                     config,
                     &order,
                     (market, side, notional),
-                    Entry::Stop(price),
+                    Entry::Market,
                     t,
+                    free,
                     prices,
                     emit,
                 )?,
+                OrderKind::Stop {
+                    market,
+                    side,
+                    price: at,
+                    ..
+                } => match usable(prices(market, t)) {
+                    Some(mark) if reaches_stop(side == Side::Long, mark, at) => {
+                        Outcome::Trigger(mark)
+                    }
+                    _ => Outcome::Keep,
+                },
                 OrderKind::Close { position } => {
-                    self.fill_close(config, &order, position, t, emit)?
+                    self.fill_close(config, &order, position, t, free, emit)?
+                }
+                OrderKind::Brackets { position, .. } if order.triggered => {
+                    match self.fill_close(config, &order, position, t, free, emit)? {
+                        // However long the price takes, the stop loss stays.
+                        Outcome::Wait(_) => Outcome::Keep,
+                        outcome => outcome,
+                    }
                 }
                 OrderKind::Brackets {
                     position,
@@ -957,6 +1022,18 @@ impl Account {
             };
             match outcome {
                 Outcome::Keep => {}
+                Outcome::Trigger(price) => {
+                    self.orders[slot] = Some(Order {
+                        triggered: true,
+                        active_from: t.saturating_add(config.resolution),
+                        ..order
+                    });
+                    emit(Event::Triggered {
+                        order: order.id,
+                        price,
+                        tick: t,
+                    });
+                }
                 Outcome::Done => self.orders[slot] = None,
                 Outcome::Cancel(reason) => self.remove(slot, reason, t, emit),
                 Outcome::Wait(market) => {
@@ -988,6 +1065,9 @@ impl Account {
         }
     }
 
+    /// Open a position if the order's price is there and its margin and fee fit
+    /// into `free`. Both the order it fills in and what it may use are settled
+    /// without the tick's price (T9).
     #[allow(clippy::too_many_arguments)]
     fn fill_open<P, S>(
         &mut self,
@@ -996,6 +1076,7 @@ impl Account {
         (market, side, notional): (u32, Side, i128),
         entry: Entry,
         t: u64,
+        free: &mut i128,
         prices: &mut P,
         emit: &mut S,
     ) -> Result<Outcome, EngineError>
@@ -1003,39 +1084,33 @@ impl Account {
         P: FnMut(u32, u64) -> Option<i128>,
         S: FnMut(Event),
     {
-        let Some(mark) = usable(prices(market, t)) else {
-            // A market order waits for a price with a deadline; a conditional
-            // one simply is not triggered.
-            return Ok(match entry {
-                Entry::Market => Outcome::Wait(market),
-                _ => Outcome::Keep,
-            });
+        let fee = fill_fee(notional, config.fee_ppm)?;
+        let needed = locked_margin(config, market, notional)?
+            .checked_add(fee)
+            .ok_or(MathError::Overflow)?;
+        let fits = needed <= *free;
+        let mark = usable(prices(market, t));
+        let (mark, fill) = match (entry, mark) {
+            // It waits for a price, with a deadline.
+            (Entry::Market, None) => return Ok(Outcome::Wait(market)),
+            (Entry::Market, Some(mark)) => (mark, mark),
+            (Entry::Limit(px), Some(mark)) if reaches_limit(side == Side::Long, mark, px) => {
+                (mark, px)
+            }
+            (Entry::Limit(_), _) => {
+                // Later entries find what they would if it had filled:
+                // otherwise they would fit at some prices and not at others.
+                if fits {
+                    *free = free.saturating_sub(needed);
+                }
+                return Ok(Outcome::Keep);
+            }
         };
-        let long = side == Side::Long;
-        let fill = match entry {
-            Entry::Market => mark,
-            Entry::Limit(px) if (long && mark <= px) || (!long && mark >= px) => px,
-            Entry::Stop(px) if (long && mark >= px) || (!long && mark <= px) => mark,
-            Entry::Limit(_) | Entry::Stop(_) => return Ok(Outcome::Keep),
-        };
-        let equity = self.equity()?;
         let slot = match self.positions.iter().position(Option::is_none) {
-            Some(s) if self.open_positions() < config.max_positions as usize => s,
+            Some(s) if fits && self.open_positions() < config.max_positions as usize => s,
             _ => return Ok(Outcome::Cancel(CancelReason::Margin)),
         };
-        // Margin for all positions plus the fee of this fill must be covered,
-        // so equity is never below used margin right after an open. A limit
-        // fill can start at a loss against the tick price; that counts too.
-        let fee = fill_fee(notional, config.fee_ppm)?;
-        let needed = self
-            .used_margin(config)?
-            .checked_add(required_margin(notional, config.leverage[market as usize])?)
-            .and_then(|m| m.checked_add(fee))
-            .ok_or(MathError::Overflow)?;
-        let after = equity.saturating_add(pnl(side, notional, fill, mark)?);
-        if needed > after {
-            return Ok(Outcome::Cancel(CancelReason::Margin));
-        }
+        *free = free.saturating_sub(needed);
         self.balance = clamp_value(self.balance.saturating_sub(fee));
         self.positions[slot] = Some(Position {
             id: order.id,
@@ -1061,7 +1136,8 @@ impl Account {
         Ok(Outcome::Done)
     }
 
-    /// Stop loss first (at the tick price), then take profit (at its price).
+    /// Stop loss first (the position closes at the next tick's price), then take
+    /// profit (it closes at once, at that price).
     #[allow(clippy::too_many_arguments)]
     fn fill_brackets<S: FnMut(Event)>(
         &mut self,
@@ -1089,11 +1165,13 @@ impl Account {
         if pos.marked_at != t {
             return Ok(Outcome::Keep); // no price at this tick
         }
-        let mark = pos.mark;
-        let long = pos.side == Side::Long;
+        // Getting out of a short is buying.
+        let buys = pos.side == Side::Short;
         let fill = match (stop_loss, take_profit) {
-            (Some(sl), _) if (long && mark <= sl) || (!long && mark >= sl) => mark,
-            (_, Some(tp)) if (long && mark >= tp) || (!long && mark <= tp) => tp,
+            (Some(sl), _) if reaches_stop(buys, pos.mark, sl) => {
+                return Ok(Outcome::Trigger(pos.mark));
+            }
+            (_, Some(tp)) if reaches_limit(buys, pos.mark, tp) => tp,
             _ => return Ok(Outcome::Keep),
         };
         self.realize(config, slot, order.id, fill, t, emit)?;
@@ -1137,13 +1215,15 @@ impl Account {
     }
 
     /// At the tick price, or at the last one of a market without prices for
-    /// [`STALE_SECS`].
+    /// [`STALE_SECS`]. The margin it held is `free` for the orders after it;
+    /// what it made at this tick is not, until the next one (T9).
     fn fill_close<S: FnMut(Event)>(
         &mut self,
         config: &Config,
         order: &Order,
         position_id: u32,
         t: u64,
+        free: &mut i128,
         emit: &mut S,
     ) -> Result<Outcome, EngineError> {
         // A close of a position that is gone was already dropped with it;
@@ -1158,6 +1238,9 @@ impl Account {
         if age > 0 && age < STALE_SECS {
             return Ok(Outcome::Wait(pos.market));
         }
+        *free = free
+            .saturating_add(locked_margin(config, pos.market, pos.notional)?)
+            .saturating_sub(fill_fee(pos.notional, config.fee_ppm)?);
         self.realize(config, slot, order.id, pos.mark, t, emit)?;
         self.drop_orders_of(pos.id, order.id, t, emit);
         Ok(Outcome::Done)
@@ -1232,7 +1315,10 @@ impl Account {
     pub fn equity(&self) -> Result<i128, EngineError> {
         let mut equity = self.balance;
         for pos in self.positions.iter().flatten() {
-            equity = equity.saturating_add(pnl(pos.side, pos.notional, pos.entry, pos.mark)?);
+            // Capped one by one: the sum then never saturates, which would make
+            // it depend on the order the positions are stored in.
+            let pnl = clamp_value(pnl(pos.side, pos.notional, pos.entry, pos.mark)?);
+            equity = equity.saturating_add(pnl);
         }
         Ok(clamp_value(equity))
     }
@@ -1241,21 +1327,28 @@ impl Account {
     pub fn used_margin(&self, config: &Config) -> Result<i128, EngineError> {
         let mut total = 0i128;
         for pos in self.positions.iter().flatten() {
-            let lev = *config
-                .leverage
-                .get(pos.market as usize)
-                .ok_or(EngineError::UnknownMarket)?;
             total = total
-                .checked_add(required_margin(pos.notional, lev)?)
+                .checked_add(locked_margin(config, pos.market, pos.notional)?)
                 .ok_or(MathError::Overflow)?;
         }
         Ok(total)
     }
 }
 
+/// Margin a position of `notional` in `market` locks.
+fn locked_margin(config: &Config, market: u32, notional: i128) -> Result<i128, EngineError> {
+    let leverage = *config
+        .leverage
+        .get(market as usize)
+        .ok_or(EngineError::UnknownMarket)?;
+    Ok(required_margin(notional, leverage)?)
+}
+
 enum Outcome {
-    /// Not triggered at this tick; keep the order.
+    /// Its price is not there at this tick; keep the order.
     Keep,
+    /// This price reached its stop: it is a market order from the next tick on.
+    Trigger(i128),
     /// Filled; remove the order.
     Done,
     /// Remove the order with this reason.
@@ -1805,7 +1898,7 @@ mod tests {
 
     /// Market 0 follows `px[k]` at tick `T0 + k * RES` (the last value after
     /// that); market 1 is flat.
-    fn path(px: &'static [i128]) -> impl FnMut(u32, u64) -> Option<i128> {
+    fn path(px: &[i128]) -> impl FnMut(u32, u64) -> Option<i128> + '_ {
         move |m, t| {
             if m == 1 {
                 return Some(10_000);
@@ -1882,26 +1975,114 @@ mod tests {
     }
 
     #[test]
-    fn stop_entry_fills_at_the_tick_price() {
-        const PX: &[i128] = &[100_000, 100_500, 102_000, 99_000];
+    fn stop_entry_fills_at_the_price_after_the_one_that_reached_it() {
+        const PX: &[i128] = &[100_000, 100_500, 102_000, 99_000, 97_000];
         let cfg = config();
         let mut acc = Account::open(&cfg, T0).unwrap();
         acc.place(&cfg, entry(stop, Side::Long, 101_000), T0)
             .unwrap();
         acc.place(&cfg, entry(stop, Side::Short, 99_500), T0)
             .unwrap();
-        let ev = collect(&mut acc, &cfg, T0 + 3 * RES, path(PX));
+        let triggered = |order, price, k| Event::Triggered {
+            order,
+            price,
+            tick: T0 + k * RES,
+        };
+        let ev = collect(&mut acc, &cfg, T0 + 2 * RES, path(PX));
+        assert_eq!(ev, [triggered(1, 102_000, 2)]);
+        let order = acc.order(1).unwrap();
+        assert_eq!((order.triggered, order.active_from), (true, T0 + 3 * RES));
+        let ev = collect(&mut acc, &cfg, T0 + 4 * RES, path(PX));
         assert_eq!(
             fills(&ev),
             [
-                (1, 1, 102_000, T0 + 2 * RES, false),
-                (2, 2, 99_000, T0 + 3 * RES, false)
+                (1, 1, 99_000, T0 + 3 * RES, false),
+                (2, 2, 97_000, T0 + 4 * RES, false)
             ]
         );
+        assert_eq!(ev[1], triggered(2, 99_000, 3));
+        assert_eq!(ev.len(), 3);
+    }
+
+    /// Until the next tick a triggered stop can be taken back, like any order.
+    #[test]
+    fn a_triggered_stop_can_be_cancelled_or_replaced() {
+        const PX: &[i128] = &[100_000, 100_000, 94_000, 96_000, 96_000];
+        let cfg = config();
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.place(&cfg, entry(stop, Side::Short, 95_000), T0)
+            .unwrap();
+        collect(&mut acc, &cfg, T0 + 2 * RES, path(PX));
+        assert!(acc.order(1).unwrap().triggered);
+        let gone = acc.cancel(&cfg, 1, T0 + 2 * RES + 1).unwrap();
+        assert!(gone.is_some());
+        assert_eq!(collect(&mut acc, &cfg, T0 + 4 * RES, path(PX)), []);
+
+        // A stop loss at 95.0 is reached, and moved to 90.0 in time.
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.place(&cfg, open_long(100_000), T0).unwrap();
+        acc.place(&cfg, brackets(1, Some(95_000), None), T0)
+            .unwrap();
+        collect(&mut acc, &cfg, T0 + 2 * RES, path(PX));
+        assert!(acc.order(2).unwrap().triggered);
+        acc.place(&cfg, brackets(1, Some(90_000), None), T0 + 2 * RES + 1)
+            .unwrap();
+        let ev = collect(&mut acc, &cfg, T0 + 4 * RES, path(PX));
+        assert_eq!(
+            ev,
+            [Event::Cancelled {
+                order: 2,
+                reason: CancelReason::User,
+                tick: T0 + 3 * RES
+            }]
+        );
+        assert_eq!(acc.open_positions(), 1);
+    }
+
+    /// Without a price a triggered stop entry gives up like a market order. A
+    /// stop loss never does.
+    #[test]
+    fn a_triggered_stop_waits_for_a_price() {
+        let cfg = config();
+        // Down to 94.0 at tick 2, then nothing until `back`.
+        let px = |back: u64| {
+            move |_m: u32, t: u64| match (t - T0) / RES {
+                0 | 1 => Some(100_000),
+                2 => Some(94_000),
+                k => (k >= back).then_some(93_000),
+            }
+        };
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.place(&cfg, entry(stop, Side::Short, 95_000), T0)
+            .unwrap();
+        let ev = collect(&mut acc, &cfg, T0 + 9 * RES, px(9));
+        assert_eq!(
+            ev.last(),
+            Some(&Event::Cancelled {
+                order: 1,
+                reason: CancelReason::NoPrice,
+                // Two more ticks than the one it would have filled at.
+                tick: T0 + 5 * RES
+            })
+        );
+
+        for (back, closed_at, price) in [
+            (9, T0 + 9 * RES, 93_000),
+            // A market that is gone: at its last price, a day after it.
+            (u64::MAX, T0 + 2 * RES + STALE_SECS, 94_000),
+        ] {
+            let mut acc = Account::open(&cfg, T0).unwrap();
+            acc.place(&cfg, open_long(100_000), T0).unwrap();
+            acc.place(&cfg, brackets(1, Some(95_000), Some(110_000)), T0)
+                .unwrap();
+            let ev = collect(&mut acc, &cfg, T0 + 2 * STALE_SECS, px(back));
+            assert_eq!(fills(&ev)[1..], [(2, 1, price, closed_at, true)]);
+            assert_eq!(ev.len(), 3); // in, triggered, out
+        }
     }
 
     #[test]
-    fn take_profit_fills_at_its_price_stop_loss_at_the_tick() {
+    fn take_profit_fills_at_once_and_a_stop_loss_at_the_next_price() {
         let cfg = config();
         // Brackets on the pending entry: they wait for the position.
         const UP: &[i128] = &[100_000, 100_000, 104_000, 112_000];
@@ -1919,14 +2100,17 @@ mod tests {
         );
         assert_eq!(acc.open_positions(), 0);
         assert!(acc.orders.iter().all(Option::is_none));
-        // A gap through the stop loss fills at the tick price.
-        const DOWN: &[i128] = &[100_000, 100_000, 96_000, 90_000];
-        let mut acc = Account::open(&cfg, T0).unwrap();
-        acc.place(&cfg, open_long(100_000), T0).unwrap();
-        acc.place(&cfg, brackets(1, Some(95_000), Some(110_000)), T0)
-            .unwrap();
-        let ev = collect(&mut acc, &cfg, T0 + 3 * RES, path(DOWN));
-        assert_eq!(fills(&ev)[1], (2, 1, 90_000, T0 + 3 * RES, true));
+        // Once the stop loss is reached the position closes at the price after
+        // it, whatever that is, and the take profit counts no more.
+        for next in [85_000, 93_000, 112_000] {
+            let down = [100_000, 100_000, 96_000, 90_000, next];
+            let mut acc = Account::open(&cfg, T0).unwrap();
+            acc.place(&cfg, open_long(100_000), T0).unwrap();
+            acc.place(&cfg, brackets(1, Some(95_000), Some(110_000)), T0)
+                .unwrap();
+            let ev = collect(&mut acc, &cfg, T0 + 4 * RES, path(&down));
+            assert_eq!(fills(&ev)[1..], [(2, 1, next, T0 + 4 * RES, true)]);
+        }
         // Short brackets mirror it.
         let mut acc = Account::open(&cfg, T0).unwrap();
         acc.place(
@@ -1942,7 +2126,7 @@ mod tests {
         acc.place(&cfg, brackets(1, Some(103_000), Some(97_000)), T0)
             .unwrap();
         let ev = collect(&mut acc, &cfg, T0 + 3 * RES, path(UP));
-        assert_eq!(fills(&ev)[1], (2, 1, 104_000, T0 + 2 * RES, true));
+        assert_eq!(fills(&ev)[1..], [(2, 1, 112_000, T0 + 3 * RES, true)]);
     }
 
     #[test]
@@ -1959,7 +2143,7 @@ mod tests {
             .place(&cfg, brackets(1, Some(98_000), None), T0 + RES + 1)
             .unwrap();
         assert_eq!((id, from), (3, T0 + 2 * RES));
-        let ev = collect(&mut acc, &cfg, T0 + 3 * RES, path(PX));
+        let ev = collect(&mut acc, &cfg, T0 + 4 * RES, path(PX));
         assert_eq!(
             ev[0],
             Event::Cancelled {
@@ -1968,7 +2152,7 @@ mod tests {
                 tick: T0 + 2 * RES
             }
         );
-        assert_eq!(fills(&ev), [(3, 1, 97_000, T0 + 3 * RES, true)]);
+        assert_eq!(fills(&ev), [(3, 1, 97_000, T0 + 4 * RES, true)]);
 
         // A market close drops the position's brackets.
         let mut acc = Account::open(&cfg, T0).unwrap();
@@ -2058,26 +2242,181 @@ mod tests {
         );
     }
 
+    /// The largest notional in market 0 whose margin and fee fit into `free`.
+    fn most(free: i128) -> i128 {
+        let needs = |n: i128| required_margin(n, 5).unwrap() + fill_fee(n, 450).unwrap();
+        let mut n = free * 5;
+        while needs(n) > free {
+            n -= 1;
+        }
+        n
+    }
+
+    /// What became of order `id`: filled (at which price) or cancelled.
+    fn outcome(ev: &[Event], id: u32) -> Option<Result<i128, CancelReason>> {
+        ev.iter().find_map(|e| match *e {
+            Event::Filled {
+                order,
+                price,
+                closing: false,
+                ..
+            } if order == id => Some(Ok(price)),
+            Event::Cancelled { order, reason, .. } if order == id => Some(Err(reason)),
+            _ => None,
+        })
+    }
+
+    /// An entry that fits only at some prices is picked by the price it gets.
     #[test]
-    fn limit_fill_below_the_tick_counts_against_margin() {
-        // Leverage 5 on market 0: equity 1_000_000 supports 5_000_000 of
-        // notional at market, less if the fill starts at a loss.
+    fn whether_an_entry_fits_does_not_depend_on_the_price_it_gets() {
         let cfg = config();
-        const PX: &[i128] = &[100_000, 50_000];
-        let mut acc = Account::open(&cfg, T0).unwrap();
-        // A long limit at 60.0 fills at 60.0 while the tick shows 50.0:
-        // an instant loss of 1/6 of the notional.
-        acc.place(&cfg, limit(0, Side::Long, 4_000_000, 60_000), T0)
+        for price in [70_000, 98_500, 100_000, 101_500, 130_000] {
+            let px = [100_000, 100_000, price];
+            let last = |t: u64| px[((t - T0) / RES) as usize];
+            // A position worth more or less at the new price; 799_550 is free
+            // at the one before.
+            let mut open = Account::open(&cfg, T0).unwrap();
+            open.place(&cfg, open_long(1_000_000), T0).unwrap();
+            collect(&mut open, &cfg, T0 + RES, |_, t| Some(last(t)));
+            let full = most(1_000_000 - 450 - 200_000);
+            for (kind, at) in [
+                (open_long(full), price),
+                // Reached at all of them, and filled at its own price.
+                (limit(0, Side::Long, full, 140_000), 140_000),
+            ] {
+                let bigger = match kind {
+                    OrderKind::Open { .. } => open_long(full + 1),
+                    _ => limit(0, Side::Long, full + 1, 140_000),
+                };
+                let mut acc = open;
+                acc.place(&cfg, kind, T0 + RES).unwrap();
+                let ev = collect(&mut acc, &cfg, T0 + 2 * RES, |_, t| Some(last(t)));
+                assert_eq!(outcome(&ev, 2), Some(Ok(at)), "at {price}");
+                let mut acc = open;
+                acc.place(&cfg, bigger, T0 + RES).unwrap();
+                let ev = collect(&mut acc, &cfg, T0 + 2 * RES, |_, t| Some(last(t)));
+                assert_eq!(outcome(&ev, 2), Some(Err(CancelReason::Margin)));
+            }
+        }
+    }
+
+    /// Otherwise a tiny limit in front of a large one would let that fill only
+    /// at the prices the tiny one is not reached at.
+    #[test]
+    fn a_limit_entry_sets_its_margin_aside_whether_or_not_it_is_reached() {
+        let cfg = config();
+        let full = most(1_000_000);
+        for (price, first) in [(99_200, None), (98_900, Some(Ok(99_000)))] {
+            let px = [100_000, price];
+            let run = |first: i128, second: i128| {
+                let mut acc = Account::open(&cfg, T0).unwrap();
+                for (notional, at) in [(first, 99_000), (second, 99_500)] {
+                    acc.place(&cfg, limit(0, Side::Long, notional, at), T0)
+                        .unwrap();
+                }
+                collect(&mut acc, &cfg, T0 + RES, path(&px))
+            };
+            let ev = run(10, full);
+            assert_eq!(outcome(&ev, 1), first);
+            assert_eq!(outcome(&ev, 2), Some(Err(CancelReason::Margin)));
+            // Room for both.
+            let ev = run(10, full / 2);
+            assert_eq!(outcome(&ev, 1), first);
+            assert_eq!(outcome(&ev, 2), Some(Ok(99_500)));
+            // The first one does not fit itself, so it keeps nothing.
+            let ev = run(full + 1, full);
+            assert_eq!(outcome(&ev, 2), Some(Ok(99_500)));
+        }
+    }
+
+    /// The margin of a position that closes at market is free at that tick. One
+    /// that a take profit closes frees it for the next: which of the two
+    /// happens is known before the price in the first case only.
+    #[test]
+    fn margin_freed_by_a_take_profit_counts_from_the_next_tick() {
+        let cfg = config();
+        const PX: &[i128] = &[100_000, 100_000, 102_000, 102_000];
+        let mut open = Account::open(&cfg, T0).unwrap();
+        open.place(&cfg, open_long(3_000_000), T0).unwrap();
+        collect(&mut open, &cfg, T0 + RES, path(PX));
+        let entry = |acc: &mut Account, at| {
+            acc.place(&cfg, limit(0, Side::Long, 3_000_000, 103_000), at)
+                .unwrap()
+                .0
+        };
+        let mut acc = open;
+        acc.place(&cfg, OrderKind::Close { position: 1 }, T0 + RES)
             .unwrap();
-        let ev = collect(&mut acc, &cfg, T0 + RES, path(PX));
-        assert_eq!(
-            ev,
-            [Event::Cancelled {
-                order: 1,
-                reason: CancelReason::Margin,
-                tick: T0 + RES
-            }]
-        );
+        let id = entry(&mut acc, T0 + RES);
+        let ev = collect(&mut acc, &cfg, T0 + 2 * RES, path(PX));
+        assert_eq!(outcome(&ev, id), Some(Ok(103_000)));
+
+        let mut acc = open;
+        acc.place(&cfg, brackets(1, None, Some(101_000)), T0 + RES)
+            .unwrap();
+        let id = entry(&mut acc, T0 + RES);
+        let ev = collect(&mut acc, &cfg, T0 + 2 * RES, path(PX));
+        assert_eq!(acc.open_positions(), 0);
+        assert_eq!(outcome(&ev, id), Some(Err(CancelReason::Margin)));
+        let id = entry(&mut acc, T0 + 2 * RES);
+        let ev = collect(&mut acc, &cfg, T0 + 3 * RES, path(PX));
+        assert_eq!(outcome(&ev, id), Some(Ok(103_000)));
+    }
+
+    /// Gains and losses past what a number can hold: the sum is the same in
+    /// whatever order the positions are stored, which a caller can change.
+    #[test]
+    fn equity_does_not_depend_on_where_positions_are_stored() {
+        let huge = |id, side| {
+            Some(Position {
+                id,
+                market: 0,
+                side,
+                notional: MAX_NOTIONAL,
+                entry: 1,
+                mark: MAX_PRICE,
+                marked_at: T0,
+            })
+        };
+        let mut acc = Account::open(&config(), T0).unwrap();
+        let (a, b) = (huge(1, Side::Long), huge(2, Side::Short));
+        for order in [[a, b, a, b], [a, a, b, b], [b, b, a, a]] {
+            acc.positions[..4].copy_from_slice(&order);
+            assert_eq!(acc.equity(), Ok(1_000_000));
+        }
+    }
+
+    /// Like a market order: before the limits, whatever its id, and in turn
+    /// with the other market orders.
+    #[test]
+    fn a_triggered_stop_acts_with_the_market_orders() {
+        let cfg = config();
+        const PX: &[i128] = &[100_000, 101_000, 100_000];
+        let full = most(1_000_000);
+        // The limit was there first, but there is room for one of them only.
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.place(&cfg, limit(0, Side::Long, full, 100_000), T0)
+            .unwrap();
+        acc.place(&cfg, stop(0, Side::Long, full, 101_000), T0)
+            .unwrap();
+        let ev = collect(&mut acc, &cfg, T0 + 2 * RES, path(PX));
+        assert_eq!(outcome(&ev, 2), Some(Ok(100_000)));
+        assert_eq!(outcome(&ev, 1), Some(Err(CancelReason::Margin)));
+
+        // A stop loss that was reached makes room for a later market order.
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        let short = OrderKind::Open {
+            market: 0,
+            side: Side::Short,
+            notional: 3_000_000,
+        };
+        acc.place(&cfg, short, T0).unwrap();
+        acc.place(&cfg, brackets(1, Some(101_000), None), T0)
+            .unwrap();
+        acc.place(&cfg, open_long(3_000_000), T0 + RES).unwrap();
+        let ev = collect(&mut acc, &cfg, T0 + 2 * RES, path(PX));
+        assert_eq!(fills(&ev)[1], (2, 1, 100_000, T0 + 2 * RES, true));
+        assert_eq!(outcome(&ev, 3), Some(Ok(100_000)));
     }
 
     /// One market without prices must not switch the loss limits off.

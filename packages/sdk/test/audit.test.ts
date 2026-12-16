@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { Status, auditAccount, type AccountRecord, type OrbitEvent, type OrderReq, type RangeReader } from "../src/index.js";
+import { Side, Status, auditAccount, type AccountRecord, type OrbitEvent, type OrderReq, type RangeReader } from "../src/index.js";
 
 // Accounts as the Rust engine ran them (crates/orbit-core/examples/accounts.rs):
 // the check must find nothing wrong with them, and must find what is changed.
@@ -40,6 +40,8 @@ function event([name, ...d]: Json[]): OrbitEvent {
       return of("OrderFilled", {
         order: d[0], position: d[1], market: d[2], side: d[3], notional: big(d[4]), price: big(d[5]), tick: big(d[6]), fee: big(d[7]), realized: big(d[8]), closing: d[9],
       });
+    case "triggered":
+      return of("OrderTriggered", { order: d[0], price: big(d[1]), tick: big(d[2]) });
     case "cancelled":
       return of("OrderCancelled", { order: d[0], reason: d[1], tick: big(d[2]) });
     case "halted":
@@ -85,7 +87,7 @@ const filled = (r: Run) => r.events.filter((e) => e[0] === "filled");
 test("the runs cover what can happen to an account", () => {
   const all = runs.flatMap((r) => r.events);
   const some = (f: (e: Json[]) => boolean) => all.some(f);
-  for (const name of ["placed", "filled", "cancelled", "halted", "expired"]) assert.ok(some((e) => e[0] === name), name);
+  for (const name of ["placed", "filled", "triggered", "cancelled", "halted", "expired"]) assert.ok(some((e) => e[0] === name), name);
   for (const tag of ["Open", "Limit", "Stop", "Close", "Brackets"]) {
     const orders = new Set(runs.flatMap((r, i) => r.events.filter((e) => e[0] === "placed" && (e[2] as Json[])[0] === tag).map((e) => `${i}:${e[1]}`)));
     assert.ok(runs.some((r, i) => filled(r).some((e) => orders.has(`${i}:${e[1]}`))), `no ${tag} filled`);
@@ -141,6 +143,72 @@ test("a fill that is kept quiet is noticed", async () => {
     r.events = r.events.filter((e) => e[0] !== "filled" || e[2] !== f[2]);
     return true;
   }, /should have filled at tick/);
+});
+
+/** The orders whose stop was reached and that then filled, as [event that says so, fill]. */
+const stops = (r: Run) =>
+  r.events.filter((e) => e[0] === "triggered").flatMap((e) => filled(r).filter((f) => f[1] === e[1]).map((f) => [e, f] as const));
+
+test("a stop that fills at the price that reached it is noticed", async () => {
+  await noticed((r) => {
+    const s = stops(r)[0];
+    if (!s) return false;
+    const [was, f] = s;
+    [f[6], f[7]] = [was[2]!, was[3]!];
+    return true;
+  }, /would not fill at tick/);
+});
+
+test("what an event says of the price that reached a stop is checked", async () => {
+  const change = (how: (r: Run, e: Json[]) => void, re: RegExp) =>
+    noticed((r) => {
+      const e = r.events.find((x) => x[0] === "triggered");
+      if (e) how(r, e);
+      return e !== undefined;
+    }, re);
+  for (const by of [-1, 1]) {
+    await change((_, e) => (e[2] = (e[2] as number) + by), /says that its stop was reached at tick \d+ \(price \d+\), but that was at tick/);
+    await change((r, e) => (e[3] = (e[3] as number) + by * r.resolution), /says that its stop was reached at tick|would not fill|already have filled/);
+  }
+  await change((r, e) => (r.events = r.events.filter((x) => x !== e)), /was reached at tick \d+ \(price \d+\), but no event says so/);
+  await change((r, e) => r.events.push([...e]), /its stop was reached twice/);
+  await change((_, e) => (e[1] = 9_999), /its stop was reached but it was never placed/);
+});
+
+test("an order that is said to have been reached by a price, but was not, is noticed", async () => {
+  for (const tag of ["Open", "Limit", "Close", "Brackets", "Stop"]) {
+    await noticed((r) => {
+      const told = new Set(r.events.filter((e) => e[0] === "triggered").map((e) => e[1]));
+      const p = r.events.find((e) => e[0] === "placed" && (e[2] as Json[])[0] === tag && !told.has(e[1]!) && (tag !== "Brackets" || filled(r).some((f) => f[2] === (e[2] as Json[])[1])));
+      if (!p) return false;
+      r.events.push(["triggered", p[1]!, 1, p[3]!]);
+      return true;
+    }, /says that its stop was reached at tick \d+ \(price 1\), but (no price reached it|that was)/);
+  }
+});
+
+test("a cancel that comes twice, or for a reason that was not there, is noticed", async () => {
+  await noticed((r) => {
+    const e = r.events.find((x) => x[0] === "cancelled");
+    if (e) r.events.push([...e]);
+    return e !== undefined;
+  }, /was cancelled twice/);
+  // Any reason but that its trader asked for it, which no event says, is checked: every one is tried on every cancel.
+  for (const claimed of [1, 2, 3, 4, 5]) {
+    await noticed((r) => {
+      const end = r.events.find(over)?.[1];
+      // Two reasons can meet at one tick: the account's last one, the last of an order's wait, one where an entry would have filled or where the position closed.
+      const both = ([, id, reason, tick]: Json[]) => {
+        const tag = (r.events.find((e) => e[0] === "placed" && e[1] === id)![2] as Json[])[0] as string;
+        if (tick === end) return true;
+        if (claimed === 4) return r.events.some((e) => (e[0] === "filled" && e[7] === tick) || (e[0] === "cancelled" && e[3] === tick && e[1] !== id));
+        return reason === 0 && ((claimed === 1 && !["Limit", "Brackets"].includes(tag)) || (claimed === 2 && ["Open", "Limit", "Stop"].includes(tag)));
+      };
+      const e = r.events.find((x) => x[0] === "cancelled" && x[2] !== claimed && !both(x));
+      if (e) e[2] = claimed;
+      return e !== undefined;
+    }, /was cancelled at tick \d+ (for its margin|because)|for its margin at tick|its wait for a price was not over|should have (filled|been cancelled) at tick/);
+  }
 });
 
 const over = (e: Json[]) => e[0] === "halted" || e[0] === "expired";

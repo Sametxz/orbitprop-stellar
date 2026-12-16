@@ -43,6 +43,8 @@ enum Intent {
     CloseNth(usize),
     /// Cancel the n-th live order (by id), if any.
     CancelNth(usize),
+    /// Cancel the newest live order, if any.
+    CancelNewest,
     /// Close or cancel an id that may not exist.
     CloseId(u32),
     CancelId(u32),
@@ -346,6 +348,10 @@ fn reference(sc: &Scenario) -> (Outcome, Vec<(u64, IntentKind)>) {
                 ids.sort();
                 ids.get(*n).map(|id| IntentKind::Cancel(*id))
             }
+            Intent::CancelNewest => {
+                let ids = r.acc.orders.iter().flatten().map(|o| o.id);
+                ids.max().map(IntentKind::Cancel)
+            }
             Intent::CloseId(id) => Some(IntentKind::Place(OrderKind::Close { position: *id })),
             Intent::CancelId(id) => Some(IntentKind::Cancel(*id)),
             Intent::Entry {
@@ -587,7 +593,8 @@ fn intent(markets: u32, start: i128) -> impl Strategy<Value = Intent> {
 }
 
 fn scenario() -> impl Strategy<Value = Scenario> {
-    (config(), prop::bool::weighted(0.1)).prop_flat_map(|(mut cfg, dying)| {
+    let dying = (prop::bool::weighted(0.1), any::<bool>());
+    (config(), dying).prop_flat_map(|(mut cfg, (dying, stopped))| {
         if dying {
             // A position in a market that dies, and a trader who wants out of
             // it: too rare otherwise, since few accounts live that long.
@@ -598,7 +605,14 @@ fn scenario() -> impl Strategy<Value = Scenario> {
         let res = cfg.resolution;
         (
             prop::collection::vec(series(), cfg.markets as usize),
-            prop::collection::vec((0..TICKS * res, intent(cfg.markets, cfg.risk.start)), 0..16),
+            prop::collection::vec(
+                (
+                    0..TICKS * res,
+                    intent(cfg.markets, cfg.risk.start),
+                    prop::bool::weighted(0.3),
+                ),
+                0..16,
+            ),
             prop_oneof![
                 Just(0u64),
                 Just(1),
@@ -608,7 +622,19 @@ fn scenario() -> impl Strategy<Value = Scenario> {
             ],
             prop_oneof![Just(MAX_EVENTS_PER_TICK), Just(64), Just(u32::MAX)],
         )
-            .prop_map(move |(mut series, mut intents, lag, max_events)| {
+            .prop_map(move |(mut series, made, lag, max_events)| {
+                let mut intents = Vec::new();
+                for (t, intent, regret) in made {
+                    // A stop that was reached at once, taken back before it fills.
+                    let stop = matches!(
+                        intent,
+                        Intent::Entry { stop: true, .. } | Intent::Brackets { .. }
+                    );
+                    intents.push((t, intent));
+                    if stop && regret {
+                        intents.push((t + res, Intent::CancelNewest));
+                    }
+                }
                 if dying {
                     series[0][20..].fill(None);
                     let notional = (cfg.risk.start / 10).max(1);
@@ -622,6 +648,11 @@ fn scenario() -> impl Strategy<Value = Scenario> {
                         },
                     ));
                     intents.extend([33, 45].map(|k| (k * res, Intent::CloseNth(0))));
+                    if stopped {
+                        // Any price reaches it: the last one there is, if tick 19 has one.
+                        let (nth, sl, tp) = (0, Some(40), None);
+                        intents.push((18 * res, Intent::Brackets { nth, sl, tp }));
+                    }
                 }
                 intents.sort_by_key(|(t, _)| *t);
                 Scenario {
@@ -669,35 +700,55 @@ fn kinds(log: &[Log]) -> HashMap<u32, OrderKind> {
         .collect()
 }
 
-/// The fill price an order may have at a tick with usable price `mark`
-/// (T3), or `None` if it must not fill there.
-fn expected_fill(kind: &OrderKind, side: Side, mark: i128) -> Option<i128> {
+/// What a price does to an order that waits for it (T3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Touch {
+    /// Nothing yet.
+    No,
+    /// It is a market order from the next tick on.
+    Triggers,
+    /// It fills, at its own price.
+    FillsAt(i128),
+}
+
+/// What `mark` does to an order that has not been triggered. `side` is that of
+/// the position it opens or closes.
+fn touch(kind: &OrderKind, side: Side, mark: i128) -> Touch {
     let long = side == Side::Long;
+    let up = |at: i128| if long { mark >= at } else { mark <= at };
+    let down = |at: i128| if long { mark <= at } else { mark >= at };
     match *kind {
-        OrderKind::Open { .. } | OrderKind::Close { .. } => Some(mark),
-        OrderKind::Limit { price, .. } => {
-            ((long && mark <= price) || (!long && mark >= price)).then_some(price)
-        }
-        OrderKind::Stop { price, .. } => {
-            ((long && mark >= price) || (!long && mark <= price)).then_some(mark)
-        }
+        OrderKind::Limit { price, .. } if down(price) => Touch::FillsAt(price),
+        OrderKind::Stop { price, .. } if up(price) => Touch::Triggers,
         OrderKind::Brackets {
-            stop_loss,
-            take_profit,
+            stop_loss: Some(sl),
             ..
-        } => {
-            let hit_sl = stop_loss.is_some_and(|sl| (long && mark <= sl) || (!long && mark >= sl));
-            let hit_tp =
-                take_profit.is_some_and(|tp| (long && mark >= tp) || (!long && mark <= tp));
-            if hit_sl {
-                Some(mark)
-            } else if hit_tp {
-                take_profit
-            } else {
-                None
-            }
-        }
+        } if down(sl) => Touch::Triggers,
+        OrderKind::Brackets {
+            take_profit: Some(tp),
+            ..
+        } if up(tp) => Touch::FillsAt(tp),
+        _ => Touch::No,
     }
+}
+
+type Positions = HashMap<u32, (u32, Side, i128, i128)>;
+
+/// The margin that entries may use at `tick`, from what there was before it:
+/// equity at the prices before the tick, less the margin of every position.
+fn free_before(sc: &Scenario, balance: i128, positions: &Positions, tick: u64) -> i128 {
+    let mut free = balance;
+    for (m, s, n, entry) in positions.values() {
+        let (mark, _) = sc.last(*m, tick - sc.res()).expect("it has a mark");
+        free += pnl(*s, *n, *entry, mark)
+            .unwrap()
+            .clamp(-MAX_VALUE, MAX_VALUE);
+    }
+    let used: i128 = positions
+        .values()
+        .map(|(m, _, n, _)| required_margin(*n, sc.cfg.leverage[*m as usize]).unwrap())
+        .sum();
+    free.clamp(-MAX_VALUE, MAX_VALUE) - used
 }
 
 /// Rebuild positions and balance from the event history and check the
@@ -705,11 +756,76 @@ fn expected_fill(kind: &OrderKind, side: Side, mark: i128) -> Option<i128> {
 fn check_history(sc: &Scenario, out: &Outcome) -> Result<(), TestCaseError> {
     let cfg = &sc.cfg;
     let kinds = kinds(&out.log);
+    let margin_of =
+        |m: u32, n: i128| required_margin(n, cfg.leverage[m as usize]).expect("a valid size");
     let mut balance = cfg.risk.start;
-    let mut positions: HashMap<u32, (u32, Side, i128, i128)> = HashMap::new();
+    let mut positions = Positions::new();
+    // The orders there are, with the tick they act from, and the stops that
+    // were reached, with the tick of that.
+    let mut live: HashMap<u32, u64> = HashMap::new();
+    let mut triggered: HashMap<u32, u64> = HashMap::new();
+    // What entries may still use as margin at this tick.
+    let mut now = T0;
+    let mut free = 0;
     let mut over = false;
-    for e in events(&out.log) {
+    for l in &out.log {
+        let e = match l {
+            Log::Event(e) => e,
+            Log::Intent { result, .. } => {
+                if let Ok(Accepted::Order {
+                    id, active_from, ..
+                }) = result
+                {
+                    live.insert(*id, *active_from);
+                }
+                continue;
+            }
+        };
+        if let Event::Filled { tick, .. }
+        | Event::Cancelled {
+            reason: CancelReason::Margin,
+            tick,
+            ..
+        } = *e
+        {
+            if tick > now {
+                now = tick;
+                free = free_before(sc, balance, &positions, tick);
+            }
+        }
+        if let Event::Filled { order, .. } | Event::Cancelled { order, .. } = e {
+            live.remove(order);
+        }
         match *e {
+            Event::Triggered { order, price, tick } => {
+                let (market, side, ..) = match kinds[&order] {
+                    OrderKind::Brackets { position, .. } => positions[&position],
+                    OrderKind::Stop {
+                        market,
+                        side,
+                        notional,
+                        price,
+                    } => (market, side, notional, price),
+                    kind => panic!("{kind:?} was triggered"),
+                };
+                prop_assert_eq!(sc.usable(market, tick), Some(price));
+                prop_assert_eq!(touch(&kinds[&order], side, price), Touch::Triggers);
+                prop_assert_eq!(triggered.insert(order, tick), None, "triggered twice");
+            }
+            // Only for want of margin: a slot was kept since it was placed. A
+            // limit before it may have set some aside, which is not told here.
+            Event::Cancelled {
+                order,
+                reason: CancelReason::Margin,
+                tick,
+            } => {
+                let before = live.iter().any(|(id, from)| {
+                    *id < order && *from <= tick && matches!(kinds[id], OrderKind::Limit { .. })
+                });
+                let (market, _, notional) = kinds[&order].opening().expect("an entry");
+                let needed = margin_of(market, notional) + fill_fee(notional, cfg.fee_ppm).unwrap();
+                prop_assert!(before || needed > free, "order {} would have fit", order);
+            }
             Event::Filled {
                 order,
                 position,
@@ -727,14 +843,22 @@ fn check_history(sc: &Scenario, out: &Outcome) -> Result<(), TestCaseError> {
                 // account that ends closes at the last prices there were, and
                 // so does a close in a market without any for a day.
                 let (mark, marked_at) = sc.last(market, tick).expect("a position has a mark");
-                let expected = match kinds.get(&order) {
-                    None => Some(mark),
-                    Some(OrderKind::Close { .. }) if tick - marked_at >= STALE_SECS => Some(mark),
-                    Some(_) if marked_at != tick => None,
-                    Some(kind) => expected_fill(kind, side, mark),
+                let gone = closing && tick - marked_at >= STALE_SECS;
+                let kind = kinds.get(&order);
+                // A market order, or one that a price before this one made so.
+                let blind = match kind {
+                    Some(OrderKind::Open { .. } | OrderKind::Close { .. }) => true,
+                    _ => triggered.get(&order).is_some_and(|at| *at < tick),
                 };
-                prop_assert_eq!(Some(price), expected, "fill price of order {}", order);
-                prop_assert_eq!(order == 0, !kinds.contains_key(&order));
+                let expected = match kind {
+                    None => Touch::FillsAt(mark),
+                    Some(_) if blind && (marked_at == tick || gone) => Touch::FillsAt(mark),
+                    Some(kind) if !blind && marked_at == tick => touch(kind, side, mark),
+                    Some(_) => Touch::No,
+                };
+                prop_assert_eq!(Touch::FillsAt(price), expected, "order {}", order);
+                prop_assert_eq!(order == 0, kind.is_none());
+                let margin = margin_of(market, notional);
                 if closing {
                     let (m, s, n, entry) = positions
                         .remove(&position)
@@ -745,6 +869,9 @@ fn check_history(sc: &Scenario, out: &Outcome) -> Result<(), TestCaseError> {
                         .saturating_add(realized)
                         .saturating_sub(fee)
                         .clamp(-MAX_VALUE, MAX_VALUE);
+                    if blind {
+                        free += margin - fee;
+                    }
                 } else {
                     prop_assert!(!over);
                     prop_assert_eq!(realized, 0);
@@ -754,18 +881,9 @@ fn check_history(sc: &Scenario, out: &Outcome) -> Result<(), TestCaseError> {
                         positions.len() <= cfg.max_positions as usize,
                         "slots exceeded"
                     );
-                    // Equity right after an open covers the margin of every position.
-                    let mut equity = balance;
-                    let mut used = 0i128;
-                    for (m, s, n, entry) in positions.values() {
-                        let (mark, _) = sc.last(*m, tick).expect("a position has a mark");
-                        equity = equity.saturating_add(pnl(*s, *n, *entry, mark).unwrap());
-                        used += required_margin(*n, cfg.leverage[*m as usize]).unwrap();
-                    }
-                    prop_assert!(
-                        equity.clamp(-MAX_VALUE, MAX_VALUE) >= used,
-                        "open left equity below margin"
-                    );
+                    // Its margin was there before the tick (T9).
+                    free -= margin + fee;
+                    prop_assert!(free >= 0, "order {} had no margin", order);
                 }
             }
             Event::Halted { .. } | Event::Expired { .. } => over = true,
@@ -817,8 +935,8 @@ proptest! {
     }
 
     /// The history explains the state: every balance change is a realised PnL
-    /// or a fee, fills use usable prices, slots are respected, and equity
-    /// covers the margin right after every open.
+    /// or a fee, fills use the prices their kind allows, slots are respected,
+    /// and an entry fills or not by the margin there was before its tick.
     #[test]
     fn history_explains_state(sc in scenario()) {
         let (out, _) = reference(&sc);
@@ -905,6 +1023,59 @@ proptest! {
         prop_assert_eq!(out.acc.status, over.map_or(Status::Active, |(status, _)| status));
     }
 
+    /// First touch: a limit, stop, stop loss or take profit acts at the first
+    /// tick whose price reaches it, while it is there.
+    #[test]
+    fn acts_at_first_touch(sc in scenario()) {
+        let (out, _) = reference(&sc);
+        let res = sc.res();
+        let kinds = kinds(&out.log);
+        let mut from = HashMap::new();
+        let mut until = HashMap::new();
+        // Market, side, and the first tick at which its brackets count.
+        let mut positions = HashMap::new();
+        let mut end = sc.end() + res;
+        for l in &out.log {
+            match *l {
+                Log::Intent { result: Ok(Accepted::Order { id, active_from, .. }), .. } => {
+                    from.insert(id, active_from);
+                }
+                Log::Event(Event::Filled { order, position, market, side, tick, closing, .. }) => {
+                    until.entry(order).or_insert(tick);
+                    if !closing {
+                        // Limits come after the brackets.
+                        let late = matches!(kinds[&order], OrderKind::Limit { .. });
+                        positions.insert(position, (market, side, tick + u64::from(late) * res));
+                    }
+                }
+                Log::Event(Event::Triggered { order, tick, .. } | Event::Cancelled { order, tick, .. }) => {
+                    until.entry(order).or_insert(tick);
+                }
+                Log::Event(Event::Halted { tick, .. } | Event::Expired { tick, .. }) => end = tick,
+                _ => {}
+            }
+        }
+        for (id, kind) in &kinds {
+            let (market, side, open) = match kind {
+                OrderKind::Open { .. } | OrderKind::Close { .. } => continue,
+                OrderKind::Brackets { position, .. } => match positions.get(position) {
+                    Some(p) => *p,
+                    None => continue,
+                },
+                kind => {
+                    let (market, side, _) = kind.opening().expect("an entry");
+                    (market, side, 0)
+                }
+            };
+            let mut t = open.max(from[id]);
+            while t < until.get(id).copied().unwrap_or(end) {
+                let touched = sc.usable(market, t).map(|mark| touch(kind, side, mark));
+                prop_assert!(matches!(touched, None | Some(Touch::No)), "{:?} at {}", kind, t);
+                t += res;
+            }
+        }
+    }
+
     /// No order fills at a tick that was already known when it was made, and
     /// a cancel only affects ticks after the time it was made.
     #[test]
@@ -929,10 +1100,12 @@ proptest! {
                 Log::Intent { at, result: Ok(Accepted::Cancel { order }) } => {
                     cancel_from.insert(*order, next_tick(*at, res).unwrap());
                 }
-                Log::Event(Event::Filled { order, tick, .. }) if *order != 0 => {
-                    prop_assert!(*tick > placed_at[order], "filled at a known price");
+                Log::Event(Event::Filled { order, tick, .. } | Event::Triggered { order, tick, .. })
+                    if *order != 0 =>
+                {
+                    prop_assert!(*tick > placed_at[order], "acted on a known price");
                     if let Some(from) = cancel_from.get(order) {
-                        prop_assert!(*tick < *from, "filled after its cancel took effect");
+                        prop_assert!(*tick < *from, "acted after its cancel took effect");
                     }
                 }
                 Log::Event(Event::Cancelled { order, reason: CancelReason::User, tick }) => {
@@ -943,8 +1116,9 @@ proptest! {
         }
     }
 
-    /// First touch: a market order fills at the first tick from its active
-    /// tick on at which its market has a price (unless margin cancels it).
+    /// A market order fills at the first tick from its active tick on at which
+    /// its market has a price (unless margin cancels it). So does a stop that
+    /// was reached, from the tick after that.
     #[test]
     fn market_fills_at_first_priced_tick(sc in scenario()) {
         let (out, _) = reference(&sc);
@@ -952,10 +1126,19 @@ proptest! {
         let mut active = HashMap::new();
         for l in &out.log {
             match l {
-                Log::Intent { result: Ok(Accepted::Order { id, kind: OrderKind::Open { .. }, active_from }), .. } => {
+                Log::Intent {
+                    result: Ok(Accepted::Order { id, kind: OrderKind::Open { .. } | OrderKind::Close { .. }, active_from }),
+                    ..
+                } => {
                     active.insert(*id, *active_from);
                 }
-                Log::Event(Event::Filled { order, market, tick, closing: false, .. }) if active.contains_key(order) => {
+                Log::Event(Event::Triggered { order, tick, .. }) => {
+                    active.insert(*order, tick + res);
+                }
+                Log::Event(Event::Filled { order, market, tick, .. })
+                    if active.contains_key(order)
+                        && tick - sc.last(*market, *tick).unwrap().1 < STALE_SECS =>
+                {
                     let mut t = active[order];
                     while t < *tick {
                         prop_assert_eq!(sc.usable(*market, t), None, "order {} skipped a tick", order);
@@ -990,27 +1173,48 @@ fn coverage() {
             hit("stateless reject");
         }
         let kinds = kinds(&out.log);
+        let mut triggered = HashMap::new();
         for l in &out.log {
+            if let Log::Event(Event::Triggered { order, tick, .. }) = l {
+                triggered.insert(*order, *tick);
+            }
             if let Log::Event(Event::Filled {
                 order,
-                price,
                 tick,
                 market,
                 ..
             }) = l
             {
-                let gapped = sc.usable(*market, *tick) != Some(*price);
+                let reached = triggered.get(order);
                 if sc.usable(*market, *tick).is_none() {
-                    match kinds.get(order) {
-                        Some(_) => hit("close in a dead market"),
-                        None => hit("ended at an older price"),
+                    match (kinds.get(order), reached) {
+                        (Some(_), Some(_)) => hit("stop loss in a dead market"),
+                        (Some(_), _) => hit("close in a dead market"),
+                        _ => hit("ended at an older price"),
                     }
                 }
-                match kinds.get(order) {
-                    Some(OrderKind::Limit { .. }) => hit("limit entry"),
-                    Some(OrderKind::Stop { .. }) => hit("stop entry"),
-                    Some(OrderKind::Brackets { .. }) if gapped => hit("take profit"),
-                    Some(OrderKind::Brackets { .. }) => hit("stop loss"),
+                if reached.is_some_and(|t| *tick > t + sc.res()) {
+                    hit("stop that waited for a price");
+                }
+                match (kinds.get(order), reached) {
+                    (Some(OrderKind::Limit { .. }), _) => hit("limit entry"),
+                    (Some(OrderKind::Stop { .. }), _) => hit("stop entry"),
+                    (Some(OrderKind::Brackets { .. }), None) => hit("take profit"),
+                    (Some(OrderKind::Brackets { .. }), _) => hit("stop loss"),
+                    _ => {}
+                }
+            }
+            if let Log::Event(Event::Cancelled { order, reason, .. }) = l {
+                match reason {
+                    CancelReason::User if triggered.contains_key(order) => {
+                        hit("reached stop taken back")
+                    }
+                    CancelReason::NoPrice if triggered.contains_key(order) => {
+                        hit("reached stop without a price")
+                    }
+                    CancelReason::Halt if triggered.contains_key(order) => {
+                        hit("halt before a reached stop")
+                    }
                     _ => {}
                 }
             }
@@ -1091,6 +1295,11 @@ fn coverage() {
         "take profit",
         "position gone",
         "crossed brackets",
+        "reached stop taken back",
+        "reached stop without a price",
+        "halt before a reached stop",
+        "stop that waited for a price",
+        "stop loss in a dead market",
         "close in a dead market",
         "ended at an older price",
         "expired",
