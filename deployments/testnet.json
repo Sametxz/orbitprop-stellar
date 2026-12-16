@@ -2,7 +2,7 @@
   "network": "testnet",
   "startLedger": 6263344,
   "networkPassphrase": "Test SDF Network ; September 2015",
-  "deployedAt": "2026-12-15T13:55:11.188Z",
+  "deployedAt": "2026-12-16T10:54:59.753Z",
   "contracts": {
     "demo_oracle": {
       "id": "CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA",
@@ -11,28 +11,39 @@
       "series": "synthetic"
     },
     "reflector_adapter": {
-      "id": "CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY",
-      "wasmSha256": "c3269e756476f50c8c566cee0298056ccf0a8bd5ea45ca1f64fd4d210cf17cd2",
-      "source": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63"
+      "id": "CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH",
+      "wasmSha256": "5c617bec971c30356e232cf9adabebf657474c864284ce50bd176013c2a7ca42",
+      "source": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+      "replaces": [
+        "CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY"
+      ]
     },
     "venue": {
       "id": "CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7",
       "wasmSha256": "5537aa2f9a9697e5a13002f6ced9e714851b323439d1aaa1486f96eb0c9e8840"
     },
     "prop_challenge": {
-      "id": "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT",
-      "wasmSha256": "f8b6abc135071c34b32f74ac8274a2c4182c736b59e3484395a35e80f9f65c80",
-      "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "id": "CDTULPW5XOBT62MB2C4UQJKLVOKE2XTUNNBXC62J26VYV7LWXX3KNDI3",
+      "wasmSha256": "4a8e61e2b8dc79a060f30bb8948b72a3f508229cdf008f647eef175302681785",
+      "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "asset": {
+        "code": "USDC",
+        "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+      },
       "products": {
         "demo_sprint": 0,
-        "standard": 1
+        "10k": 1,
+        "25k": 2,
+        "50k": 3,
+        "100k": 4
       },
       "build": {
-        "ciRun": 49555639565,
-        "commit": "2e11bc244f10144b3af542f507249a0a49023888",
-        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49555639565"
+        "ciRun": 49777668198,
+        "commit": "0828c38aa366d1be4a2d25ce713d543f2dc53e49",
+        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49777668198"
       },
       "replaces": [
+        "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT",
         "CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM"
       ]
     }
