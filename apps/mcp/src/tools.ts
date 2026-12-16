@@ -14,8 +14,10 @@ import {
   PropChallenge,
   TxPendingError,
   Side,
+  Stage,
   Venue,
   bringUpToDate,
+  challengeAccounts,
   dailyFloor,
   formatUnits,
   freshness,
@@ -180,6 +182,28 @@ export class OrbitTools {
     }));
   }
 
+  /**
+   * The challenge an account belongs to. Each phase has its own account, and
+   * only the current one counts; null for an account of another program.
+   */
+  private async challengeOf(account: bigint, owner: string, manager: string) {
+    if (manager !== this.program.contractId) return null;
+    for (const id of (await this.program.challengesOf(owner)).reverse()) {
+      if (id > account) continue;
+      const c = await this.program.challenge(id);
+      const run = challengeAccounts(c).find((a) => a.account === account);
+      if (run) {
+        return {
+          challenge: id.toString(),
+          stage: Stage[run.stage],
+          counts: c.account === account && c.stage !== Stage.Failed,
+          current_account: c.account.toString(),
+        };
+      }
+    }
+    return null;
+  }
+
   async getAccount(account: bigint) {
     const [info, view, stored, delegate] = await Promise.all([
       this.venue.info(account),
@@ -187,6 +211,7 @@ export class OrbitTools {
       this.venue.state(account),
       this.venue.delegate(account),
     ]);
+    const challenge = await this.challengeOf(account, info.owner, info.manager);
     const d = await this.priceDecimals(info.oracle);
     const px = (v: bigint) => formatUnits(v, d);
     const s = view.state;
@@ -195,6 +220,8 @@ export class OrbitTools {
     return {
       account: account.toString(),
       owner: info.owner,
+      // `counts` is false once the challenge has moved to a new account: trades here no longer matter to it.
+      challenge,
       status: s.status === 0 ? "active" : "halted",
       as_of_tick: new Date(Number(s.cursor) * 1000).toISOString(),
       // The view above is computed as of now; this is how far the chain has it.

@@ -57,7 +57,7 @@ export function createServer(tools: OrbitTools): McpServer {
     {
       title: "Get an account",
       description:
-        "An account as of now: status, equity, balance, halt floor, open positions, pending orders, freshness, and whether this server may trade it.",
+        "An account as of now: status, equity, balance, halt floor, open positions, pending orders, freshness, whether this server may trade it, and its challenge. Every phase has its own account: if challenge.counts is false, the challenge is over or has moved to challenge.current_account, which needs its own delegate.",
       inputSchema: { account },
       annotations: READ,
     },

@@ -6,7 +6,7 @@ challenge account as its delegate.
 | Tool | What it does | Needs a key |
 |---|---|---|
 | `list_products` | Products: fee, size, targets, loss floors, markets, price source | no |
-| `get_account` | Status, equity, balance, halt floor, positions, orders, freshness, delegate | no |
+| `get_account` | Status, the challenge it belongs to and whether it still counts for it (each phase has its own account), equity, balance, halt floor, positions, orders, freshness, delegate | no |
 | `get_prices` | Latest final oracle price of each market | no |
 | `verify_account` | Replays the account's fills against the oracle and the fill rules | no |
 | `verify_deployment` | Contract WASM hashes and how the contracts point at each other | no |
