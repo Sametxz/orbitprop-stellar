@@ -9,15 +9,30 @@
 //!
 //! - It has no admin and no upgrade path. The feed, its resolution, its
 //!   decimals and the assets archived are fixed at construction.
+//! - **A price is served under the time its trades began.** What the feed
+//!   publishes for a time is the average of the trades in the window that ends
+//!   there, one resolution long. Shortly before that time nearly all of the
+//!   average is known, and an order placed then would fill at a price its
+//!   trader could work out. So the price of tick `t` here is the feed's for
+//!   `t + resolution`: the average of the trades in `[t, t + resolution)`. An
+//!   order fills at a tick after it was placed, so at trades nobody had made.
 //! - The archive grows one tick at a time, in order, with no holes. `record`
 //!   (anyone may call it; the keeper does every tick) copies the next ticks
-//!   after the archive's head, and only ticks the feed has already published
-//!   (`tick <= feed.last_timestamp()`). For each asset it stores the price the
-//!   feed has for exactly that tick, or nothing if the feed has none (a gap).
+//!   after the archive's head, and only ticks the feed has already published.
+//!   For each asset it stores the price the feed has for exactly that tick, or
+//!   nothing if the feed has none (a gap).
 //! - `last_timestamp` is the archive's head. The venue never processes a tick
 //!   after it, and every tick up to it is settled for good: a price that can
 //!   never change, or a gap that can never be filled. Every caller sees the
 //!   same series, whenever they read it.
+//! - **If the feed fails**, the archive waits for it. A feed that does not
+//!   answer, says it has published what is still to come, or no longer has the
+//!   base, resolution and decimals it began with, gives no prices and makes no
+//!   gaps. The archive waits [`GIVE_UP_SECS`], longer than the feed keeps its
+//!   prices. A tick older than that becomes a gap without asking the feed, so
+//!   not even one that breaks every call to it can stop the archive: in the
+//!   end it always goes on, and nobody is left with a position that can never
+//!   be closed because a feed is gone.
 //!
 //! The feed is trusted for what it publishes, as any oracle is. A caller can
 //! only make the archive copy the feed, never choose a value.
@@ -37,6 +52,9 @@ pub const MAX_RANGE: u32 = 32;
 pub const MAX_ASSETS: u32 = 8;
 /// Most ticks one `record` call archives.
 pub const MAX_RECORD_TICKS: u32 = 32;
+/// How long the archive waits for a price after its window ended. Reflector
+/// keeps about a day, so nothing it still has is given up.
+pub const GIVE_UP_SECS: u64 = 2 * 86_400;
 /// Bump entries once their TTL falls below ~30 days (5 s ledgers).
 const BUMP_THRESHOLD: u32 = 30 * 17_280;
 
@@ -71,7 +89,7 @@ pub trait Source {
 #[repr(u32)]
 pub enum Error {
     /// The source reports a resolution of zero, more than 38 decimals, or
-    /// has published nothing yet.
+    /// has published nothing yet, or something for a time to come.
     InvalidSource = 1,
     /// A time that is not a multiple of the resolution.
     Unaligned = 2,
@@ -114,8 +132,8 @@ pub struct ReflectorAdapter;
 
 #[contractimpl]
 impl ReflectorAdapter {
-    /// Wrap `source` for `assets`. The archive starts after the source's
-    /// latest tick: earlier ticks are never served.
+    /// Wrap `source` for `assets`. The archive starts with the window after
+    /// the source's latest price: earlier ticks are never served.
     pub fn __constructor(env: Env, source: Address, assets: Vec<Asset>) {
         if assets.is_empty() {
             panic_with_error!(&env, Error::NoAssets);
@@ -130,9 +148,11 @@ impl ReflectorAdapter {
             panic_with_error!(&env, Error::InvalidSource);
         }
         let res = u64::from(resolution);
-        let head = src.last_timestamp() / res * res;
+        let published = src.last_timestamp();
+        // The window of its latest price began one tick before.
+        let head = (published / res * res).saturating_sub(res);
         // An archive must start where the feed has history, not at time 0.
-        if head == 0 {
+        if head == 0 || published > env.ledger().timestamp() {
             panic_with_error!(&env, Error::InvalidSource);
         }
         let s = env.storage().instance();
@@ -184,8 +204,9 @@ impl ReflectorAdapter {
         read_head(&env)
     }
 
-    /// Archived price of `asset` at tick `timestamp` (SEP-40); `None` for a
-    /// gap, an unaligned time or a tick not archived yet.
+    /// Archived price of `asset` at tick `timestamp` (SEP-40): the average of
+    /// the window that starts there. `None` for a gap, an unaligned time or a
+    /// tick not archived yet.
     pub fn price(env: Env, asset: Asset, timestamp: u64) -> Option<PriceData> {
         let res = u64::from(read_resolution(&env));
         if !timestamp.is_multiple_of(res) || timestamp > read_head(&env) {
@@ -259,17 +280,23 @@ impl ReflectorAdapter {
     }
 
     /// Archive up to `n` (at most [`MAX_RECORD_TICKS`]) ticks after the head,
-    /// in order, stopping at the source's latest published tick. Anyone may
-    /// call it. Returns how many ticks were archived.
+    /// in order, stopping where the source has not published yet or does not
+    /// answer. Ticks it did not give within [`GIVE_UP_SECS`] are gaps; a call
+    /// that writes such gaps writes nothing else. Anyone may call it. Returns
+    /// how many ticks were archived.
     pub fn record(env: Env, n: u32) -> u32 {
         let res = u64::from(read_resolution(&env));
         let head = read_head(&env);
+        let now = env.ledger().timestamp();
+        // The end of the window of tick `t` is the source's time for its price.
+        let given_up = |t: u64| now >= t.saturating_add(res).saturating_add(GIVE_UP_SECS);
+        let giving_up = given_up(head.saturating_add(res));
         let src = SourceClient::new(&env, &read_source(&env));
-        let published = src
-            .try_last_timestamp()
-            .ok()
-            .and_then(|r| r.ok())
-            .unwrap_or(0);
+        let published = if giving_up {
+            None
+        } else {
+            published(&env, &src)
+        };
         let assets = Self::assets(env.clone());
         let mut chunks: Map<(u32, u64), Vec<i128>> = Map::new(&env);
         let mut t = head;
@@ -279,25 +306,37 @@ impl ReflectorAdapter {
             let Some(next) = t.checked_add(res) else {
                 break;
             };
-            if next > published {
+            let Some(end) = next.checked_add(res) else {
+                break;
+            };
+            let mut settled = giving_up && given_up(next);
+            if published.is_some_and(|p| end <= p) {
+                let (k, slot) = chunk_slot(next, res);
+                for (i, asset) in assets.iter().enumerate() {
+                    // One asset that fails is a gap. If all of them do, it is
+                    // the source that fails, and it is waited for.
+                    let Some(price) = ask(&src, &asset, end) else {
+                        continue;
+                    };
+                    settled = true;
+                    let Some(price) = price else {
+                        continue;
+                    };
+                    let key = (i as u32, k);
+                    let mut c = match chunks.get(key) {
+                        Some(c) => c,
+                        None => read_chunk(&env, &asset, k).unwrap_or_else(|| empty_chunk(&env)),
+                    };
+                    c.set(slot, price);
+                    chunks.set(key, c);
+                    prices += 1;
+                }
+            }
+            if !settled {
                 break;
             }
             t = next;
             ticks += 1;
-            let (k, slot) = chunk_slot(t, res);
-            for (i, asset) in assets.iter().enumerate() {
-                let Some(pd) = from_source(&src, &asset, t) else {
-                    continue;
-                };
-                let key = (i as u32, k);
-                let mut c = match chunks.get(key) {
-                    Some(c) => c,
-                    None => read_chunk(&env, &asset, k).unwrap_or_else(|| empty_chunk(&env)),
-                };
-                c.set(slot, pd.price);
-                chunks.set(key, c);
-                prices += 1;
-            }
         }
         if ticks == 0 {
             return 0;
@@ -326,6 +365,23 @@ impl ReflectorAdapter {
         .publish(&env);
         ticks
     }
+}
+
+/// The source's latest tick; `None` if it does not answer, is no longer the
+/// feed the archive began with, or says it has prices of a time to come.
+fn published(env: &Env, src: &SourceClient) -> Option<u64> {
+    let s = env.storage().instance();
+    let base: Asset = s.get(&DataKey::Base)?;
+    let resolution: u32 = s.get(&DataKey::Resolution)?;
+    let decimals: u32 = s.get(&DataKey::Decimals)?;
+    let same = src.try_base().ok()?.ok()? == base
+        && src.try_resolution().ok()?.ok()? == resolution
+        && src.try_decimals().ok()?.ok()? == decimals;
+    if !same {
+        return None;
+    }
+    let latest = src.try_last_timestamp().ok()?.ok()?;
+    (latest <= env.ledger().timestamp()).then_some(latest)
 }
 
 fn read_source(env: &Env) -> Address {
@@ -375,11 +431,15 @@ fn archived(env: &Env, asset: &Asset, t: u64, res: u64) -> Option<PriceData> {
     })
 }
 
-/// The source's price for exactly tick `t`. A failing call (for example an
-/// asset the source does not list) counts as no price.
-fn from_source(src: &SourceClient, asset: &Asset, t: u64) -> Option<PriceData> {
-    let pd = src.try_price(asset, &t).ok()?.ok()??;
-    (pd.timestamp == t && pd.price > 0).then_some(pd)
+/// The source's answer for exactly its tick `end`: a price, or none. `None`
+/// if the call failed.
+fn ask(src: &SourceClient, asset: &Asset, end: u64) -> Option<Option<i128>> {
+    let answer = src.try_price(asset, &end).ok()?.ok()?;
+    Some(
+        answer
+            .filter(|pd| pd.timestamp == end && pd.price > 0)
+            .map(|pd| pd.price),
+    )
 }
 
 #[cfg(test)]

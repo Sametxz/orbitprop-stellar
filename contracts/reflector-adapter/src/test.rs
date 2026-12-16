@@ -14,10 +14,31 @@ use venue::{
 const RES: u64 = 300;
 /// A tick time, aligned to the resolution.
 const T0: u64 = 1_800_000_000 - 1_800_000_000 % RES;
+/// As in config/products.toml: a price is final a minute after its window.
+const LAG: u64 = RES + 60;
 const TOKEN: i128 = 10_000_000;
 const PX: i128 = 100_000 * 100_000_000_000_000; // 100,000 at 14 decimals
 
-// ---- A Reflector-like source: floors off-tick times, publishes late, forgets old ticks ----
+// ---- A Reflector-like source: a tick's price averages the window that ends with it; it
+// floors off-tick times, publishes late, forgets old ticks, and can break in several ways ----
+
+/// What is wrong with the source.
+#[contracttype]
+#[derive(Clone, Copy, PartialEq)]
+#[repr(u32)]
+pub enum Fault {
+    None = 0,
+    /// `price` fails for every asset.
+    Prices = 1,
+    /// `price` fails for ETH only.
+    OneAsset = 2,
+    /// `last_timestamp` fails.
+    Clock = 3,
+    /// Its prices have other decimals than before.
+    Decimals = 4,
+    /// It says it has published ticks that are still to come.
+    Future = 5,
+}
 
 #[contracttype]
 #[derive(Clone)]
@@ -25,6 +46,12 @@ enum MockKey {
     Price(Asset, u64),
     ForgetBefore,
     Published,
+    Fault,
+}
+
+fn fault(env: &Env) -> Fault {
+    let f = env.storage().instance().get(&MockKey::Fault);
+    f.unwrap_or(Fault::None)
 }
 
 #[contract]
@@ -40,8 +67,15 @@ impl MockSource {
         RES as u32
     }
 
-    pub fn decimals(_env: Env) -> u32 {
+    pub fn decimals(env: Env) -> u32 {
+        if fault(&env) == Fault::Decimals {
+            return 7;
+        }
         14
+    }
+
+    pub fn break_it(env: Env, how: Fault) {
+        env.storage().instance().set(&MockKey::Fault, &how);
     }
 
     pub fn set(env: Env, asset: Asset, t: u64, price: i128) {
@@ -56,10 +90,15 @@ impl MockSource {
     }
 
     pub fn last_timestamp(env: Env) -> u64 {
-        env.storage()
-            .instance()
-            .get(&MockKey::Published)
-            .unwrap_or(0)
+        match fault(&env) {
+            Fault::Clock => panic!(),
+            Fault::Future => env.ledger().timestamp() + 1_000 * RES,
+            _ => env
+                .storage()
+                .instance()
+                .get(&MockKey::Published)
+                .unwrap_or(0),
+        }
     }
 
     /// Drop every tick before `t`, like Reflector's limited history.
@@ -69,13 +108,22 @@ impl MockSource {
 
     /// Answers any time with the tick it falls in, as Reflector does.
     pub fn price(env: Env, asset: Asset, timestamp: u64) -> Option<PriceData> {
+        let broken = fault(&env);
+        if broken == Fault::Prices || (broken == Fault::OneAsset && asset == eth()) {
+            panic!();
+        }
         let t = timestamp - timestamp % RES;
         let cut: u64 = env
             .storage()
             .instance()
             .get(&MockKey::ForgetBefore)
             .unwrap_or(0);
-        if t < cut || t > Self::last_timestamp(env.clone()) {
+        let published: u64 = env
+            .storage()
+            .instance()
+            .get(&MockKey::Published)
+            .unwrap_or(0);
+        if t < cut || t > published {
             return None;
         }
         let price = env.storage().persistent().get(&MockKey::Price(asset, t))?;
@@ -104,32 +152,56 @@ fn tick(k: u64) -> u64 {
     T0 + k * RES
 }
 
+/// The average price of window `k`, `[tick(k), tick(k + 1))`.
 fn px(k: u64) -> i128 {
     PX + i128::from(k as u32) * 7 * 100_000_000_000_000
 }
 
 impl Setup {
-    /// Source with BTC prices for ticks 1..n (tick k at T0 + k * RES), all
-    /// published; the adapter is created when the source has published tick 0,
-    /// so its archive starts at tick 1. ETH is archived too but has no prices.
+    /// Source with BTC prices for windows 1..n, all published; the adapter is
+    /// created when the source has published window 0, so its archive starts
+    /// with window 1. ETH is archived too but has no prices.
     fn new(n: u64) -> Self {
         let env = Env::default();
         env.mock_all_auths();
         env.cost_estimate().budget().reset_unlimited();
-        env.ledger().set_timestamp(T0);
+        env.ledger().set_timestamp(tick(1));
         let source = env.register(MockSource, ());
         let src = MockSourceClient::new(&env, &source);
-        for k in 1..n {
-            src.set(&btc(), &tick(k), &px(k));
-        }
-        src.publish_until(&T0);
+        src.publish_until(&tick(1));
         let adapter = env.register(ReflectorAdapter, (source.clone(), vec![&env, btc(), eth()]));
-        src.publish_until(&tick(n - 1));
-        Setup {
+        let s = Setup {
             env,
             source,
             adapter,
+        };
+        for k in 1..n {
+            s.set(k, px(k));
         }
+        s.publish(n - 1);
+        s
+    }
+
+    /// The source's BTC price for window `k`, which it publishes as the window ends.
+    fn set(&self, k: u64, price: i128) {
+        self.src().set(&btc(), &tick(k + 1), &price);
+    }
+
+    /// The source has published window `k` and no later one; it is at least that late.
+    fn publish(&self, k: u64) {
+        self.src().publish_until(&tick(k + 1));
+        if self.env.ledger().timestamp() < tick(k + 1) {
+            self.at(tick(k + 1));
+        }
+    }
+
+    /// The source has dropped every window before `k`.
+    fn forget_before(&self, k: u64) {
+        self.src().forget_before(&tick(k + 1));
+    }
+
+    fn at(&self, t: u64) {
+        self.env.ledger().set_timestamp(t);
     }
 
     fn adapter(&self) -> ReflectorAdapterClient<'_> {
@@ -154,7 +226,7 @@ fn reads_come_only_from_the_archive_up_to_its_head() {
     assert_eq!(a.decimals(), 14);
     assert_eq!(a.source(), s.source);
     assert_eq!(a.assets(), vec![&s.env, btc(), eth()]);
-    assert_eq!(a.last_timestamp(), T0, "starts at the source's latest tick");
+    assert_eq!(a.last_timestamp(), T0, "the source's latest window");
     // The source has tick 3, but it is not archived yet: no price, and
     // prices_range stops at the head.
     assert_eq!(a.price(&btc(), &tick(3)), None);
@@ -194,7 +266,7 @@ fn the_latest_prices_come_newest_first_without_gaps() {
     assert_eq!(a.prices(&btc(), &5), None);
 
     // Tick 2 is missing at the source: a gap.
-    s.src().set(&btc(), &tick(2), &0);
+    s.set(2, 0);
     a.record(&4);
     let times = |n: u32| -> std::vec::Vec<u64> {
         let got = a.prices(&btc(), &n).unwrap();
@@ -244,7 +316,7 @@ fn record_is_in_order_capped_and_stops_at_what_the_source_published() {
     assert_eq!(v.len(), MAX_RANGE);
     assert_eq!(v.get(31).unwrap().unwrap().price, px(32));
     // A later change at the source does not change an archived price.
-    s.src().set(&btc(), &tick(5), &1);
+    s.set(5, 1);
     assert_eq!(a.price(&btc(), &tick(5)).unwrap().price, px(5));
 }
 
@@ -253,22 +325,101 @@ fn a_late_tick_waits_and_a_dropped_tick_is_a_gap_for_everyone() {
     let s = Setup::new(10);
     let a = s.adapter();
     // The source has published only up to tick 3: tick 4 waits, it is not a gap.
-    s.src().publish_until(&tick(3));
+    s.publish(3);
     assert_eq!(a.record(&10), 3);
     assert_eq!(a.last_timestamp(), tick(3));
-    s.src().publish_until(&tick(6));
+    s.publish(6);
     assert_eq!(a.record(&10), 3);
     assert_eq!(a.price(&btc(), &tick(4)).unwrap().price, px(4));
     // Ticks 7..9 are dropped by the source before anyone archived them:
     // they become gaps, the same for every later reader.
-    s.src().publish_until(&tick(9));
-    s.src().forget_before(&tick(8));
+    s.publish(9);
+    s.forget_before(8);
     assert_eq!(a.record(&10), 3);
     assert_eq!(a.price(&btc(), &tick(7)), None);
     assert_eq!(a.price(&btc(), &tick(8)).unwrap().price, px(8));
     let v = a.prices_range(&btc(), &tick(6), &4);
     assert_eq!(v.len(), 4);
     assert!(v.get(0).unwrap().is_some() && v.get(1).unwrap().is_none());
+}
+
+/// The feed's price of a tick averages the trades of the window that ends with
+/// it. It is served under the tick at which that window began.
+#[test]
+fn a_price_is_served_at_the_start_of_the_window_it_averages() {
+    let s = Setup::new(10);
+    s.record_all();
+    let a = s.adapter();
+    let between_4_and_5 = s.src().price(&btc(), &tick(5)).unwrap().price;
+    assert_eq!(a.price(&btc(), &tick(4)).unwrap().price, between_4_and_5);
+    assert_eq!(s.src().last_timestamp(), tick(10));
+    assert_eq!(a.last_timestamp(), tick(9));
+}
+
+/// A feed that fails makes no gaps: the archive waits, and goes on where it
+/// was once the feed is back.
+#[test]
+fn a_feed_that_fails_is_waited_for() {
+    for how in [Fault::Prices, Fault::Clock, Fault::Decimals, Fault::Future] {
+        let s = Setup::new(10);
+        let a = s.adapter();
+        assert_eq!(a.record(&4), 4);
+        s.src().break_it(&how);
+        assert_eq!(a.record(&10), 0);
+        // Until just before the next tick is given up.
+        s.at(tick(6) + GIVE_UP_SECS - 1);
+        assert_eq!(a.record(&10), 0);
+        assert_eq!(a.last_timestamp(), tick(4));
+        s.src().break_it(&Fault::None);
+        assert_eq!(a.record(&10), 5);
+        for k in 1..10 {
+            assert_eq!(a.price(&btc(), &tick(k)).unwrap().price, px(k));
+        }
+    }
+}
+
+/// One asset whose price cannot be read is a gap of that asset; it holds up
+/// no other.
+#[test]
+fn one_asset_that_fails_holds_up_no_other() {
+    let s = Setup::new(10);
+    let a = s.adapter();
+    s.src().set(&eth(), &tick(4), &px(3));
+    s.src().set(&eth(), &tick(5), &px(4));
+    assert_eq!(a.record(&3), 3);
+    s.src().break_it(&Fault::OneAsset);
+    assert_eq!(a.record(&10), 6);
+    assert_eq!(a.price(&eth(), &tick(3)).unwrap().price, px(3));
+    assert_eq!(a.price(&eth(), &tick(4)), None);
+    assert_eq!(a.price(&btc(), &tick(9)).unwrap().price, px(9));
+}
+
+/// If a feed never comes back, the archive goes on without it after a while,
+/// tick by tick, with gaps. Nothing it has is asked for or changed any more.
+#[test]
+fn a_feed_that_is_gone_for_good_does_not_stop_the_archive() {
+    for how in [Fault::Prices, Fault::Clock, Fault::Decimals, Fault::Future] {
+        let s = Setup::new(10);
+        let a = s.adapter();
+        assert_eq!(a.record(&4), 4);
+        s.src().break_it(&how);
+        s.at(tick(6) + GIVE_UP_SECS);
+        assert_eq!(a.record(&10), 1, "tick 5, whose window ended at tick 6");
+        assert_eq!(a.price(&btc(), &tick(5)), None);
+        assert_eq!(a.record(&10), 0);
+        s.at(tick(1_000) + GIVE_UP_SECS);
+        while a.record(&MAX_RECORD_TICKS) > 0 {}
+        assert_eq!(a.last_timestamp(), tick(999));
+        assert_eq!(a.price(&btc(), &tick(4)).unwrap().price, px(4));
+    }
+    // A keeper that was away as long finds gaps too, and then today's prices.
+    let s = Setup::new(1_000);
+    let a = s.adapter();
+    s.at(tick(901) + GIVE_UP_SECS);
+    while a.record(&MAX_RECORD_TICKS) > 0 {}
+    assert_eq!(a.last_timestamp(), tick(999));
+    assert_eq!(a.price(&btc(), &tick(900)), None);
+    assert_eq!(a.price(&btc(), &tick(901)).unwrap().price, px(901));
 }
 
 #[test]
@@ -287,14 +438,23 @@ fn constructor_checks_its_assets() {
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.register(ReflectorAdapter, (source.clone(), many.clone()));
     }))
-    .is_err()); // A feed that has published nothing would start the archive at time 0.
-    let one = vec![&env, btc()];
-    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        env.register(ReflectorAdapter, (source.clone(), one.clone()));
-    }))
     .is_err());
-    MockSourceClient::new(&env, &source).publish_until(&T0);
-    env.register(ReflectorAdapter, (source.clone(), one));
+    let one = vec![&env, btc()];
+    let refused = |why: &str| {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            env.register(ReflectorAdapter, (source.clone(), one.clone()));
+        }));
+        assert!(r.is_err(), "{why}");
+    };
+    let src = MockSourceClient::new(&env, &source);
+    env.ledger().set_timestamp(T0);
+    refused("a feed that has published nothing: the archive would start at time 0");
+    src.publish_until(&tick(1));
+    refused("a feed that has published a time to come");
+    src.publish_until(&T0);
+    let adapter = env.register(ReflectorAdapter, (source.clone(), one.clone()));
+    let a = ReflectorAdapterClient::new(&env, &adapter);
+    assert_eq!(a.last_timestamp(), T0 - RES);
 }
 
 // ---- The venue priced through the adapter ----
@@ -321,20 +481,21 @@ fn open(s: &Setup, venue: &Address, owner: &Address) -> u64 {
         &s.adapter,
         &markets,
         &limits,
-        &120,
+        &LAG,
     )
 }
 
-/// Open an account at tick 0, buy at tick 1 with a take profit that tick 20
-/// reaches; the source has every tick up to 40. `settle` publishes, archives
-/// and advances in its own order; returns the account afterwards.
+/// Open an account during window 1, buy at window 2 with a take profit that
+/// window 20 reaches; the source will have every window up to 40. `settle`
+/// publishes, archives and advances in its own order; returns the account
+/// afterwards.
 fn scenario(settle: impl Fn(&Setup, &VenueClient, u64)) -> venue::AccountState {
     let s = Setup::new(41);
-    s.src().publish_until(&T0);
+    s.publish(0);
     let venue = s.env.register(Venue, ());
     let v = VenueClient::new(&s.env, &venue);
     let owner = Address::generate(&s.env);
-    s.env.ledger().set_timestamp(T0 + 200);
+    s.at(tick(1) + 200);
     let id = open(&s, &venue, &owner);
     let buy = OrderReq::Open(OpenReq {
         market: 0,
@@ -354,28 +515,28 @@ fn scenario(settle: impl Fn(&Setup, &VenueClient, u64)) -> venue::AccountState {
 
 #[test]
 fn venue_outcome_does_not_depend_on_when_the_feed_publishes_or_is_archived() {
-    let end = T0 + 30 * RES + 120;
+    let end = tick(30) + LAG;
     // On time: the source publishes every tick, the keeper archives, one advance.
     let on_time = scenario(|s, v, id| {
-        s.src().publish_until(&tick(30));
+        s.publish(30);
         s.record_all();
-        s.env.ledger().set_timestamp(end);
+        s.at(end);
         assert!(!v.advance(&id, &u64::MAX).more);
     });
     assert_eq!(on_time.cursor, tick(30));
     assert!(on_time.positions.is_empty(), "the take profit closed it");
-    let gross = 400 * TOKEN * (px(20) - px(1)) / px(1);
+    let gross = 400 * TOKEN * (px(20) - px(2)) / px(2);
     assert!(on_time.balance > 1_000 * TOKEN && on_time.balance < 1_000 * TOKEN + gross);
 
     // Late: the source publishes ticks long after the finality lag, and
     // callers advance in between. They are held at the archive's head
     // instead of skipping unpublished ticks.
     let late = scenario(|s, v, id| {
-        s.env.ledger().set_timestamp(end);
+        s.at(end);
         for k in [2, 9, 15, 30] {
             v.advance(&id, &u64::MAX);
-            assert!(v.state(&id).cursor <= s.adapter().last_timestamp());
-            s.src().publish_until(&tick(k));
+            assert!(v.state(&id).cursor <= s.adapter().last_timestamp().max(tick(1)));
+            s.publish(k);
             s.record_all();
         }
         v.advance(&id, &u64::MAX);
@@ -384,10 +545,10 @@ fn venue_outcome_does_not_depend_on_when_the_feed_publishes_or_is_archived() {
 
     // Archived on time, then the source forgot everything: nothing changes.
     let forgotten = scenario(|s, v, id| {
-        s.src().publish_until(&tick(30));
+        s.publish(30);
         s.record_all();
-        s.src().forget_before(&tick(10_000));
-        s.env.ledger().set_timestamp(end);
+        s.forget_before(10_000);
+        s.at(end);
         v.advance(&id, &u64::MAX);
     });
     assert_eq!(forgotten, on_time);
@@ -401,12 +562,12 @@ fn venue_outcome_does_not_depend_on_when_the_feed_publishes_or_is_archived() {
 /// misses. Returns both accounts at the end.
 fn crash(keeper_down: bool) -> (venue::AccountState, venue::AccountState) {
     let s = Setup::new(41);
-    s.src().set(&btc(), &tick(10), &(px(10) * 90 / 100));
-    s.src().publish_until(&T0);
+    s.set(10, px(10) * 90 / 100);
+    s.publish(0);
     let venue = s.env.register(Venue, ());
     let v = VenueClient::new(&s.env, &venue);
     let (oa, ob) = (Address::generate(&s.env), Address::generate(&s.env));
-    s.env.ledger().set_timestamp(T0 + 200);
+    s.at(tick(1) + 200);
     let (a, b) = (open(&s, &venue, &oa), open(&s, &venue, &ob));
     let buy = OrderReq::Open(OpenReq {
         market: 0,
@@ -415,18 +576,18 @@ fn crash(keeper_down: bool) -> (venue::AccountState, venue::AccountState) {
     });
     v.place(&oa, &a, &buy);
     v.place(&ob, &b, &buy);
-    s.src().publish_until(&tick(10));
+    s.publish(10);
     assert_eq!(s.adapter().record(&9), 9);
     if !keeper_down {
         s.record_all();
     }
-    s.env.ledger().set_timestamp(tick(10) + 120);
+    s.at(tick(10) + LAG);
     v.advance(&a, &u64::MAX);
     assert!(v.state(&a).cursor <= s.adapter().last_timestamp());
     // The source moves on and forgets tick 10; the keeper comes back.
-    s.src().publish_until(&tick(40));
-    s.src().forget_before(&tick(11));
-    s.env.ledger().set_timestamp(tick(40) + 120);
+    s.publish(40);
+    s.forget_before(11);
+    s.at(tick(40) + LAG);
     s.record_all();
     assert_eq!(s.adapter().last_timestamp(), tick(40));
     assert_eq!(s.adapter().price(&btc(), &tick(10)).is_none(), keeper_down);
@@ -449,6 +610,81 @@ fn an_archive_hole_is_the_same_for_every_account() {
     assert_eq!(a.status, venue::Status::Halted);
 }
 
+/// On a random walk, a bot that sees only past trades must not make money.
+/// It looks at the last trade seconds before a tick, and buys or sells if that
+/// is well away from the average of the window that is about to end.
+#[test]
+fn past_trades_do_not_tell_the_fill_price() {
+    const LAST: u64 = 288; // a day
+    let (mut seed, mut last) = (1u64, PX);
+    // One trade a minute, up to 0.15 % from the last one.
+    let trades: std::vec::Vec<i128> = (0..(LAST + 4) * 5)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            last += last * (i128::from(seed % 301) - 150) / 100_000;
+            last
+        })
+        .collect();
+    let average = |k: u64| trades[k as usize * 5..][..5].iter().sum::<i128>() / 5;
+
+    let s = Setup::new(1);
+    let owner = Address::generate(&s.env);
+    let venue = s.env.register(Venue, ());
+    let v = VenueClient::new(&s.env, &venue);
+    let account = open(&s, &venue, &owner);
+    let publish = |k: u64| {
+        s.set(k, average(k));
+        s.publish(k);
+        s.record_all();
+    };
+    // Order ids run 1, 2, ...; a position has the id of its order.
+    let mut orders = 0u32;
+    let mut held: Option<(u32, u64)> = None;
+    for k in 2..=LAST {
+        s.at(tick(k) - 5);
+        publish(k - 2);
+        // A position can be closed once its fill is final.
+        if let Some((position, from)) = held {
+            if tick(from) + LAG <= tick(k) - 5 {
+                v.place(&owner, &account, &OrderReq::Close(position));
+                orders += 1;
+                held = None;
+            }
+            continue;
+        }
+        let (now, known) = (trades[k as usize * 5 - 1], average(k - 1));
+        let ahead = (now - known) * 10_000 / known;
+        if k + 4 < LAST && ahead.abs() >= 15 {
+            let side = if ahead > 0 { Side::Long } else { Side::Short };
+            let notional = 300 * TOKEN;
+            let req = OpenReq {
+                market: 0,
+                side,
+                notional,
+            };
+            v.place(&owner, &account, &OrderReq::Open(req));
+            orders += 1;
+            held = Some((orders, k));
+        }
+    }
+    for k in LAST - 1..=LAST + 2 {
+        publish(k);
+    }
+    s.at(tick(LAST + 2) + LAG);
+    while v.advance(&account, &u64::MAX).more {}
+    let st = v.state(&account);
+    assert_eq!((st.positions.len(), st.orders.len()), (0, 0));
+    assert!(orders > 40, "{orders} orders");
+    let made = st.balance - 1_000 * TOKEN;
+    assert!(
+        made <= 0,
+        "{made} of {} in a day, from past trades alone",
+        1_000 * TOKEN
+    );
+}
+
 fn release_wasm(name: &str) -> std::vec::Vec<u8> {
     let file = std::format!(
         "{}/../../target/wasm32v1-none/release/{name}.wasm",
@@ -466,7 +702,7 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
     let env = Env::default();
     env.mock_all_auths();
     env.cost_estimate().budget().reset_unlimited();
-    env.ledger().set_timestamp(T0);
+    env.ledger().set_timestamp(tick(1));
     let xlm = Asset::Other(symbol_short!("XLM"));
     let assets = vec![&env, btc(), eth(), xlm.clone()];
     let source = env.register(MockSource, ());
@@ -477,13 +713,14 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
             src.set(&a, &tick(k), &px(k % 3));
         }
     }
-    src.publish_until(&T0);
+    src.publish_until(&tick(1));
     let adapter = env.register(
         release_wasm("reflector_adapter").as_slice(),
         (source.clone(), assets.clone()),
     );
     let a = ReflectorAdapterClient::new(&env, &adapter);
     src.publish_until(&tick(n));
+    env.ledger().set_timestamp(tick(n));
 
     env.cost_estimate().budget().reset_unlimited();
     assert_eq!(a.record(&MAX_RECORD_TICKS), MAX_RECORD_TICKS);
@@ -495,7 +732,7 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
     let venue = env.register(release_wasm("venue").as_slice(), ());
     let v = VenueClient::new(&env, &venue);
     let owner = Address::generate(&env);
-    env.ledger().set_timestamp(T0 + 200);
+    env.ledger().set_timestamp(tick(1) + 200);
     let markets = vec![
         &env,
         MarketSpec {
@@ -525,7 +762,7 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
         &adapter,
         &markets,
         &limits,
-        &120,
+        &LAG,
     );
     for i in 0..5u32 {
         v.place(
@@ -538,7 +775,7 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
             }),
         );
     }
-    env.ledger().set_timestamp(tick(1) + 200);
+    env.ledger().set_timestamp(tick(2) + LAG);
     v.advance(&id, &u64::MAX);
     for k in 0..5u32 {
         let p = v.state(&id).positions.get(k).unwrap();
@@ -561,7 +798,7 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
     }
     let st = v.state(&id);
     assert_eq!((st.positions.len(), st.orders.len()), (5, 5));
-    env.ledger().set_timestamp(tick(n) + 200);
+    env.ledger().set_timestamp(tick(n - 1) + LAG);
     env.cost_estimate().budget().reset_unlimited();
     let r = v.advance(&id, &u64::MAX);
     let cpu = env.cost_estimate().budget().cpu_instruction_cost();
