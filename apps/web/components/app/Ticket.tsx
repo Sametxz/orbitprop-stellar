@@ -1,13 +1,13 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Side, type Brackets, type Placed } from "@orbitprop/sdk";
-import { findOrder, isOver, type Entry } from "@/lib/flow";
+import { entryOf, findOrder, isOver, type Entry } from "@/lib/flow";
 import { assetLabel, price, signed, tokens, typed, units } from "@/lib/format";
 import { checkOrder, roomFor, type Draft, type Kind } from "@/lib/order";
-import { breaches, breachesWith, share } from "@/lib/risk";
+import { breaches, breachesWith, endsBeforeStop, share } from "@/lib/risk";
 import { setExits, type Suggest } from "./Positions";
-import { Inline, Spinner } from "./Status";
+import { Button, Inline, Spinner } from "./Status";
 import { signedPercent } from "./Strip";
 import type { Account, AccountLive, AccountSetup } from "./useAccount";
 import { latest } from "./useFlows";
@@ -23,6 +23,8 @@ interface Pending {
   ask: Entry;
   exits: Brackets;
   names: string;
+  /** The market it is for, which may no longer be the one in the form. */
+  asset: string;
 }
 
 /**
@@ -47,14 +49,18 @@ export function Ticket(props: {
   const s = live.view.state;
   const account = live.challenge.account;
   const [pending, setPending] = useState<Pending>();
+  /** The form as it was when the outcome of an order first stood under it. */
+  const [told, setTold] = useState<{ flow: number; draft: Draft }>();
 
   const spec = info.markets[market]!;
   const name = assetLabel(spec.asset);
   // Without every price the equity is not known: nothing is made up for it.
   const { equity, used_margin: inUse } = live.view;
   const { free, most } = roomFor(market, info, s, equity ?? 0n, inUse);
-  const c = checkOrder(draft, { decimals, leverage: spec.leverage, feePpm: info.limits.fee_ppm, last, free });
-  const full = s.positions.length >= info.limits.max_positions;
+  const c = checkOrder(draft, { decimals, leverage: spec.leverage, feePpm: info.limits.fee_ppm, last, free: equity === null ? undefined : free });
+  // An entry that waits holds its place already.
+  const waiting = s.orders.filter((o) => entryOf(o.req)).length;
+  const full = s.positions.length + waiting >= info.limits.max_positions;
   const tight = !c.problems.size && c.notional !== undefined && c.notional > most;
   const floor = floors.daily > floors.maxLoss ? floors.daily : floors.maxLoss;
   const room = equity === null ? undefined : equity - floor;
@@ -66,8 +72,21 @@ export function Ticket(props: {
   const sized = c.notional !== undefined && !c.problems.size;
   const order = sized ? { market, side, notional: c.notional!, fee: c.fee } : undefined;
   const mark = live.marks.get(market) ?? last;
-  const ends = equity === null ? {} : order ? breachesWith(order, at, s.positions, mark, equity, floors) : breaches(market, s.positions, mark, equity, floors);
-  const limit = (v: bigint | undefined) => (v === undefined || mark === undefined ? "–" : <>{px(v)} <span>{signedPercent(share(v - mark, mark), 1)}</span></>);
+  const ends: ReturnType<typeof breachesWith> =
+    equity === null ? {} : order ? breachesWith(order, at, s.positions, mark, equity, floors) : breaches(market, s.positions, mark, equity, floors);
+  // A waiting order may still find the account in a better state.
+  const doomed = !!ends.fatal && kind === "market";
+  const limit = (key: "daily" | "maxLoss") => {
+    const v = ends[key];
+    if (mark === undefined || equity === null || (!order && !s.positions.some((p) => p.market === market))) return "–";
+    if (v === undefined) return "out of reach";
+    if (order && v === at) return <b className="down">its own fill</b>;
+    return (
+      <>
+        {px(v)} <span>{signedPercent(share(v - mark, mark), 1)}</span>
+      </>
+    );
+  };
   const result = (v: bigint | undefined) =>
     v === undefined ? "–" : <>{signed(v - 2n * c.fee)} <span>{signedPercent(share(v - 2n * c.fee, info.limits.start))} of the account</span></>;
 
@@ -77,18 +96,21 @@ export function Ticket(props: {
   const unset =
     pending && there && !s.orders.some((o) => o.req.tag === "Brackets" && o.req.values[0].position === entry) ? { ...pending, order: entry } : undefined;
   const sendExits = async (p: Pending & { order: number }) => {
-    const sent = await a.send({ kind: "exits", position: p.order }, `${p.names} for ${name}`, () => setExits(a, account, p.order, p.exits));
+    const sent = await a.send({ kind: "exits", position: p.order }, `${p.names} for ${p.asset}`, () => setExits(a, account, p.order, p.exits));
     setPending(sent === "landed" ? undefined : p);
   };
 
+  const typedNow = useRef(draft);
+  typedNow.current = draft;
   async function place() {
     if (!c.ok) return;
+    const asked = draft;
     const venue = a.trader!;
     const o = { market, side, notional: c.notional! };
     const ask: Entry = { kind: "open", type: kind, ...o };
     const wanted: Brackets = { stopLoss: c.stopLoss, takeProfit: c.takeProfit };
     const names = [c.stopLoss && "Stop loss", c.takeProfit && "take profit"].filter(Boolean).join(" and ").replace(/^t/, "T");
-    const next: Pending = { nextId: s.next_id, ask, exits: wanted, names };
+    const next: Pending = { nextId: s.next_id, ask, exits: wanted, names, asset: name };
     let placed: Placed | undefined;
     const title = `${side === Side.Long ? "Buy" : "Sell"} ${name}, ${tokens(o.notional)} USD${kind === "market" ? "" : `, ${kind} at ${px(c.level!)}`}`;
     setPending(undefined);
@@ -102,8 +124,11 @@ export function Ticket(props: {
       return { order: placed.order, from: placed.activeFrom };
     });
     if (sent === "refused") return;
-    // It landed, or still may: it must not be sent twice.
-    onDraft({ size: "", trigger: "", stopLoss: "", takeProfit: "" });
+    // It landed, or still may: it must not be sent twice. What was typed meanwhile is another order.
+    if (typedNow.current === asked) {
+      onDraft({ size: "", trigger: "", stopLoss: "", takeProfit: "" });
+      setTold(undefined);
+    }
     if (!names) return;
     const known = placed && placed.order ? { ...next, order: placed.order } : undefined;
     // Without an order id yet, or with a wallet that opens a window per click, its exits are offered above the form.
@@ -113,6 +138,9 @@ export function Ticket(props: {
 
   const flow = latest(a.flows, "open");
   const sending = flow !== undefined && !isOver(flow) && flow.phase !== "waiting";
+  // What came of the last order makes room for the form's own hints once the next one is being written.
+  if (flow && isOver(flow) && told?.flow !== flow.id) setTold({ flow: flow.id, draft });
+  const shown = flow && (!isOver(flow) || told?.flow !== flow.id || told.draft === draft) ? flow : undefined;
   return (
     <form
       className="ticket"
@@ -124,13 +152,15 @@ export function Ticket(props: {
       <h2 className="sr">New order</h2>
       {unset && (
         <div className="unset" role="status">
-          <p>The order has no {unset.names.toLowerCase()} yet.</p>
-          <button type="button" className="btn" disabled={a.locked} onClick={() => void sendExits(unset)}>
+          <p>
+            The {unset.asset} order has no {unset.names.toLowerCase()} yet.
+          </p>
+          <Button className="btn" off={a.locked} onClick={() => void sendExits(unset)}>
             Set the {unset.names.toLowerCase()}
-          </button>
-          <button type="button" className="link" disabled={a.locked} onClick={() => setPending(undefined)}>
+          </Button>
+          <Button className="link" off={a.locked} onClick={() => setPending(undefined)}>
             Leave it without
-          </button>
+          </Button>
         </div>
       )}
       <fieldset className="sides">
@@ -170,14 +200,14 @@ export function Ticket(props: {
       <NumberField label="Size, USD" value={size} placeholder="0" problem={c.problems.size} onChange={(v) => onDraft({ size: v })}>
         <span className="units">{c.notional !== undefined && at ? `≈ ${units(c.notional, at, decimals)} ${name}` : name}</span>
       </NumberField>
-      <div className="quick" role="group" aria-label={`Part of the largest order that fits, ${tokens(most, 0)} USD`}>
+      <div className="quick" role="group" aria-label="Part of the largest order that fits">
         {FRACTIONS.map((f) => (
           <button key={f} type="button" disabled={most === 0n} onClick={() => onDraft({ size: tokens((most * BigInt(f)) / 100n, f === 100 ? 0 : 2).replaceAll(",", "") })}>
             {f === 100 ? "Max" : `${f}%`}
           </button>
         ))}
         <p className="soft">
-          of the largest order that fits, {tokens(most, 0)} USD at 1:{spec.leverage}
+          of the largest order that fits{equity !== null && `, ${tokens(most, 0)} USD`} at 1:{spec.leverage}
         </p>
       </div>
       <div className="pair-fields">
@@ -210,47 +240,66 @@ export function Ticket(props: {
         </div>
         <div>
           <dt>Daily limit hit at</dt>
-          <dd>{limit(ends.daily)}</dd>
+          <dd>{limit("daily")}</dd>
         </div>
         <div>
           <dt>Max loss hit at</dt>
-          <dd>{limit(ends.maxLoss)}</dd>
+          <dd>{limit("maxLoss")}</dd>
         </div>
       </dl>
-      {room !== undefined && c.risk !== undefined && c.risk + 2n * c.fee >= room && (
-        <p className="problem">The challenge would end before this stop loss: only {tokens(room > 0n ? room : 0n)} USD is left above the loss floor.</p>
-      )}
-      <button type="submit" className={side === Side.Long ? "btn buy" : "btn sell"} disabled={a.locked || full || equity === null || !c.ok} aria-busy={sending || undefined}>
-        {sending ? (
-          <>
-            <Spinner /> Submitting…
-          </>
-        ) : (
-          <>
-            {side === Side.Long ? "Buy" : "Sell"} {name}
-            {kind === "market" ? "" : ` at ${kind}`}
-          </>
-        )}
-      </button>
-      {flow && <Inline f={flow} a={a} />}
-      {(!flow || equity === null || full) && (
-        <p className="small soft">
-          {equity === null
-            ? "A price is missing, so the account’s equity is not known. You can order again once it is there."
-            : full
-              ? `All ${info.limits.max_positions} positions are in use.`
-              : kind === "market"
-                ? "Fills at the next price, not at the one on screen."
-                : kind === "limit"
-                  ? "Fills at exactly your price, once the market reaches it."
-                  : "Fills at the first price at or past yours."}
+      {ends.fatal ? (
+        <p className="problem">
+          This order would end the challenge as it fills: its fee of {tokens(c.fee, 4)} USD takes the equity below{" "}
+          {ends.fatal === "daily" ? "today’s loss limit" : "the max-loss floor"}.
         </p>
+      ) : (
+        room !== undefined &&
+        order &&
+        c.risk !== undefined &&
+        endsBeforeStop(c.stopLoss!, order, at, s.positions, mark, equity!, floors) && (
+          <p className="problem">The challenge would end before this stop loss: only {tokens(room > 0n ? room : 0n)} USD is left above the loss floor.</p>
+        )
       )}
+      {/* Stays in view with what it brings about, however little of the form does. */}
+      <div className="send">
+        <Button type="submit" className={side === Side.Long ? "btn buy" : "btn sell"} off={a.locked || full || equity === null || !c.ok || doomed} aria-busy={sending || undefined}>
+          {sending ? (
+            <>
+              <Spinner /> Submitting…
+            </>
+          ) : (
+            <>
+              {side === Side.Long ? "Buy" : "Sell"} {name}
+              {kind === "market" ? "" : ` at ${kind}`}
+            </>
+          )}
+        </Button>
+        {shown && <Inline f={shown} a={a} />}
+        {(!shown || equity === null || full) && (
+          <p className="small soft">
+            {equity === null
+              ? "A price is missing, so the account’s equity is not known. You can order again once it is there."
+              : full
+                ? waiting
+                  ? `Open positions and orders waiting to open one come to ${info.limits.max_positions}, the most this plan allows.`
+                  : `All ${info.limits.max_positions} positions are in use.`
+                : kind === "market"
+                  ? "Fills at the next price, not at the one on screen."
+                  : kind === "limit"
+                    ? "Fills at exactly your price, once the market reaches it."
+                    : "Fills at the first price at or past yours."}
+          </p>
+        )}
+      </div>
       {tight && (
         <p className="small soft">Above {tokens(most, 0)} it may be cancelled: prices can move before it fills, and waiting orders need margin too.</p>
       )}
-      {a.separate && (stopLoss || takeProfit) && (
-        <p className="small soft">Your wallet signs in its own window, so the stop loss and take profit take a second click.</p>
+      {(stopLoss || takeProfit) && (
+        <p className="small soft">
+          {a.separate
+            ? "Your wallet signs in its own window, so the stop loss and take profit take a second click."
+            : `The stop loss and take profit follow in a second transaction, right after the order${a.asks("open") ? ": your wallet asks twice" : ""}.`}
+        </p>
       )}
     </form>
   );

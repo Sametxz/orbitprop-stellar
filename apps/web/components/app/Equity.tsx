@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { equityCurve, priceHistory, type AccountHistory, type Marks } from "@orbitprop/sdk";
+import { equityCurve, openBefore, priceHistory, type Marks } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { dateTime, tokens } from "@/lib/format";
 import type { Standing } from "@/lib/standing";
 import { useSession } from "./Session";
 import type { AccountLive, AccountSetup } from "./useAccount";
+import type { HistoryReading } from "./useHistory";
 
 /** Ticks the curve goes back at most: 10 days of Reflector's prices, 8 hours of the demo's. */
 const MOST_TICKS = 2_880n;
@@ -16,17 +17,27 @@ const POINTS = 400;
 const READ_MS = 15_000;
 
 /** The account's equity at each price since its first fill, against the floor that ends the challenge. */
-export function Equity({ setup, live, s, h }: { setup: AccountSetup; live: AccountLive; s: Standing; h?: AccountHistory }) {
+export function Equity({ setup, live, s, history }: { setup: AccountSetup; live: AccountLive; s: Standing; history: HistoryReading }) {
   const { network, deployment } = useSession();
   const { info } = setup;
+  const { h, current } = history;
   const res = info.resolution;
-  const { cursor, balance } = live.view.state;
+  const { balance, positions } = live.view.state;
+  // Nothing happens to an account after its halt.
+  const cursor = h?.halt?.tick ?? live.view.state.cursor;
   const [error, setError] = useState<string>();
   const [marks, setMarks] = useState<ReadonlyMap<number, Marks>>(new Map());
-  const first = h?.fills[0]?.tick;
+
+  // The balance before the first fill known here: where the account started, or what the later fills leave of today's.
+  const early = useRef<bigint>(undefined);
+  if (h && !h.complete && current) early.current = h.fills.reduce((b, f) => (f.tick <= cursor ? b - f.realized + f.fee : b), balance);
+  const start = h?.complete ? info.limits.start : early.current;
+
+  const held = useMemo(() => (h ? openBefore(h, positions) : []), [h, positions]);
   const oldest = cursor - (MOST_TICKS - 1n) * res;
+  const first = h?.fills[0]?.tick ?? (held.length ? oldest : undefined);
   const from = first === undefined ? undefined : first - res > oldest ? first - res : oldest;
-  const traded = useMemo(() => [...new Set(h?.fills.map((f) => f.market))].sort().join(), [h]);
+  const traded = useMemo(() => [...new Set([...(h?.fills ?? []), ...held].map((f) => f.market))].sort().join(), [h, held]);
 
   // What was read stays; later reads only add the ticks since.
   const kept = useRef(new Map<number, Marks>());
@@ -40,10 +51,10 @@ export function Equity({ setup, live, s, h }: { setup: AccountSetup; live: Accou
       try {
         for (const m of traded.split(",").map(Number)) {
           const old = kept.current.get(m);
-          const start = old ? old.from + BigInt(old.marks.length) * res : from;
-          if (start > cursor) continue;
-          const more = await priceHistory(network, deployment, info.oracle, info.markets[m]!.asset, start, cursor, res);
-          const want = Number((cursor - start) / res) + 1;
+          const next = old ? old.from + BigInt(old.marks.length) * res : from;
+          if (next > cursor) continue;
+          const more = await priceHistory(network, deployment, info.oracle, info.markets[m]!.asset, next, cursor, res);
+          const want = Number((cursor - next) / res) + 1;
           const padded = Array.from({ length: want }, (_, i) => more.marks[i]);
           kept.current.set(m, old ? { ...old, marks: [...old.marks, ...padded] } : { ...more, marks: padded });
         }
@@ -58,9 +69,7 @@ export function Equity({ setup, live, s, h }: { setup: AccountSetup; live: Accou
   }, [network, deployment, info, res, from, traded, cursor]);
 
   const curve = useMemo(() => {
-    if (!h || from === undefined || marks.size === 0) return [];
-    // The balance before the first fill known here, also when older ones are gone from the RPC.
-    const start = h.fills.reduce((b, f) => b - f.realized + f.fee, balance);
+    if (!h || from === undefined || start === undefined || marks.size === 0) return [];
     const end = [...marks.values()].reduce((t, m) => {
       const last = m.from + BigInt(m.marks.length - 1) * m.resolution;
       return last < t ? last : t;
@@ -71,11 +80,11 @@ export function Equity({ setup, live, s, h }: { setup: AccountSetup; live: Accou
     for (let i = n - 1; i >= 0; i -= step) ticks.add(from + BigInt(i) * res);
     // A sample could step over a fill: those are always in.
     for (const f of h.fills) if (f.tick >= from && f.tick <= end) ticks.add(f.tick);
-    return equityCurve(start, h.fills, marks, [...ticks].sort((a, b) => (a < b ? -1 : 1)));
-  }, [h, from, marks, balance, cursor, res]);
+    return equityCurve(start, h.fills, marks, [...ticks].sort((a, b) => (a < b ? -1 : 1)), held);
+  }, [h, from, start, held, marks, cursor, res]);
 
-  if (!h) return <p className="soft nothing">Reading the account’s events…</p>;
-  if (first === undefined) return <p className="soft nothing">The curve starts with the first trade.</p>;
+  if (!h) return <p className={history.error ? "note bad" : "soft nothing"}>{history.error ?? "Reading the account’s events…"}</p>;
+  if (first === undefined) return <p className="soft nothing">The curve starts with the first trade{h.complete ? "" : " that the RPC still has events of"}.</p>;
   if (error && !curve.length) return <p className="note bad">{error}</p>;
   if (curve.length < 2) return <p className="soft nothing">Reading the prices…</p>;
 
@@ -101,13 +110,16 @@ export function Equity({ setup, live, s, h }: { setup: AccountSetup; live: Accou
           <path className="balance" d={line((p) => p.balance)} />
           <path d={line((p) => p.equity)} />
         </svg>
-        <Mark at={y(s.floor)} text="Floor" v={s.floor} />
+        <Mark at={y(s.floor)} text={h.halt ? "Floor" : "Floor now"} v={s.floor} />
         {Math.abs(y(s.start) - y(s.floor)) > 14 && (s.target === undefined || Math.abs(y(s.start) - y(s.target)) > 14) && <Mark at={y(s.start)} text="Start" v={s.start} />}
         {s.target !== undefined && <Mark at={y(s.target)} text="Target" v={s.target} />}
       </div>
       <figcaption className="small soft">
         <span className="key equity-key">Equity</span> <span className="key balance-key">Balance</span> {dateTime(t0)} to {dateTime(t1)}, lowest {tokens(least)}, highest {tokens(most)}.
+        {!h.halt && least < s.floor && " The floor follows the balance up; it was lower then."}
         {from !== undefined && from > first - res && " Earlier prices are left out."}
+        {!h.complete && " The public RPC keeps about a week of events, so the curve starts with the first trade it still has."}
+        {history.error && ` The newest trades could not be read: ${history.error}`}
       </figcaption>
     </figure>
   );

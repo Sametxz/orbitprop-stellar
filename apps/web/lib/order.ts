@@ -63,8 +63,8 @@ export interface Market {
   feePpm: number;
   /** Newest price on screen. */
   last?: bigint;
-  /** Margin not used by open positions. */
-  free: bigint;
+  /** Margin not used by open positions; missing while a price is. */
+  free?: bigint;
 }
 
 export interface Checked {
@@ -109,7 +109,7 @@ export function checkOrder(d: Draft, m: Market): Checked {
   const notional = size.value;
   const margin = notional === undefined ? 0n : (notional + lev - 1n) / lev;
   const fee = notional === undefined ? 0n : feeOf(notional, m.feePpm);
-  if (notional !== undefined && margin + fee > m.free) problems.size = `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`;
+  if (notional !== undefined && m.free !== undefined && margin + fee > m.free) problems.size = `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`;
 
   const result = (exit: bigint | undefined, problem: string | undefined) => {
     if (at === undefined || at === 0n || exit === undefined || problem || notional === undefined) return undefined;
@@ -133,9 +133,9 @@ export function checkOrder(d: Draft, m: Market): Checked {
 
 /**
  * The price of `market` at which the account's equity is down to `floor`,
- * if every other price stays where it is; none when nothing is open there or
- * no price above zero gets it there. The exit fee is left out, as the floor
- * is checked against the equity before it.
+ * if every other price stays where it is: `mark` when it already is, none when
+ * nothing is open there or no price above zero gets it there. The exit fee is
+ * left out, as the floor is checked against the equity before it.
  */
 export function floorPrice(
   market: number,
@@ -144,7 +144,7 @@ export function floorPrice(
   equity: bigint,
   floor: bigint,
 ): bigint | undefined {
-  if (mark === undefined || equity <= floor) return undefined;
+  if (mark === undefined) return undefined;
   // Equity per unit of price, kept precise: notional / entry is tiny.
   const scale = 10n ** 18n;
   let slope = 0n;
@@ -152,6 +152,7 @@ export function floorPrice(
     if (p.market === market) slope += ((p.side === Side.Long ? 1n : -1n) * p.notional * scale) / p.entry;
   }
   if (slope === 0n) return undefined;
+  if (equity <= floor) return mark;
   const at = mark - ((equity - floor) * scale) / slope;
   return at > 0n ? at : undefined;
 }

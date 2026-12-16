@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { LINGER_MS, isFor, isOver, secondsLeft, type Ask, type Flow } from "@/lib/flow";
+import { useEffect, useState, type ComponentProps } from "react";
+import { LINGER_MS, isFor, isOver, queueOf, refusalOf, secondsLeft, type Ask, type Flow } from "@/lib/flow";
 import { clock } from "@/lib/format";
 import { useSession } from "./Session";
 import { TxLink } from "./ui";
@@ -23,10 +23,19 @@ export const minutes = (secs: number) => `${Math.floor(secs / 60)}:${String(secs
 
 export const Spinner = () => <i className="spin" aria-hidden="true" />;
 
+/**
+ * A button that keeps the keyboard's place while it cannot be pressed: one
+ * that is disabled loses the focus. As the submit button of a form it stops
+ * the Enter key too.
+ */
+export function Button({ off, onClick, ...rest }: ComponentProps<"button"> & { off?: boolean }) {
+  return <button type="button" {...rest} aria-disabled={off || undefined} onClick={off ? (e) => e.preventDefault() : onClick} />;
+}
+
 /** How a request stands: on its way, waiting for which price and how long, or what came of it. */
 export function Standing({ f, a }: { f: Flow; a: Account }) {
   const now = useClock(a, f.phase === "waiting");
-  if (f.phase === "submitting") return <>{a.asks && !f.hash ? "Confirm it in your wallet…" : "Submitting…"}</>;
+  if (f.phase === "submitting") return <>{a.asks(f.ask.kind) && !f.hash ? "Confirm it in your wallet…" : "Submitting…"}</>;
   if (f.phase === "unknown") return <>Sent, but not confirmed yet. It may still land, so nothing else can be sent meanwhile.</>;
   if (f.phase === "resting") return <>Placed. It waits for its price.</>;
   if (f.phase !== "waiting" || !a.setup) return <>{outcome(f, a.setup?.decimals ?? 14)}</>;
@@ -65,51 +74,68 @@ export function Inline({ f, a }: { f: Flow; a: Account }) {
   );
 }
 
+/** How long a message that waits for its price stays over a narrow screen's menu. */
+const TUCK_MS = 6_000;
+
 /**
- * What is under way and what just ended, at the top of the window, where no
- * toast can reach the chart. One goes away by itself soon after it is over.
+ * What is under way or just ended, at the top of the window, where it cannot
+ * reach the chart: one message, and how many more there are. A finished one
+ * goes away by itself, and the next takes its place.
  */
 export function Toasts({ a }: { a: Account }) {
   const { network } = useSession();
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
-  const [, tick] = useState(0);
-  const key = (f: Flow) => `${f.id}:${f.phase}`;
-  const left = (f: Flow) => (isOver(f) ? f.since + LINGER_MS[f.phase as keyof typeof LINGER_MS] - Date.now() : Infinity);
-  const shown = a.flows.filter((f) => left(f) > 0 && !closed.has(key(f))).slice(-3);
-  const next = Math.min(...shown.map(left));
+  /** Messages that were closed or have had their time. */
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const [tucked, setTucked] = useState<string>();
+  const queue = queueOf(a.flows).filter((f) => !gone.has(keyOf(f)));
+  const f = queue[0];
+  const key = f && keyOf(f);
+  const more = queue.length - 1;
+  const stay = !f || !isOver(f) ? undefined : LINGER_MS[f.phase as keyof typeof LINGER_MS] / (more ? 2 : 1);
   useEffect(() => {
-    if (next === Infinity) return;
-    const t = setTimeout(() => tick((n) => n + 1), Math.max(50, next));
+    if (key === undefined) return;
+    const t = setTimeout(() => (stay === undefined ? setTucked(key) : setGone((s) => new Set(s).add(key))), stay ?? TUCK_MS);
     return () => clearTimeout(t);
-  }, [next]);
+  }, [key, stay]);
   return (
-    <div className="toasts" aria-live="polite">
-      {shown.map((f) => (
-        <div key={f.id} className={`toast ${f.phase}`}>
-          <Mark f={f} />
-          <p>
-            <b>{f.title}</b> <Standing f={f} a={a} />{" "}
-            {f.hash && isOver(f) && (
-              <TxLink network={network} hash={f.hash}>
-                Transaction
-              </TxLink>
-            )}
-          </p>
-          <button type="button" aria-label="Dismiss" onClick={() => setClosed((s) => new Set(s).add(key(f)))}>
-            ×
-          </button>
-        </div>
-      ))}
-    </div>
+    <>
+      <p className="sr" role="status">
+        {f && (
+          <>
+            {f.title}: <Standing f={f} a={a} />
+          </>
+        )}
+      </p>
+      <div className="toasts">
+        {f && (
+          <div key={f.id} className={`toast ${f.phase}${f.phase === "waiting" && tucked === key ? " tucked" : ""}`}>
+            <Mark f={f} />
+            <p>
+              <b>{f.title}</b> <Standing f={f} a={a} />{" "}
+              {f.hash && isOver(f) && (
+                <TxLink network={network} hash={f.hash}>
+                  Transaction
+                </TxLink>
+              )}
+              {more > 0 && <span className="soft"> and {more} more</span>}
+            </p>
+            <button type="button" aria-label="Dismiss" onClick={() => setGone((s) => new Set(s).add(key!))}>
+              ×
+            </button>
+          </div>
+        )}
+      </div>
+    </>
   );
 }
+const keyOf = (f: Flow) => `${f.id}:${f.phase}`;
 
 /** A button of a table row that shows at once that its request is under way. */
 export function RowButton(props: { a: Account; ask: Ask; disabled?: boolean; children: string; label?: string; onClick: () => void }) {
   const { a, ask, children } = props;
   const f = a.flows.filter((x) => isFor(x, ask)).at(-1);
   return (
-    <button type="button" className="link" disabled={a.locked || !!f || props.disabled} aria-busy={!!f || undefined} aria-label={f ? undefined : props.label} onClick={props.onClick}>
+    <Button className="link" off={a.locked || !!f || props.disabled} aria-busy={!!f || undefined} aria-label={f ? undefined : props.label} onClick={props.onClick}>
       {f ? (
         <>
           <Spinner /> <Short f={f} a={a} />
@@ -117,14 +143,26 @@ export function RowButton(props: { a: Account; ask: Ask; disabled?: boolean; chi
       ) : (
         children
       )}
-    </button>
+    </Button>
   );
+}
+
+/** Under a table row: why the last request about it was refused. The message at the top is gone sooner. */
+export function Refused({ a, columns, ...row }: { a: Account; columns: number } & ({ position: number } | { order: number })) {
+  const f = refusalOf(a.flows, row);
+  return f ? (
+    <tr className="edit">
+      <td colSpan={columns}>
+        <Inline f={f} a={a} />
+      </td>
+    </tr>
+  ) : null;
 }
 
 /** {@link Standing} in two words, for a button. */
 function Short({ f, a }: { f: Flow; a: Account }) {
   const now = useClock(a, f.phase === "waiting");
-  if (f.phase !== "waiting") return <>{a.asks && !f.hash && f.phase === "submitting" ? "In your wallet…" : "Submitting…"}</>;
+  if (f.phase !== "waiting") return <>{a.asks(f.ask.kind) && !f.hash && f.phase === "submitting" ? "In your wallet…" : "Submitting…"}</>;
   const verb = f.ask.kind === "close" ? "Closing" : f.ask.kind === "cancel" ? "Cancelling" : "Waiting";
   const left = f.from === undefined || !a.setup ? 0 : secondsLeft(f.from, a.setup.info.finality_lag, now);
   return (

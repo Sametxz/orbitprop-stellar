@@ -1,8 +1,9 @@
 "use client";
 
-import { Side, tradeStats, type AccountHistory, type Trade, type Unfilled } from "@orbitprop/sdk";
+import { Side, tradeStats, type AccountHistory, type AccountState, type Trade } from "@orbitprop/sdk";
 import { whyUnfilled } from "@/lib/errors";
 import { assetLabel, dateTime, price, signed, tokens } from "@/lib/format";
+import { orderTitle } from "@/lib/titles";
 import { tone } from "./Positions";
 import { useSession } from "./Session";
 import type { AccountSetup } from "./useAccount";
@@ -16,13 +17,13 @@ const REASONS: Record<Trade["reason"], string> = {
 };
 
 /** Closed trades and their statistics. */
-export function History({ h, error, setup }: { h?: AccountHistory; error?: string; setup: AccountSetup }) {
+export function History({ h, error, setup, positions }: { h?: AccountHistory; error?: string; setup: AccountSetup; positions: AccountState["positions"] }) {
   if (error && !h) return <p className="note bad">{error}</p>;
   if (!h) return <p className="soft nothing">Reading the account’s events…</p>;
   const partial = !h.complete && (
     <p className="soft small nothing">The public RPC keeps about a week of events, so older trades are not listed here. The balance is always complete.</p>
   );
-  const unfilled = h.unfilled.length > 0 && <UnfilledOrders h={h} setup={setup} />;
+  const unfilled = h.unfilled.length > 0 && <UnfilledOrders h={h} setup={setup} positions={positions} />;
   if (h.trades.length === 0) {
     return (
       <>
@@ -36,7 +37,7 @@ export function History({ h, error, setup }: { h?: AccountHistory; error?: strin
   const px = (v: bigint) => price(v, setup.decimals);
   return (
     <>
-      <dl className="figures tight">
+      <dl className="totals">
         <Figure label="Closed trades" hint={`${s.wins} won, ${s.losses} lost`}>
           {s.trades}
         </Figure>
@@ -101,20 +102,16 @@ export function History({ h, error, setup }: { h?: AccountHistory; error?: strin
   );
 }
 
-/** Entries that were cancelled without a fill, and why. */
-function UnfilledOrders({ h, setup }: { h: AccountHistory; setup: AccountSetup }) {
-  const name = (u: Unfilled) => {
-    if (u.req?.tag !== "Open" && u.req?.tag !== "Limit" && u.req?.tag !== "Stop") return u.order ? `Order #${u.order}` : "Queued request";
-    const r = u.req.values[0];
-    return `${assetLabel(setup.info.markets[r.market]!.asset)} ${r.side === Side.Long ? "long" : "short"}, ${tokens(r.notional)}`;
-  };
+/** Orders that were cancelled without a fill or refused, and why. */
+function UnfilledOrders({ h, setup, positions }: { h: AccountHistory; setup: AccountSetup; positions: AccountState["positions"] }) {
+  const known = { markets: setup.info.markets, decimals: setup.decimals, positions, history: h };
   return (
     <div className="unfilled">
       <h3>Orders that did not fill</h3>
       <ul>
         {[...h.unfilled].reverse().map((u, i) => (
           <li key={i}>
-            <b>{name(u)}</b>{" "}
+            <b>{u.req ? orderTitle(u.req, known) : u.order ? `Order #${u.order}` : "A queued request"}</b>{" "}
             {whyUnfilled(u.reason)} <span className="soft">{dateTime(u.at)}</span> <Written hash={u.txHash} />
           </li>
         ))}

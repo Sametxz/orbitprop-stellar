@@ -41,7 +41,11 @@ export const whyUnfilled = (reason: string): string =>
       ? "No price arrived in time."
       : errorText(new OrbitError("venue", reason));
 
-export function errorText(e: unknown): string {
+/** What the stellar SDK throws when the RPC is down or turns requests away; it reports a failed lookup as a missing account. */
+const NO_ANSWER = /failed to fetch|fetch failed|network ?error|timeout|timed out|status code (408|429|5\d\d)|account not found/i;
+
+/** An error as a sentence. `sending`: it stopped something the reader asked for, and not a reading that is tried again. */
+export function errorText(e: unknown, sending = false): string {
   if (e instanceof TxPendingError) {
     return `Sent, but not confirmed yet (transaction ${e.hash.slice(0, 10)}…). It may still land, so wait before trying again.`;
   }
@@ -49,12 +53,17 @@ export function errorText(e: unknown): string {
     const known = TEXT[`${e.contract}:${e.code}`];
     if (known) return known;
     if (e.code === "Expired") return "It did not reach the network in time, so nothing changed. Try again.";
-    if (e.code === "SendFailed" && /insufficient_(balance|fee)/.test(e.detail ?? "")) return "Not enough XLM for the network fee.";
+    if (e.code === "SendFailed" && /insufficient_balance/.test(e.detail ?? "")) return "Not enough XLM for the network fee.";
+    if (e.code === "SendFailed" && /insufficient_fee/.test(e.detail ?? "")) return "The network is busy and asks for a higher fee than was offered, so nothing changed. Try again in a moment.";
     if (e.code === "SendFailed" || e.code === "TxFailed") return "The network did not accept the transaction, and nothing changed. Try again.";
     // A simulation's log is long and meant for developers.
     if (e.code === "SimulationFailed") return "The contract refused this call, and nothing was sent.";
   }
-  const text = e instanceof Error ? e.message : String(e);
-  if (/failed to fetch|network ?error|timeout/i.test(text)) return "The Stellar RPC did not answer. Check your connection; the page keeps trying.";
+  // An error that the RPC itself answers with is a plain object.
+  const said = typeof e === "string" ? e : (e as { message?: unknown } | undefined)?.message;
+  const text = typeof said === "string" && said ? said : "Something went wrong, and no reason was given.";
+  if (NO_ANSWER.test(text)) {
+    return sending ? "The Stellar RPC did not answer, so this did not go through. Try again." : "The Stellar RPC did not answer. Check your connection; the page keeps trying.";
+  }
   return text;
 }

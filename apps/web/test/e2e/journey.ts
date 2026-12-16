@@ -1,7 +1,8 @@
 // The main journey in a real browser: connect a guest key, buy Sprint with
 // XLM, check that the desk fits one screen, open a position and see it fill
 // within 20 seconds, close it and see at once that it is under way, find the
-// trade in the history, replay the account on /verify. Then pass phase 1 and
+// trade in the history, replay the account on /verify. Cancel a limit order
+// that waits, and close two positions with one button. Then pass phase 1 and
 // go on with phase 2's new account. It knows what to buy because the demo
 // series is public (see scripts/showcase.mjs). ORBIT_E2E_FULL=1 also passes
 // phase 2 and claims a payout (about 10 minutes more).
@@ -45,7 +46,7 @@ async function ready() {
       () => false,
     );
     if (ok) return;
-    await new Promise((r) => setTimeout(r, 1000));
+    await sleep(1_000);
   }
   throw new Error("the web server did not answer within a minute");
 }
@@ -59,10 +60,21 @@ const seriesStart = deployment.contracts.demo_oracle!.t0!;
 const series = Object.fromEntries(["BTC", "ETH"].map((s) => [s, syntheticSeries(...ASSETS[s]!).map(Number)]));
 const SIZE = 4_800;
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const chainTime = async () => Number((await rpc.getLatestLedger()).closeTime);
 /** Wait until the last tick before tick `k`. */
 async function beforeTick(k: number) {
-  while ((await chainTime()) < seriesStart + (k - 1) * RESOLUTION) await new Promise((r) => setTimeout(r, 500));
+  while ((await chainTime()) < seriesStart + (k - 1) * RESOLUTION) await sleep(500);
+}
+
+/** Wait until a transaction has written an account's last fills: the keeper's, or the page's own where none runs. */
+async function written(account: bigint) {
+  for (let i = 0; i < 80; i++) {
+    const s = await venue.state(account);
+    if (s.positions.length + s.orders.length === 0) return;
+    await sleep(2_000);
+  }
+  throw new Error(`nothing wrote the last fills of account ${account}`);
 }
 
 /** Trade on the page until the challenge's account is at `target`. */
@@ -160,7 +172,10 @@ async function layout(page: Page) {
     const b = await box(part);
     assert.ok(b.y >= 0 && b.y + b.height <= size.height + 1, `${part} is on the first screen: ${b.y} + ${b.height} of ${size.height}`);
   }
-  await page.getByRole("heading", { name: "Contracts on Stellar" }).waitFor();
+  await page.getByRole("heading", { name: /^Contracts on/ }).waitFor();
+  await page.locator(".desk-head").getByRole("link", { name: "Contracts" }).click();
+  await page.waitForFunction(() => scrollY > 0);
+  await page.evaluate(() => window.scrollTo(0, 0));
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("radio", { name: "Trade", exact: true }).check();
@@ -175,6 +190,51 @@ async function layout(page: Page) {
   assert.equal(await page.locator(".ticket").isVisible(), false);
   await page.setViewportSize(size);
   log("the desk fits one screen, and a phone shows one part of it at a time");
+}
+
+/** A limit order far from the market rests, and goes when it is cancelled. */
+async function rest(page: Page) {
+  await page.getByRole("radio", { name: "Limit", exact: true }).check();
+  await page.getByLabel("Limit price").fill("1000");
+  await page.getByLabel("Size, USD").fill("100");
+  await page.getByRole("button", { name: "Buy BTC at limit", exact: true }).click();
+  await page.locator(".ticket .status").getByText("Placed. It waits for its price.").waitFor();
+  await page.getByRole("radio", { name: /^Orders/ }).check();
+  await page.getByRole("button", { name: /^Cancel order/ }).click();
+  await page.locator(".toasts").getByText(/Cancelled\./).waitFor();
+  await page.getByText("No waiting order").waitFor();
+  await page.getByRole("radio", { name: "Market", exact: true }).check();
+  log("a limit order waited, and was cancelled");
+}
+
+/** With a position open, an order typed next to it brings the price at which the challenge ends nearer. */
+async function together(page: Page) {
+  const shown = page.locator(".estimate div", { hasText: "Max loss hit at" }).locator("dd");
+  const now = async () => Number((await shown.innerText()).split(/\s/)[0]!.replaceAll(",", ""));
+  const alone = await now();
+  await page.getByLabel("Size, USD").fill("3000");
+  const both = await now();
+  await page.getByLabel("Size, USD").fill("");
+  // 20 of 1,000 may be lost: 2 % of the price on the long held alone, 0.5 % on both.
+  assert.ok(both > alone * 1.01, `the challenge ends at ${both} with the new order, and at ${alone} without`);
+  log(`3,000 more would bring the end from ${alone} to ${both}`);
+}
+
+/** Two positions, closed with one button. */
+async function closeAll(page: Page) {
+  await page.getByRole("radio", { name: /^Positions/ }).check();
+  for (const symbol of ["BTC", "ETH"]) {
+    await page.getByRole("radio", { name: symbol, exact: true }).check();
+    await page.getByLabel("Size, USD").fill("100");
+    await page.getByRole("button", { name: `Buy ${symbol}`, exact: true }).click();
+    await page.getByRole("row", { name: new RegExp(`^${symbol} long`) }).waitFor();
+  }
+  await page.getByRole("button", { name: "Close all 2" }).click();
+  // It goes on while the reader looks at something else.
+  await page.getByRole("radio", { name: /^Orders/ }).check();
+  await page.getByRole("radio", { name: /^Positions/ }).check();
+  await page.getByText("No open position").waitFor();
+  log("one button closed two positions");
 }
 
 async function journey() {
@@ -207,10 +267,13 @@ async function journey() {
     await chart(page);
     await page.getByLabel("Size, USD").fill("1000");
     const status = page.locator(".ticket .status");
-    await page.getByRole("button", { name: "Buy BTC", exact: true }).click();
+    // With the keyboard, which must stay on the button while it cannot be pressed again.
+    await page.getByRole("button", { name: "Buy BTC", exact: true }).press("Enter");
     const placed = Date.now();
     await status.getByText("Submitting…").waitFor({ timeout: 1_000 });
-    await status.getByText(/Waiting for the \d\d:\d\d:\d\d price/).waitFor({ timeout: 20_000 });
+    assert.ok(await page.evaluate(() => document.activeElement?.matches(".ticket [type=submit][aria-disabled]")), "the order button keeps the focus");
+    // A fill can be there as soon as the order has landed.
+    await status.getByText(/Waiting for the \d\d:\d\d:\d\d price|Filled at/).waitFor({ timeout: 20_000 });
     const toast = (await toasts.locator(".toast").first().boundingBox())!;
     const top = (await page.locator(".market").boundingBox())!.y;
     assert.ok(toast.y + toast.height <= top, "the message does not cover the chart");
@@ -220,6 +283,7 @@ async function journey() {
     const close = page.getByRole("button", { name: "Close", exact: true });
     await close.waitFor({ timeout: 1_000 });
     log(`a market order opened a BTC long ${took.toFixed(1)} s after the click`);
+    await together(page);
 
     await page.getByRole("button", { name: "Set exits", exact: true }).click();
     await page.getByRole("button", { name: "Place a stop loss on the chart" }).last().click();
@@ -239,8 +303,10 @@ async function journey() {
     log(`the position closed ${((Date.now() - closing) / 1000).toFixed(1)} s after the click, and showed at once that it would`);
 
     await page.getByRole("radio", { name: "History" }).check();
-    await page.getByRole("row", { name: /BTC long/ }).waitFor({ timeout: 10_000 });
-    assert.equal(await page.getByRole("button", { name: /write it now/i }).count(), 0);
+    const trade = page.getByRole("row", { name: /BTC long/ });
+    await trade.waitFor({ timeout: 10_000 });
+    // No keeper runs on the local network, so nothing has written the fill yet.
+    if (NETWORK === "local") await trade.getByText("being written on chain").waitFor({ timeout: 1_000 });
     log("the trade is in the history, whether or not it is written on chain yet");
     await page.getByRole("radio", { name: "Equity" }).check();
     await page.getByRole("img", { name: /^Equity from/ }).waitFor();
@@ -255,6 +321,9 @@ async function journey() {
     await toasts.getByText("Only you can trade this account now.").waitFor();
     await page.getByRole("button", { name: "Let an AI agent trade this account" }).waitFor();
     log("an agent's key got access and lost it again");
+    const id = BigInt(account.split("/").pop()!);
+    await written((await program.challenge(id)).account);
+    log("the fills are written on chain");
 
     await page.getByRole("link", { name: "Verify this account yourself" }).click();
     await page.getByRole("button", { name: "Replay it" }).click();
@@ -262,7 +331,8 @@ async function journey() {
     log("the replay on /verify agrees with both fills");
 
     await page.goto(`${SITE}${account}`);
-    const id = BigInt(account.split("/").pop()!);
+    await rest(page);
+    await closeAll(page);
     await tradeTo(page, id, 1_005);
     await moveOn(page, id, "Go to phase 2", Stage.Phase2, "Phase 2");
     if (process.env.ORBIT_E2E_FULL) {
@@ -270,12 +340,12 @@ async function journey() {
       await moveOn(page, id, "Open the funded account", Stage.Funded, "Funded");
       await tradeTo(page, id, 1_020);
       const claim = page.getByRole("button", { name: /^Claim/ });
-      await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /^Claim/.test(b.textContent ?? "") && !b.disabled), undefined, {
+      await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => /^Claim/.test(b.textContent ?? "") && !b.ariaDisabled), undefined, {
         timeout: 400_000,
       });
       await claim.click();
       await page.getByText("paid so far").waitFor();
-      while ((await program.challenge(id)).paid === 0n) await new Promise((r) => setTimeout(r, 1000));
+      while ((await program.challenge(id)).paid === 0n) await sleep(1_000);
       assert.equal((await program.challenge(id)).paid, 8n * 10_000_000n, "the maximum reward is paid");
       await page.goto(`${SITE}/certificate/${id}`);
       await page.getByRole("heading", { name: "Funded." }).waitFor();

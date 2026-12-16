@@ -102,7 +102,12 @@ test("the price where the loss floor is reached", () => {
   near(floorPrice(0, [at(Side.Long, 2_000n), at(Side.Long, 9_000n, P, 1)], 100_000n * P, 1_000n * T, 980n * T), 99_000n * P);
   assert.equal(floorPrice(0, [at(Side.Long, 2_000n), at(Side.Short, 2_000n)], 100_000n * P, 1_000n * T, 980n * T), undefined);
   assert.equal(floorPrice(1, [at(Side.Long, 2_000n)], P, 1_000n * T, 980n * T), undefined);
-  // So small a position cannot lose that much; a floor already passed has no price.
+  // So small a position cannot lose that much; a floor that is reached is reached now.
   assert.equal(floorPrice(0, [at(Side.Long, 10n)], 100_000n * P, 1_000n * T, 980n * T), undefined);
-  assert.equal(floorPrice(0, [at(Side.Long, 2_000n)], 100_000n * P, 970n * T, 980n * T), undefined);
+  assert.equal(floorPrice(0, [at(Side.Long, 2_000n)], 100_000n * P, 980n * T, 980n * T), 100_000n * P);
+});
+
+test("without a price for the equity, the margin is not called used up", () => {
+  assert.ok(check({}, { free: 0n }).problems.size);
+  assert.equal(check({}, { free: undefined }).problems.size, undefined);
 });

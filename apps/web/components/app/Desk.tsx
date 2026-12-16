@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Side, Stage, U64_MAX, challengeAccounts, positionPnl, type AccountHistory, type Product } from "@orbitprop/sdk";
+import { Breach, Side, Stage, U64_MAX, challengeAccounts, positionPnl, type AccountHistory, type Product } from "@orbitprop/sdk";
 import { span, suggestExits } from "@/lib/candles";
 import { assetName, displayName, percent } from "@/lib/catalog";
-import { clock, dateTime, signed, tokens, typed } from "@/lib/format";
+import { clock, dateTime, day, signed, tokens, typed } from "@/lib/format";
 import { EMPTY, floorPrice, readNumber, type Draft } from "@/lib/order";
 import { STAGES, standing } from "@/lib/standing";
 import { Access } from "./Access";
@@ -16,7 +16,7 @@ import { CloseAll, Orders, Positions, exitsOf, type Edit } from "./Positions";
 import { INK, type FillMark, type Level } from "./PriceChart";
 import { useSession } from "./Session";
 import { Ticket } from "./Ticket";
-import { Toasts } from "./Status";
+import { Button, Spinner, Toasts } from "./Status";
 import { Strip } from "./Strip";
 import { outcome } from "./useFlows";
 import { useAccount, type Account, type AccountLive, type AccountSetup } from "./useAccount";
@@ -43,7 +43,9 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
   useNotices(a, alerts.on);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const change = useCallback((p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p })), []);
-  const [edit, setEdit] = useState<Edit>();
+  const [editing, setEdit] = useState<Edit>();
+  // A position that has closed leaves nothing to save.
+  const edit = live?.view.state.positions.some((p) => p.id === editing?.position) ? editing : undefined;
   // A new stage runs on a new account.
   useEffect(() => {
     setDraft(EMPTY);
@@ -91,9 +93,12 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
   const counts = { Positions: now.state.positions.length, Orders: now.state.orders.length, History: 0, Equity: 0 };
   const unsaved = edit && (edit.stopLoss !== undefined || edit.takeProfit !== undefined);
   const views = (Object.keys(VIEWS) as View[]).filter((v) => v !== "trade" || may);
+  // Without a form there is nothing to show under Trade.
+  const on = view === "trade" && !may ? "chart" : view;
+  const waits = a.flows.some((f) => f.phase === "waiting");
   return (
     <>
-      <div className="desk-page" data-view={view}>
+      <div className="desk-page" data-view={on}>
         <section className="head slim on-dark desk-head">
           <div className="wrap">
             <Strip id={id} name={name} mine={a.mine} live={live} product={product} s={s} asset={assetName(deployment)} />
@@ -102,10 +107,10 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
               <div className="seg">
                 {views.map((v) => (
                   <label key={v}>
-                    <input type="radio" name="view" checked={view === v} onChange={() => setView(v)} />
+                    <input type="radio" name="view" checked={on === v} onChange={() => setView(v)} />
                     <span>
                       {VIEWS[v]}
-                      {v === "positions" && counts.Positions > 0 && ` ${counts.Positions}`}
+                      {v === "positions" && counts.Positions > 0 && ` ${counts.Positions}`} {v === "positions" && waits && <Spinner />}
                     </span>
                   </label>
                 ))}
@@ -129,7 +134,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
               <Quote setup={setup} market={market} onMarket={show} prices={prices} />
               <Market a={a} setup={setup} market={market} prices={prices} look={look} levels={levels} fills={fills} trading={may}>
                 {unsaved && (
-                  <button type="button" className="link unsaved" onClick={() => (setTab("Positions"), setView("positions"))}>
+                  <button type="button" className={tab === "Positions" ? "link unsaved shown-below" : "link unsaved"} onClick={() => (setTab("Positions"), setView("positions"))}>
                     New exits are not saved: check and save
                   </button>
                 )}
@@ -171,10 +176,14 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
                     {may && alerts.can && (
                       <label className="alerts">
                         <input type="checkbox" checked={alerts.on} onChange={(e) => void alerts.set(e.target.checked)} />
-                        Notify me of fills
+                        <span>
+                          Notify me of fills <span>while this page is open</span>
+                        </span>
                       </label>
                     )}
-                    {tab === "Positions" && <CloseAll a={a} setup={setup} live={live} />}
+                    {alerts.failed && <p className="soft">This browser shows no notifications for a page.</p>}
+                    {/* Stays mounted, so that what it has under way outlives a look at another tab. */}
+                    <CloseAll a={a} setup={setup} live={live} offered={tab === "Positions"} />
                   </div>
                 </div>
                 <div className="book-body">
@@ -186,13 +195,14 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
                       floors={floors}
                       edit={edit}
                       onEdit={setEdit}
-                      onMarket={(i) => (show(i), setView((v) => (v === "positions" && !may ? "chart" : v)))}
+                      onMarket={show}
+                      onChart={(i) => (show(i), setView("chart"))}
                       suggest={suggest}
                     />
                   )}
                   {tab === "Orders" && <Orders a={a} setup={setup} live={live} />}
-                  {tab === "History" && <History h={h} error={a.history.error} setup={setup} />}
-                  {tab === "Equity" && <Equity key={c.account.toString()} setup={setup} live={live} s={s} h={h} />}
+                  {tab === "History" && <History h={h} error={a.history.error} setup={setup} positions={now.state.positions} />}
+                  {tab === "Equity" && <Equity key={c.account.toString()} setup={setup} live={live} s={s} history={a.history} />}
                 </div>
               </div>
             </div>
@@ -231,6 +241,7 @@ const ALERTS = "orbit:alerts";
 function useAlerts() {
   const [can, setCan] = useState(false);
   const [on, setOn] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const there = "Notification" in window && Notification.permission !== "denied";
     setCan(there);
@@ -241,16 +252,29 @@ function useAlerts() {
     }
   }, []);
   const set = async (want: boolean) => {
-    const ok = want && (await Notification.requestPermission()) === "granted";
+    const granted = want && (await Notification.requestPermission()) === "granted";
+    // Some phones let a page ask, and then show nothing that it sends.
+    const ok = granted && notify("You will be told of fills", "As long as this page stays open, also behind other windows.", "on");
     setOn(ok);
-    setCan(Notification.permission !== "denied");
+    setFailed(granted && !ok);
+    setCan(Notification.permission !== "denied" && !(granted && !ok));
     try {
       localStorage.setItem(ALERTS, ok ? "1" : "0");
     } catch {
       // Works until the page is closed.
     }
   };
-  return { can, on, set };
+  return { can, on, failed, set };
+}
+
+/** False where the browser allows notifications only from a service worker. */
+function notify(title: string, body: string, tag: string): boolean {
+  try {
+    new Notification(title, { body, tag });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Tell of what filled or was refused while nobody looked. */
@@ -260,16 +284,11 @@ function useNotices(a: Account, on: boolean) {
     for (const f of a.flows) {
       if (f.phase !== "filled" && f.phase !== "rejected") continue;
       // A close is told with its price, once that is read.
-      if (f.phase === "filled" && f.price === undefined) continue;
+      if (f.phase === "filled" && f.price === undefined && !f.text) continue;
       const key = `${f.id}:${f.phase}`;
       if (told.current.has(key)) continue;
       told.current.add(key);
-      if (!on || document.visibilityState === "visible") continue;
-      try {
-        new Notification(f.title, { body: outcome(f, a.setup?.decimals ?? 14), tag: key });
-      } catch {
-        // Some phones allow notifications only from a service worker.
-      }
+      if (on && document.visibilityState !== "visible") notify(f.title, outcome(f, a.setup?.decimals ?? 14), key);
     }
   }, [a.flows, a.setup, on]);
 }
@@ -374,12 +393,14 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
   const program = a.program;
 
   if (stage === Stage.Failed) {
-    const hit = view.state.balance < view.state.floor ? "its max-loss floor" : "a loss limit";
+    const halt = a.history.h?.halt;
     return (
       <div className="stage-note">
         <h2>This challenge has ended.</h2>
         <p>
-          The account fell below {hit} and was halted at {clock(view.state.cursor)}, with a balance of {tokens(view.state.balance)}.
+          {halt
+            ? `On ${day(halt.tick)} at ${clock(halt.tick)} the account’s equity, ${tokens(halt.equity)}, was below ${halt.breach === Breach.Daily ? "that day’s loss limit" : "its max-loss floor"}, and it was halted.`
+            : "The account’s equity fell below a loss limit, and it was halted."}
           {c.paid > 0n && ` It had paid ${tokens(c.paid)} ${asset} before.`}
         </p>
         <div className="row">
@@ -389,10 +410,9 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
             </Link>
           )}
           {a.mine && actions.includes("release") && (
-            <button
-              type="button"
+            <Button
               className="btn quiet"
-              disabled={a.locked}
+              off={a.locked}
               onClick={() =>
                 a.act("Record the result", async () => {
                   await program.release(a.id);
@@ -401,7 +421,7 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
               }
             >
               Record the result
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -423,10 +443,9 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
         </p>
         <div className="row">
           {a.mine && (
-            <button
-              type="button"
+            <Button
               className="btn"
-              disabled={a.locked || !actions.includes("claim")}
+              off={a.locked || !actions.includes("claim")}
               onClick={() =>
                 a.act("Claim your reward", async () => {
                   const paid = await program.claim(a.id);
@@ -435,7 +454,7 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
               }
             >
               Claim {owed > 0n ? `${tokens(owed)} ${asset}` : "your reward"}
-            </button>
+            </Button>
           )}
           <Link className="link" href={`/certificate/${c.id}`}>
             Certificate
@@ -464,10 +483,9 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
       {ready ? (
         <>
           <p className="t3">{stage === Stage.Phase1 ? "Phase 1 is passed." : "Both phases are passed."}</p>
-          <button
-            type="button"
+          <Button
             className="btn"
-            disabled={a.locked}
+            off={a.locked}
             onClick={() =>
               a.act("Next stage", async () => {
                 const next = await program.progress(a.id);
@@ -478,7 +496,7 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
             }
           >
             {stage === Stage.Phase1 ? "Go to phase 2" : "Open the funded account"}
-          </button>
+          </Button>
         </>
       ) : (
         <p>
@@ -508,9 +526,9 @@ function Freshness({ a }: { a: Account }) {
         ? (a.helps ? (
           "This page is catching it up."
         ) : (
-          <button type="button" className="link inline" disabled={a.locked} onClick={() => void a.catchUp()}>
+          <Button className="link inline" off={a.locked} onClick={() => void a.catchUp()}>
             Bring it up to date
-          </button>
+          </Button>
         ))
         : "Anyone can bring it up to date; the keeper usually does."}
     </p>

@@ -27,8 +27,9 @@ import { useFlows, type Landed, type Sent } from "./useFlows";
 import { useHistory, type HistoryReading } from "./useHistory";
 
 const POLL_MS = 3_000;
-/** While a price that decides an order is due. */
+/** While a price that decides an order is due, and for how long: a late price is waited for at the usual pace. */
 const DUE_POLL_MS = 1_000;
+const DUE_SECS = 15;
 /** While nobody looks, and the reader wants to be told of fills. */
 const HIDDEN_POLL_MS = 15_000;
 /** How long one-click trading lasts once turned on (one day of ~5 s ledgers). */
@@ -80,8 +81,8 @@ export interface Account {
   helps: boolean;
   /** A request is on its way or its outcome is still unknown: wait. */
   locked: boolean;
-  /** Signing asks the trader, in the wallet. */
-  asks: boolean;
+  /** Signing one of these asks the trader, in the wallet. */
+  asks(kind: Ask["kind"]): boolean;
   loadError?: string;
   /** Send a call that is done once it is on chain; `f` resolves to what came of it. */
   act(title: string, f: () => Promise<string>): Promise<Sent>;
@@ -167,7 +168,7 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
   const started = useRef(0);
   const lag = setup?.info.finality_lag ?? 0n;
   const due = useRef(false);
-  due.current = flows.some((f) => f.phase === "waiting" && f.from !== undefined && secondsLeft(f.from, lag, now()) === 0);
+  due.current = flows.some((f) => f.phase === "waiting" && f.from !== undefined && secondsLeft(f.from, lag, now()) === 0 && now() < Number(f.from + lag) + DUE_SECS);
   useEffect(() => {
     const tick = async () => {
       const visible = document.visibilityState === "visible";
@@ -213,6 +214,8 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
   }, [mine, oneClick, session, signer, network, contracts]);
 
   const separate = !!connection?.wallet.popup && !oneClick;
+  // The one-click key signs orders, and everything else stays with the wallet.
+  const asks = useCallback((kind: Ask["kind"]) => !!owner && !owner.silent && (kind === "call" || !oneClick), [owner, oneClick]);
 
   const setOneClick = useCallback(
     (on: boolean) =>
@@ -223,9 +226,10 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
           return "One-click trading is off.";
         }
         const key = await sessionSigner(network, localStorage, scope!);
+        // It counts once the chain names it, also when that turns out only later.
+        setSession(key);
         const { sequence } = await rpcServer(network).getLatestLedger();
         await venue.setDelegate(account!, key.address, sequence + SESSION_LEDGERS);
-        setSession(key);
         return "One-click trading is on for about a day. A key kept in this browser now signs orders on this account.";
       }),
     [act, network, contracts, signer, account, scope],
@@ -297,7 +301,7 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
     [act, advance, signer, owner],
   );
 
-  return { id: challengeId, setup, live, fresh, mine, trader, program, oneClick, separate, history, flows, send, now, helps: !!helper, locked, asks: !!owner && !owner.silent && !oneClick, loadError, act, setOneClick, giveAccess, removeAccess, catchUp };
+  return { id: challengeId, setup, live, fresh, mine, trader, program, oneClick, separate, history, flows, send, now, helps: !!helper, locked, asks, loadError, act, setOneClick, giveAccess, removeAccess, catchUp };
 }
 
 /** Changes with every fill, entry and cancel of an account. */

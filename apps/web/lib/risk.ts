@@ -34,8 +34,11 @@ export function breaches(market: number, held: readonly Held[], mark: bigint | u
 }
 
 /**
- * The same with an order filled at `at`, its fee paid. The loss floors are
- * those of now: they move with the balance and with the day.
+ * The same with an order that fills at `at`, its fee paid. The loss floors are
+ * those of now: they move with the balance and with the day. `fatal` is the
+ * floor that the fee alone takes the equity below: the contract charges it
+ * first and tests the equity at the same price, so the challenge would end as
+ * the order fills.
  */
 export function breachesWith(
   order: { market: number; side: Side; notional: bigint; fee: bigint },
@@ -44,10 +47,32 @@ export function breachesWith(
   mark: bigint | undefined,
   equity: bigint,
   floors: { daily: bigint; maxLoss: bigint },
-): Breaches {
+): Breaches & { fatal?: keyof Breaches } {
   if (at === undefined || at <= 0n || mark === undefined) return {};
-  const after = equity - order.fee + positionPnl(order.side, order.notional, at, mark);
-  return breaches(order.market, [...held, { ...order, entry: at }], mark, after, floors);
+  // Until it fills, what is open in this market moves along with the price.
+  const here = held.filter((p) => p.market === order.market);
+  const worth = (price: bigint) => here.reduce((sum, p) => sum + positionPnl(p.side, p.notional, p.entry, price), 0n);
+  const filled = equity - worth(mark) + worth(at) - order.fee;
+  /** The floor is reached between the price now and `at`, so the order never fills. */
+  const first = (floor: bigint) => {
+    const p = floorPrice(order.market, here, mark, equity, floor);
+    return p !== undefined && (at < mark ? at < p && p <= mark : mark <= p && p < at) ? p : undefined;
+  };
+  const ends = (floor: bigint) => first(floor) ?? (filled <= floor ? at : floorPrice(order.market, [...here, { ...order, entry: at }], at, filled, floor));
+  const out: ReturnType<typeof breachesWith> = { daily: ends(floors.daily), maxLoss: ends(floors.maxLoss) };
+  if (first(floors.daily) === undefined && first(floors.maxLoss) === undefined) {
+    // The contract tests the max-loss floor first.
+    if (filled < floors.maxLoss) out.fatal = "maxLoss";
+    else if (filled < floors.daily) out.fatal = "daily";
+  }
+  return out;
+}
+
+/** Whether the challenge ends before an order's stop loss can take it out, or as it does: the exit costs the fee again. */
+export function endsBeforeStop(stopLoss: bigint, ...[order, at, ...rest]: Parameters<typeof breachesWith>): boolean {
+  if (at === undefined) return false;
+  const { daily, maxLoss } = breachesWith({ ...order, fee: 2n * order.fee }, at, ...rest);
+  return [daily, maxLoss].some((v) => v !== undefined && (stopLoss < at ? stopLoss <= v && v <= at : at <= v && v <= stopLoss));
 }
 
 /** The floor that a falling equity meets first. */

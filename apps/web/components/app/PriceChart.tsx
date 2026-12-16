@@ -53,10 +53,14 @@ const AHEAD = 6;
 const MARGIN = 20;
 /** The axis makes room for a level this near the last price, as a share of it: one typed digit must not flatten the candles. */
 const FIT = 0.1;
+/** It also makes room for a line this near the candles on screen, as a share of their height. */
+const BESIDE = 0.4;
 /** How near a line the pointer grabs it. */
 const REACH = { mouse: 7, touch: 18 };
 /** A finger grabs a line only by its name, this near the price axis: elsewhere it scrolls the page or the chart. */
 const HANDLE = 130;
+/** A fill's result is written beside it unless one is written this many candles before: they would overlap. */
+const APART = 6;
 /** A line follows only after the pointer has moved this far, so that a tap changes nothing. */
 const SLACK = 5;
 
@@ -70,6 +74,8 @@ interface Parts {
   dashed: 2;
   /** Prices the axis must show besides the candles. */
   room: number[];
+  /** Prices it shows when they are {@link BESIDE} the candles. */
+  lined: number[];
 }
 
 /**
@@ -117,7 +123,7 @@ export function PriceChart(props: {
         autoSize: true,
         layout: { background: { color: "transparent" }, textColor: INK.text, fontFamily: font, fontSize: 13 },
         grid: { vertLines: { color: INK.grid }, horzLines: { color: INK.grid } },
-        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: 0.1 } },
+        rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: 0.14, bottom: 0.1 } },
         timeScale: { borderVisible: false, timeVisible: true, secondsVisible: size < 60, rightOffset: AHEAD, barSpacing: BAR, minBarSpacing: 2 },
         crosshair: {
           mode: lc.CrosshairMode.Normal,
@@ -145,8 +151,10 @@ export function PriceChart(props: {
           const info = candles();
           const range = info?.priceRange;
           if (!info || !range) return info;
-          const room = parts.current?.room ?? [];
-          return { ...info, priceRange: { minValue: Math.min(range.minValue, ...room), maxValue: Math.max(range.maxValue, ...room) } };
+          const { room = [], lined = [] } = parts.current ?? {};
+          const reach = (range.maxValue - range.minValue) * BESIDE;
+          const all = [...room, ...lined.filter((p) => p >= range.minValue - reach && p <= range.maxValue + reach)];
+          return { ...info, priceRange: { minValue: Math.min(range.minValue, ...all), maxValue: Math.max(range.maxValue, ...all) } };
         },
       });
       const averages = props.averages
@@ -157,7 +165,19 @@ export function PriceChart(props: {
         : [];
       const extremes = new Extremes(show, INK.line, font);
       main.attachPrimitive(extremes);
-      parts.current = { api, main, averages, extremes, marks: lc.createSeriesMarkers<Time>(main, []), lines: new Map(), dashed: lc.LineStyle.Dashed, room: [] };
+      // Where names of lines beyond an edge overlap, the library moves them into view, beside prices
+      // that are not theirs. So such a line has no name until it is in view: asked at every drawing.
+      main.attachPrimitive({
+        updateAllViews: () => {
+          const { height } = api.paneSize();
+          for (const line of parts.current?.lines.values() ?? []) {
+            const y = main.priceToCoordinate(line.options().price);
+            const seen = y !== null && y >= 0 && y <= height;
+            if (line.options().axisLabelVisible !== seen) line.applyOptions({ axisLabelVisible: seen });
+          }
+        },
+      });
+      parts.current = { api, main, averages, extremes, marks: lc.createSeriesMarkers<Time>(main, []), lines: new Map(), dashed: lc.LineStyle.Dashed, room: [], lined: [] };
       api.subscribeCrosshairMove((m) => setHover(m.time === undefined ? undefined : (m.time as number)));
       api.timeScale().subscribeVisibleLogicalRangeChange((r) => {
         if (!r) return;
@@ -241,16 +261,28 @@ export function PriceChart(props: {
     const c = parts.current;
     if (!c || !built) return;
     const start = list[0]?.time ?? Infinity;
-    const marks: SeriesMarker<Time>[] = fills
-      .map((f) => ({ f, time: Number(f.tick) - (Number(f.tick) % size) }))
-      .filter(({ time }) => time >= start)
-      .map(({ f, time }) => ({
-        time: time as UTCTimestamp,
-        position: f.buy ? ("belowBar" as const) : ("aboveBar" as const),
-        shape: f.buy ? ("arrowUp" as const) : ("arrowDown" as const),
+    // Several fills of one candle share an arrow.
+    const groups = new Map<string, { time: number; buy: boolean; texts: string[]; n: number }>();
+    for (const f of fills) {
+      const time = Number(f.tick) - (Number(f.tick) % size);
+      if (time < start) continue;
+      const g = groups.get(`${time}:${f.buy}`) ?? { time, buy: f.buy, texts: [], n: 0 };
+      groups.set(`${time}:${f.buy}`, { ...g, n: g.n + 1, texts: f.text ? [...g.texts, f.text] : g.texts });
+    }
+    const written = { true: -Infinity, false: -Infinity };
+    const marks = [...groups.values()].map((g): SeriesMarker<Time> => {
+      const side = `${g.buy}` as const;
+      const text = g.n > 1 ? `${g.n} fills` : g.texts[0];
+      const fits = !!text && g.time - written[side] >= APART * size;
+      if (fits) written[side] = g.time;
+      return {
+        time: g.time as UTCTimestamp,
+        position: g.buy ? "belowBar" : "aboveBar",
+        shape: g.buy ? "arrowUp" : "arrowDown",
         color: INK.line,
-        text: f.text,
-      }));
+        text: fits ? text : undefined,
+      };
+    });
     c.marks.setMarkers(marks);
   }, [fills, list, built, size]);
 
@@ -261,7 +293,9 @@ export function PriceChart(props: {
     // The axis keeps still while a line is dragged, and makes room once it is let go.
     if (!held) {
       const near = Number(last?.close ?? 0n) / scale;
-      c.room = levels.filter((l) => l.fit).map((l) => Number(l.price) / scale).filter((p) => Math.abs(p - near) <= near * FIT);
+      const prices = (some: Level[]) => some.map((l) => Number(l.price) / scale);
+      c.room = prices(levels.filter((l) => l.fit)).filter((p) => Math.abs(p - near) <= near * FIT);
+      c.lined = prices(levels.filter((l) => !l.fit));
     }
     const keep = new Set(levels.map((l) => l.id));
     for (const [id, line] of c.lines) {
@@ -276,7 +310,6 @@ export function PriceChart(props: {
         color: l.color,
         lineWidth: 1 as const,
         lineStyle: l.dashed ? c.dashed : (0 as const),
-        axisLabelVisible: true,
       };
       const line = c.lines.get(l.id);
       if (line) line.applyOptions(options);

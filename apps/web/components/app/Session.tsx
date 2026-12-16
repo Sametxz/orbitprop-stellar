@@ -87,7 +87,7 @@ function Choose({ onConnected, onClose }: { onConnected: (c: Connection) => void
     try {
       onConnected(await connectWallet(network, w.id));
     } catch (e) {
-      setError(errorText(e));
+      setError(errorText(e, true));
     } finally {
       setBusy(undefined);
     }

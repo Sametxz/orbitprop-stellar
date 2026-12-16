@@ -249,7 +249,7 @@ function CheckAccount({ network, deployment }: { network: Network; deployment: D
     try {
       setAudit(await verifyAccount(network, deployment, BigInt(account)));
     } catch (err) {
-      setError(errorText(err));
+      setError(errorText(err, true));
     } finally {
       setBusy(false);
     }

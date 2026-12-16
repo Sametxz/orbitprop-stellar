@@ -8,7 +8,9 @@ export function SiteFooter({ network, contracts }: { network: string; contracts:
   return (
     <footer className="on-dark">
       <div className="wrap">
-        <h2 className="t3">Contracts on {network === "testnet" ? "Stellar testnet" : `the ${network} network`}</h2>
+        <h2 className="t3" id="contracts">
+          Contracts on {network === "testnet" ? "Stellar testnet" : `the ${network} network`}
+        </h2>
         <dl>
           {contracts.map((c) => (
             <div key={c.label}>

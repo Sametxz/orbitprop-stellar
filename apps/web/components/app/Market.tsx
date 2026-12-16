@@ -164,13 +164,16 @@ export function Market(props: {
   );
 }
 
-/** How long a market order placed now takes: to the next tick, plus the wait until its price is final. */
+/** Seconds until an order sent now is in a ledger: they close about every five. */
+const LANDS_SECS = 5;
+
+/** How long a market order sent now takes: to a ledger, to the next tick after it, and until that price is final. */
 function NextFill({ a, resolution, lag }: { a: Account; resolution: bigint; lag: bigint }) {
   const now = Math.floor(useClock(a));
   const res = Number(resolution);
   return (
     <p className="soft next">
-      An order now fills in <b>{minutes((Math.floor(now / res) + 1) * res + Number(lag) - now)}</b>
+      Next fill in about <b>{minutes((Math.floor((now + LANDS_SECS) / res) + 1) * res + Number(lag) - now)}</b>
     </p>
   );
 }

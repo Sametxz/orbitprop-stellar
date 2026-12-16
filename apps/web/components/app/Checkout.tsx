@@ -105,7 +105,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
       await ensureFunded(network, connection.signer.address);
       await held.reload();
     } catch (e) {
-      setError(errorText(e));
+      setError(errorText(e, true));
     } finally {
       setBusy(undefined);
     }
@@ -195,7 +195,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     try {
       await steps();
     } catch (e) {
-      setError(errorText(e));
+      setError(errorText(e, true));
       void held.reload();
     } finally {
       setBusy(undefined);

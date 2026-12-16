@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Keypair, ensureFunded, isAccountAddress, rpcServer } from "@orbitprop/sdk";
 import { day, short } from "@/lib/format";
 import { useSession } from "./Session";
+import { Button } from "./Status";
 import type { Account, AccountLive } from "./useAccount";
 
 /** Longest access the venue allows, in days of ~5 s ledgers. */
@@ -31,9 +32,9 @@ export function Access({ a, live }: { a: Account; live: AccountLive }) {
               ? "One-click trading is on for about a day. Its key can only place and cancel orders."
               : `Every order asks your wallet. One-click trading lets a key in this browser place and cancel orders for a day. It can never move money.${agent ? " It replaces the agent’s key." : ""}`}
           </p>
-          <button type="button" className="link" disabled={a.locked} onClick={() => void a.setOneClick(!a.oneClick)}>
+          <Button className="link" off={a.locked} onClick={() => void a.setOneClick(!a.oneClick)}>
             {a.oneClick ? "Turn it off" : "Turn on one-click trading"}
-          </button>
+          </Button>
         </>
       )}
       {open ? (
@@ -48,9 +49,9 @@ export function Access({ a, live }: { a: Account; live: AccountLive }) {
             The key <span className="mono">{short(agent.key)}</span> may trade this account until {ends ? `about ${ends}` : `ledger ${agent.until_ledger}`}. It can
             place and cancel orders, not claim or move funds.
           </p>
-          <button type="button" className="link" disabled={a.locked} onClick={() => void a.removeAccess()}>
+          <Button className="link" off={a.locked} onClick={() => void a.removeAccess()}>
             Remove its access
-          </button>
+          </Button>
         </>
       ) : (
         <button type="button" className="link" onClick={() => setOpen(true)}>
@@ -127,20 +128,20 @@ function AgentForm({ a, onClose, prepare }: { a: Account; onClose: () => void; p
       <p className="problem" aria-live="polite">
         {problem}
       </p>
-      <button type="button" className="link" disabled={a.locked} onClick={make}>
+      <Button className="link" off={a.locked} onClick={make}>
         Make a new key for it
-      </button>
+      </Button>
       {shown}
       <label className="field">
         Days
         <input type="number" min={1} max={MAX_DAYS} value={days} onChange={(e) => setDays(Math.max(1, Math.min(MAX_DAYS, Math.floor(Number(e.target.value)) || 1)))} />
       </label>
-      <button type="submit" className="btn quiet" disabled={a.locked || !typed || !!problem}>
+      <Button type="submit" className="btn quiet" off={a.locked || !typed || !!problem}>
         Give it access
-      </button>
-      <button type="button" className="link" disabled={a.locked} onClick={onClose}>
+      </Button>
+      <Button className="link" off={a.locked} onClick={onClose}>
         Close
-      </button>
+      </Button>
       {network.friendbotUrl && <p className="small soft">The agent’s key also gets free test XLM for its network fees.</p>}
     </form>
   );

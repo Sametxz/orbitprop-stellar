@@ -53,7 +53,7 @@ h1 {
 }
 
 /* ---------- controls ---------- */
-.btn:disabled {
+.btn:is(:disabled, [aria-disabled]) {
   opacity: 0.45;
   cursor: default;
 }
@@ -68,7 +68,7 @@ h1 {
   color: inherit;
   border: 1px solid var(--line);
 }
-.btn.quiet:hover:not(:disabled) {
+.btn.quiet:hover:not(:disabled, [aria-disabled]) {
   border-color: currentColor;
 }
 .on-light .seg label:hover span,
@@ -78,7 +78,7 @@ h1 {
 .on-light .seg input:checked + span {
   background-image: linear-gradient(var(--ink), var(--ink));
 }
-.link:disabled {
+.link:is(:disabled, [aria-disabled]) {
   opacity: 0.5;
   cursor: default;
 }
@@ -657,6 +657,12 @@ body:has(.desk-head) {
   margin-right: 4px;
   font-size: 18px;
 }
+.desk-head .title a {
+  text-underline-offset: 3px;
+}
+.desk-head .title a[href^="#"] {
+  margin-left: 8px;
+}
 .figures.tight {
   gap: 14px 28px;
 }
@@ -671,7 +677,8 @@ body:has(.desk-head) {
 }
 .strip {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  /* As wide as their labels need: figures that change must not move the others. */
+  grid-template-columns: minmax(0, 4fr) minmax(0, 4fr) minmax(0, 5fr) repeat(3, minmax(0, 6fr));
   gap: 0 24px;
 }
 .cell {
@@ -764,14 +771,12 @@ body:has(.desk-head) {
   border-top: 0;
 }
 
-/* Toasts sit over the bar at the top, beside the wallet button: never over the chart. */
+/* The message sits over the bar at the top, beside the wallet button: never over the chart. */
 .toasts {
   position: fixed;
   z-index: 40;
   top: 6px;
   right: calc(var(--gutter) + 150px);
-  display: grid;
-  gap: 6px;
   width: min(430px, 100vw - 2 * var(--gutter));
 }
 .toast {
@@ -878,9 +883,8 @@ body:has(.desk-head) {
 .terminal > .side {
   grid-area: side;
   min-height: 0;
-  padding: 12px 4px 20px 20px;
+  padding: 12px 4px 0 20px;
   overflow-y: auto;
-  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
   border-left: 1px solid var(--line);
@@ -1194,6 +1198,21 @@ body:has(.desk-head) {
   min-height: 46px;
   margin-top: 10px;
 }
+/* The form passes under its button, which stays in reach. */
+.send {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  margin-top: 4px;
+  padding-bottom: 10px;
+  background: var(--night);
+}
+.send .btn {
+  margin-top: 6px;
+}
+.send .btn + * {
+  margin-top: 6px;
+}
 .unsaved {
   align-self: start;
   color: var(--sulphur);
@@ -1201,17 +1220,14 @@ body:has(.desk-head) {
 .btn.buy {
   background: var(--up);
 }
-.btn.buy:hover:not(:disabled) {
+.btn.buy:hover:not([aria-disabled]) {
   background: #74d0b2;
 }
 .btn.sell {
   background: var(--down);
 }
-.btn.sell:hover:not(:disabled) {
+.btn.sell:hover:not([aria-disabled]) {
   background: #f58a76;
-}
-.ticket .btn + p.small {
-  margin-top: 10px;
 }
 .quick {
   display: grid;
@@ -1271,8 +1287,7 @@ body:has(.desk-head) {
   font-weight: 600;
 }
 .access {
-  margin-top: 14px;
-  padding-top: 6px;
+  padding: 6px 0 20px;
   border-top: 1px solid var(--line);
 }
 .access .link + .small,
@@ -1304,6 +1319,7 @@ body:has(.desk-head) {
   font-size: 15px;
 }
 .books {
+  container: books / inline-size;
   grid-area: books;
   display: flex;
   flex-direction: column;
@@ -1340,7 +1356,6 @@ body:has(.desk-head) {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
@@ -1421,6 +1436,12 @@ body:has(.desk-head) {
 .book tr.edit td {
   padding-top: 0;
 }
+.book .status {
+  margin: 0;
+  font-stretch: 100%;
+  font-weight: 400;
+  white-space: normal;
+}
 .brackets {
   display: flex;
   flex-wrap: wrap;
@@ -1438,8 +1459,30 @@ body:has(.desk-head) {
 .nothing {
   padding: 8px 0 4px;
 }
-.books .figures {
-  margin: 8px 0 12px;
+/* The totals of the trades take one line, and leave the rest to the trades. */
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 24px;
+  padding: 6px 0 8px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.totals .figure,
+.totals dd {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.totals dt,
+.totals span {
+  font-size: inherit;
+  font-weight: 400;
+}
+.totals b {
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 .equity {
   display: flex;
@@ -1537,6 +1580,11 @@ body:has(.desk-head) {
     grid-template-columns: minmax(0, 1fr) 300px;
   }
 }
+@media (min-width: 1000px) {
+  .unsaved.shown-below {
+    display: none;
+  }
+}
 @media (min-width: 1000px) and (max-width: 1279px) {
   .terminal:not(.alone) .range {
     display: none;
@@ -1608,21 +1656,6 @@ body:has(.desk-head) {
   .equity {
     height: 300px;
   }
-  /* The button stays in reach while the form is in view. */
-  .ticket .btn[type="submit"] {
-    position: sticky;
-    z-index: 2;
-    bottom: 10px;
-    box-shadow: 0 0 0 10px var(--night);
-  }
-  /* The form passes under it, so it must not be see-through. */
-  .ticket .btn[type="submit"]:disabled {
-    opacity: 1;
-    background: color-mix(in srgb, var(--up) 45%, var(--night));
-  }
-  .ticket .btn.sell[type="submit"]:disabled {
-    background: color-mix(in srgb, var(--down) 45%, var(--night));
-  }
   .quick button,
   .quote .seg span {
     min-height: 44px;
@@ -1641,6 +1674,85 @@ body:has(.desk-head) {
   }
   .toasts {
     right: var(--gutter);
+  }
+  /* It covers the menu here. While it waits, the Positions tab shows that it does. */
+  .toast.tucked {
+    display: none;
+  }
+  .views .spin {
+    width: 13px;
+    height: 13px;
+    margin-left: 4px;
+  }
+}
+/* Too low a window to give a part of it away for good. */
+@media (max-width: 999px) and (max-height: 599px) {
+  .head.desk-head {
+    position: static;
+  }
+}
+/* A panel too narrow for the table: each position in three rows, its figures side by side. */
+@container books (max-width: 939px) {
+  .alerts span span {
+    display: none;
+  }
+  .cards thead {
+    display: none;
+  }
+  .cards,
+  .cards tbody {
+    display: block;
+  }
+  .cards tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-flow: row dense;
+    gap: 0 28px;
+    padding: 6px 0;
+  }
+  .list.cards :is(th, td) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: baseline;
+    gap: 0 8px;
+    padding: 2px 0;
+    text-align: right;
+  }
+  .list.cards :is(th, .acts) {
+    grid-row: 1;
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .list.cards th > span,
+  .list.cards td[data-l] > span {
+    display: inline;
+  }
+  .list.cards .acts {
+    grid-column: 3;
+    position: static;
+    justify-content: flex-end;
+    gap: 0 18px;
+  }
+  .list.cards .acts .link {
+    min-height: 28px;
+    margin: 0;
+  }
+  .list.cards .edit td {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .list.cards td[data-l="Profit"] {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .list.cards td[data-l]::before {
+    content: attr(data-l);
+    margin-right: auto;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--soft);
   }
 }
 @media (max-width: 699px) {
@@ -1671,6 +1783,14 @@ body:has(.desk-head) {
   .head.desk-head h1 {
     font-size: 24px;
   }
+  /* Read out, but not shown: the line has room for the plan's name only. The contracts follow on scrolling. */
+  .desk-head h1 span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .desk-head .title a[href^="#"] {
+    display: none;
+  }
   .books-acts {
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -1681,50 +1801,26 @@ body:has(.desk-head) {
     gap: 0;
   }
   /* A position on a phone: its figures in pairs, then what can be done. */
-  .cards thead {
-    display: none;
-  }
-  .cards,
-  .cards tbody {
-    display: block;
-  }
   .cards tr {
-    display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0 20px;
     padding: 8px 0;
   }
-  .list.cards th,
-  .list.cards td {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0 8px;
+  .list.cards :is(th, td) {
     padding: 4px 0;
-    text-align: right;
   }
-  .list.cards th,
-  .list.cards .acts,
-  .list.cards .edit td {
+  .list.cards :is(th, .acts, td[data-l="Profit"]) {
+    grid-row: auto;
     grid-column: 1 / -1;
+  }
+  .list.cards .acts {
     justify-content: flex-start;
-    text-align: left;
   }
   .list.cards .acts {
     gap: 0 28px;
   }
-  .list.cards td[data-l="Profit"] {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-  }
   .list.cards .acts .link {
     min-height: 44px;
-    margin: 0;
-  }
-  .list.cards td[data-l]::before {
-    content: attr(data-l);
-    font-weight: 400;
-    color: var(--soft);
   }
   .list.cards td[data-l]:not([data-l="Profit"]) > span {
     flex-basis: 100%;

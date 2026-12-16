@@ -1,9 +1,9 @@
 // One state machine for everything a trader sends: submitting, then waiting
 // for the price that decides it, then filled, done or refused. What became of
-// a request is read from the account's computed state and its fills, never
-// guessed from the transaction alone. Pure, so it can be tested.
+// a request is read from the account's computed state and from its events,
+// never guessed from the transaction or from silence. Pure, so it can be tested.
 
-import { Side, Status, U64_MAX, type AccountHistory, type AccountState, type OrderData } from "@orbitprop/sdk";
+import { CancelReason, Side, U64_MAX, type AccountHistory, type AccountState, type OrderReq } from "@orbitprop/sdk";
 
 /** An order that opens a position. */
 export interface Entry {
@@ -52,6 +52,8 @@ export interface Flow {
   hash?: string;
   /** When it got to this phase, in ms. */
   since: number;
+  /** Since when its outcome is {@link owed}, in ms. */
+  owedSince?: number;
 }
 
 export const isOver = (f: Flow) => f.phase === "filled" || f.phase === "done" || f.phase === "rejected" || f.phase === "resting";
@@ -68,84 +70,126 @@ export const isFor = (f: Flow, ask: Ask): boolean =>
     (ask.kind === "cancel" && f.ask.kind === "cancel" && f.ask.order === ask.order) ||
     (ask.kind === "call" && f.ask.kind === "call" && f.ask.key === ask.key));
 
+/** The newest request about a position or a waiting order, if it was refused: its row says why until the next one. */
+export function refusalOf(flows: readonly Flow[], row: { position: number } | { order: number }): Flow | undefined {
+  const about = ({ ask }: Flow) =>
+    "order" in row ? ask.kind === "cancel" && ask.order === row.order : (ask.kind === "close" || ask.kind === "exits") && ask.position === row.position;
+  const f = flows.filter(about).at(-1);
+  return f?.phase === "rejected" ? f : undefined;
+}
+
+/** The account computed up to the last final price. */
+type State = Pick<AccountState, "orders" | "positions" | "next_id" | "intents">;
+
+/** What its events say, with those that no transaction has written yet. */
+type Told = Pick<AccountHistory, "fills" | "trades" | "unfilled" | "orders" | "cancelled">;
+
 export interface Reading {
-  /** The account computed up to the last final price. */
-  state: Pick<AccountState, "cursor" | "orders" | "positions" | "status">;
-  /** Its fills, with those no transaction has written yet; left out while they are older than `state`. */
-  history?: Pick<AccountHistory, "fills" | "trades" | "unfilled">;
-  /** Words for why an entry did not fill. */
+  state: State;
+  /** May be older or newer than `state`: only what is in it counts, not what is missing. */
+  history?: Told;
+  /** Orders that other requests have become. */
+  taken?: ReadonlySet<number>;
+  /** Words for why an order did not fill. */
   why: (reason: string) => string;
 }
 
 /** Where a request that is on chain stands now. Returns the same object when nothing changed. */
 export function follow(f: Flow, r: Reading): Flow {
+  const { ask } = f;
   // A close shows its price as soon as the fill is read.
   if (f.phase === "filled" && f.price === undefined) return withResult(f, r);
-  if (f.phase !== "waiting" && f.phase !== "resting") return f;
-  switch (f.ask.kind) {
-    case "open":
-      return followOpen(f, f.ask, r);
-    case "close": {
-      const { position } = f.ask;
-      if (r.state.positions.some((p) => p.id === position)) return f;
-      return withResult({ ...f, phase: "filled" }, r);
-    }
-    case "cancel": {
-      const { order } = f.ask;
-      const there = r.state.orders.find((o) => o.id === order);
-      if (there) return f.from === undefined && there.cancel_from !== U64_MAX ? { ...f, from: there.cancel_from } : f;
-      // Gone: whether it filled first is known once the fills are read.
-      if (!r.history) return f;
-      const filled = r.state.positions.some((p) => p.id === order) || r.history.fills.some((x) => x.order === order);
-      return filled
-        ? { ...f, phase: "rejected", text: "It filled before the cancel counted." }
-        : { ...f, phase: "done", text: "Cancelled." };
-    }
+  if ((f.phase !== "waiting" && f.phase !== "resting") || ask.kind === "call") return f;
+  if (ask.kind === "cancel") return followCancel(f, ask.order, r);
+  if (ask.kind === "close" && !r.state.positions.some((p) => p.id === ask.position)) return withResult({ ...f, phase: "filled" }, r);
+
+  const order = f.order ?? findOrder(f.nextId, ask, r);
+  if (order === undefined) {
+    // Queued: it is checked when its turn comes, and may be refused then.
+    const no = f.hash === undefined ? undefined : r.history?.unfilled.find((u) => u.askedBy === f.hash);
+    return no ? { ...f, phase: "rejected", text: r.why(no.reason) } : f;
+  }
+  const g = f.order === order ? f : { ...f, order };
+  if (ask.kind === "exits") return { ...g, phase: "done", text: "Set." };
+  if (ask.kind === "open") {
+    const at = r.state.positions.find((p) => p.id === order)?.entry ?? r.history?.fills.find((x) => x.position === order && !x.closing)?.price;
+    if (at !== undefined) return { ...g, phase: "filled", price: at };
+    if (ask.type !== "market" && g.phase !== "resting" && r.state.orders.some((o) => o.id === order)) return { ...g, phase: "resting" };
+  }
+  switch (r.history?.cancelled.get(order)) {
+    case undefined:
+      return g;
+    case CancelReason.User:
+      return { ...g, phase: "done", text: ask.kind === "close" ? "Cancelled. The position stays open." : "Cancelled." };
+    case CancelReason.NoPrice:
+      return { ...g, phase: "rejected", text: r.why("no-price") };
+    case CancelReason.Margin:
+      return { ...g, phase: "rejected", text: r.why("margin") };
     default:
-      return f;
+      return { ...g, phase: "rejected", text: "The challenge ended before it could fill." };
   }
 }
 
-function followOpen(f: Flow, ask: Entry, r: Reading): Flow {
-  const order = f.order ?? findOrder(f.nextId, ask, r);
-  if (order === undefined) return f;
-  const g = f.order === order ? f : { ...f, order };
-  const opened = r.state.positions.find((p) => p.id === order);
-  if (opened) return { ...g, phase: "filled", price: opened.entry };
-  const entry = r.history?.fills.find((x) => x.position === order && !x.closing);
-  if (entry) return { ...g, phase: "filled", price: entry.price };
-  const missed = r.history?.unfilled.find((u) => u.order === order);
-  if (missed) return { ...g, phase: "rejected", text: r.why(missed.reason) };
-  if (r.state.orders.some((o) => o.id === order)) return ask.type === "market" || g.phase === "resting" ? g : { ...g, phase: "resting" };
-  if (g.phase === "resting" && r.history) return { ...g, phase: "done", text: "Cancelled." };
-  if (r.state.status === Status.Halted) return { ...g, phase: "rejected", text: "The challenge ended before it could fill." };
-  return g;
+function followCancel(f: Flow, order: number, r: Reading): Flow {
+  const there = r.state.orders.find((o) => o.id === order);
+  if (there) return f.from === undefined && there.cancel_from !== U64_MAX ? { ...f, from: there.cancel_from } : f;
+  const filled = r.state.positions.some((p) => p.id === order) || r.history?.fills.some((x) => x.order === order);
+  if (filled) return { ...f, phase: "rejected", text: "It filled before the cancel counted." };
+  return r.history?.cancelled.has(order) ? { ...f, phase: "done", text: "Cancelled." } : f;
 }
 
-/** The order a request became when its id is not known: the first that asks for the same, with a new id. */
-export function findOrder(nextId: number, ask: Entry, r: { state: Pick<AccountState, "orders" | "positions">; history?: Reading["history"] }): number | undefined {
-  const same = (x: { market: number; side: Side; notional: bigint }) => x.market === ask.market && x.side === ask.side && x.notional === ask.notional;
+const TAGS = { market: "Open", limit: "Limit", stop: "Stop" } as const;
+
+/** The size, side and market of an order that opens a position. */
+export const entryOf = (req: OrderReq | undefined) => (req?.tag === "Open" || req?.tag === "Limit" || req?.tag === "Stop" ? req.values[0] : undefined);
+
+function isSame(req: OrderReq, ask: Ask): boolean {
+  if (ask.kind === "close") return req.tag === "Close" && req.values[0] === ask.position;
+  if (ask.kind === "exits") return req.tag === "Brackets" && req.values[0].position === ask.position;
+  return ask.kind === "open" && req.tag === TAGS[ask.type] && sameEntry(entryOf(req)!, ask);
+}
+const sameEntry = (x: { market: number; side: Side; notional: bigint }, ask: Entry) => x.market === ask.market && x.side === ask.side && x.notional === ask.notional;
+
+/** The order a request became when its transaction did not say: the first one since that asks for the same. */
+export function findOrder(nextId: number, ask: Ask, r: { state: Pick<State, "orders" | "positions">; history?: Pick<Told, "orders">; taken?: ReadonlySet<number> }): number | undefined {
   const ids = [
-    ...r.state.orders.filter((o) => isEntry(o) && same(o.req.values[0] as never)).map((o) => o.id),
-    ...r.state.positions.filter(same).map((p) => p.id),
-    ...(r.history?.fills ?? []).filter((x) => !x.closing && same(x)).map((x) => x.position),
-    ...(r.history?.unfilled ?? []).filter((u) => u.order !== undefined && u.req && u.req.tag !== "Close" && u.req.tag !== "Brackets" && same(u.req.values[0])).map((u) => u.order!),
-  ].filter((id) => id >= nextId);
+    ...r.state.orders.filter((o) => isSame(o.req, ask)).map((o) => o.id),
+    ...(ask.kind === "open" ? r.state.positions.filter((p) => sameEntry(p, ask)).map((p) => p.id) : []),
+    ...[...(r.history?.orders ?? [])].filter(([, req]) => isSame(req, ask)).map(([id]) => id),
+  ].filter((id) => id >= nextId && !r.taken?.has(id));
   return ids.length ? Math.min(...ids) : undefined;
 }
 
-export const isEntry = (o: OrderData) => o.req.tag === "Open" || o.req.tag === "Limit" || o.req.tag === "Stop";
+const FIRST = { "stop-loss": "Its stop loss came first.", "take-profit": "Its take profit came first.", halt: "The challenge ended and closed it." };
 
 function withResult(f: Flow, r: Reading): Flow {
   if (f.ask.kind !== "close") return f;
   const { position } = f.ask;
   const trade = r.history?.trades.find((t) => t.position === position);
   if (!trade) return f;
-  const text = trade.reason === "close" ? undefined : REASON[trade.reason];
-  return { ...f, price: trade.exit, net: trade.realized - trade.fees, text };
+  return { ...f, price: trade.exit, net: trade.realized - trade.fees, text: trade.reason === "close" ? undefined : FIRST[trade.reason] };
 }
 
-export const REASON = { "stop-loss": "Its stop loss came first.", "take-profit": "Its take profit came first.", halt: "The challenge ended and closed it." };
+/** The account holds nothing of a request any more, so its events must say what became of it. */
+export function owed(f: Flow, s: State): boolean {
+  if (f.phase === "filled") return f.ask.kind === "close" && f.price === undefined && f.text === undefined;
+  if (f.phase !== "waiting" && f.phase !== "resting") return false;
+  const order = f.ask.kind === "cancel" ? f.ask.order : f.order;
+  if (order === undefined) return s.intents.length === 0;
+  return s.next_id > order && !s.orders.some((o) => o.id === order);
+}
+
+/** How long an outcome may be {@link owed} before a request is let go. */
+export const OWED_MAX_MS = 60_000;
+
+/** Lets go of a request whose outcome nobody can tell, so that nothing waits for it for ever. */
+export function letGo(f: Flow, s: State, now: number): Flow {
+  if (!owed(f, s)) return f.owedSince === undefined ? f : { ...f, owedSince: undefined };
+  if (f.owedSince === undefined) return { ...f, owedSince: now };
+  if (now - f.owedSince < OWED_MAX_MS) return f;
+  if (f.phase === "filled") return { ...f, text: "The price it filled at could not be read." };
+  return { ...f, phase: "rejected", text: "What became of it could not be read. Check your positions and orders before you try again." };
+}
 
 /**
  * Fills and refusals in `history` that none of `flows` accounts for: a stop
@@ -158,24 +202,52 @@ export function unasked(
   seen: Set<string>,
 ): Array<{ key: string; fill?: AccountHistory["fills"][number]; trade?: AccountHistory["trades"][number]; missed?: AccountHistory["unfilled"][number] }> {
   const out = [];
+  // A request that was refused or cancelled brought nothing about.
+  const live = flows.filter((f) => f.phase !== "rejected" && f.phase !== "done");
   for (const fill of history.fills) {
     const key = `${fill.position}:${fill.closing}`;
     if (seen.has(key)) continue;
-    const told = flows.some((f) => (fill.closing ? f.ask.kind === "close" && f.ask.position === fill.position : f.ask.kind === "open" && f.order === fill.position));
+    const told = live.some((f) => (fill.closing ? f.ask.kind === "close" && f.ask.position === fill.position : f.ask.kind === "open" && f.order === fill.position));
     if (!told) out.push({ key, fill, trade: fill.closing ? history.trades.find((t) => t.position === fill.position) : undefined });
     seen.add(key);
   }
   for (const missed of history.unfilled) {
     const key = `no:${missed.order ?? missed.at}`;
     if (seen.has(key)) continue;
-    if (!flows.some((f) => f.ask.kind === "open" && f.order !== undefined && f.order === missed.order)) out.push({ key, missed });
+    const told = flows.some((f) =>
+      missed.order !== undefined
+        ? f.order === missed.order
+        : f.hash !== undefined && f.hash === missed.askedBy && !(f.ask.kind === "exits" && f.phase === "done"),
+    );
+    if (!told) out.push({ key, missed });
     seen.add(key);
   }
   return out;
 }
+
+/** Why a position closed that nobody on this page asked to close. */
+export const REASON = { close: undefined, "stop-loss": "Its stop loss was reached.", "take-profit": "Its take profit was reached.", halt: "The challenge ended." };
 
 /** Seconds until the price at `from` is final, at chain time `now`. */
 export const secondsLeft = (from: bigint, lag: bigint, now: number) => Math.max(0, Math.ceil(Number(from + lag) - now));
 
 /** How long a finished request stays on screen. */
 export const LINGER_MS = { filled: 6_000, done: 6_000, resting: 6_000, rejected: 15_000 } as const;
+
+const RANK: Record<Phase, number> = { submitting: 0, rejected: 1, filled: 2, done: 2, resting: 2, unknown: 3, waiting: 3 };
+
+/**
+ * Requests in the order they are told: what was just asked for, then how
+ * others ended, oldest first, then what still waits. An order cancelled here
+ * is left out, as the request that cancelled it says so.
+ */
+export function queueOf(flows: readonly Flow[]): Flow[] {
+  const cancelled = new Set(flows.map((f) => f.ask.kind === "cancel" && f.ask.order));
+  return flows
+    .filter((f) => !(f.phase === "done" && f.order !== undefined && cancelled.has(f.order)))
+    .sort((x, y) => RANK[x.phase] - RANK[y.phase] || (isOver(x) ? x.id - y.id : y.id - x.id));
+}
+
+/** Whether the state has fills that `h`, read for it, does not: the node asked for the events is behind. */
+export const lacksFills = (h: Pick<AccountHistory, "fills" | "complete">, s: Pick<AccountState, "cursor" | "balance">, start: bigint): boolean =>
+  h.complete && h.fills.reduce((sum, f) => (f.tick <= s.cursor ? sum + f.realized - f.fee : sum), start) !== s.balance;
