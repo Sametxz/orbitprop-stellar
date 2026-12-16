@@ -94,7 +94,7 @@ export interface Rules {
    */
   p1_bps: number;
   /**
-   * Phase 2 profit target (cumulative, same account), bps of start.
+   * Phase 2 profit target, bps of start (on a new account).
    */
   p2_bps: number;
   /**
@@ -204,7 +204,7 @@ export interface Product {
  */
 export interface Challenge {
   /**
-   * The venue account of the current stage (a new one once funded).
+   * The venue account of the current stage.
    */
   account: bigint;
   /**
@@ -223,6 +223,10 @@ export interface Challenge {
    * Tokens paid to the trader.
    */
   paid: bigint;
+  /**
+   * The account phase 2 ran on; 0 until phase 1 is passed.
+   */
+  phase2: bigint;
   product: number;
   /**
    * Tokens held in the vault for this challenge's payouts.

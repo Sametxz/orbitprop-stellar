@@ -8,11 +8,12 @@
 //!   challenge can ever be paid, in total: it is reserved once, at join, and
 //!   never topped up. Sales stop when the vault cannot reserve it, so every
 //!   challenge's remaining payouts are always covered.
-//! - **Phases.** Phase 1 and phase 2 run on the same venue account with
-//!   cumulative profit targets. The trader moves on with `progress` once the
-//!   account is flat and at the target; passing phase 2 opens a fresh funded
-//!   account. Moving on is the trader's own call, so no keeper or other
-//!   caller can change the outcome.
+//! - **Phases.** Phase 1, phase 2 and the funded stage each run on a venue
+//!   account of their own, opened at the start balance with the product's
+//!   limits. The trader moves on with `progress` once the current account is
+//!   flat and at its target. Moving on is the trader's own call, so no keeper
+//!   or other caller can change the outcome. Only the current account counts:
+//!   nothing done on a passed one can fail, advance or pay the challenge.
 //! - **Failure.** A halted venue account fails the challenge and returns its
 //!   reserve to the vault. A halt is final, so anyone may record it with
 //!   `release`; trader calls record it too.
@@ -116,7 +117,7 @@ pub trait VenueInterface {
 pub struct Rules {
     /// Phase 1 profit target, bps of start.
     pub p1_bps: u32,
-    /// Phase 2 profit target (cumulative, same account), bps of start.
+    /// Phase 2 profit target, bps of start (on a new account).
     pub p2_bps: u32,
     /// Trader's share of funded profit.
     pub split_bps: u32,
@@ -169,8 +170,10 @@ pub struct Challenge {
     pub id: u64,
     pub trader: Address,
     pub product: u32,
-    /// The venue account of the current stage (a new one once funded).
+    /// The venue account of the current stage.
     pub account: u64,
+    /// The account phase 2 ran on; 0 until phase 1 is passed.
+    pub phase2: u64,
     pub stage: Stage,
     pub fee: i128,
     pub joined_at: u64,
@@ -481,6 +484,7 @@ impl PropChallenge {
                 trader: trader.clone(),
                 product,
                 account,
+                phase2: 0,
                 stage: Stage::Phase1,
                 fee,
                 joined_at: env.ledger().timestamp(),
@@ -513,10 +517,10 @@ impl PropChallenge {
         Ok(account)
     }
 
-    /// Move to the next stage: phase 1 -> phase 2 on the same account, phase
-    /// 2 -> funded on a new account. The account must be current, flat and
-    /// at its target. If it has halted, the challenge fails instead and the
-    /// call succeeds so the failure is recorded. Returns the stage after.
+    /// Move to the next stage (phase 1 -> phase 2 -> funded) on a new account.
+    /// The current account must be up to date, flat and at its target. If it
+    /// has halted, the challenge fails instead and the call succeeds so the
+    /// failure is recorded. Returns the stage after.
     pub fn progress(env: Env, trader: Address, challenge: u64) -> Result<Stage, Error> {
         let mut ch = load_challenge(&env, challenge)?;
         authorize(&ch, &trader)?;
@@ -525,20 +529,20 @@ impl PropChallenge {
             return Ok(Stage::Failed);
         }
         let p = load_product(&env, ch.product)?.product;
-        let target = match ch.stage {
-            Stage::Phase1 => p.rules.p1_bps,
-            Stage::Phase2 => p.rules.p2_bps,
+        let (target, next) = match ch.stage {
+            Stage::Phase1 => (p.rules.p1_bps, Stage::Phase2),
+            Stage::Phase2 => (p.rules.p2_bps, Stage::Funded),
             Stage::Funded | Stage::Failed => return Err(Error::BadStage),
         };
         ready(&s)?;
         if s.balance < target_of(p.limits.start, target)? {
             return Err(Error::TargetNotMet);
         }
-        if ch.stage == Stage::Phase1 {
-            ch.stage = Stage::Phase2;
+        ch.stage = next;
+        ch.account = open_account(&env, &ch.trader, &p);
+        if next == Stage::Phase2 {
+            ch.phase2 = ch.account;
         } else {
-            ch.stage = Stage::Funded;
-            ch.account = open_account(&env, &ch.trader, &p);
             ch.funded_at = env.ledger().timestamp();
         }
         save_challenge(&env, &ch);
@@ -801,9 +805,8 @@ fn validate(p: &Product) -> Result<(), Error> {
         && (1..=5).contains(&l.max_positions)
         && l.max_fill_delay_ticks <= 100
         && p.finality_lag <= 86_400
-        && 0 < r.p1_bps
-        && r.p1_bps < r.p2_bps
-        && r.p2_bps <= 10_000
+        && (1..=10_000).contains(&r.p1_bps)
+        && (1..=10_000).contains(&r.p2_bps)
         && (1..=10_000).contains(&r.split_bps)
         && (1..=10_000).contains(&r.cap_bps)
         && r.buffer_bps <= 10_000
