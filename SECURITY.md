@@ -21,7 +21,7 @@ anyone can check it. Here is who can affect what.
 | `venue` contract | Run accounts by fixed rules | Be changed: it has no admin and no upgrade function | `/verify` (WASM hash, exported functions) |
 | `prop_challenge` admin | Add products; change a product (including its oracle) until the first is sold; switch products on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a sold product; touch reserved payout funds; change any account's rules or outcome. Each challenge's payouts are bounded by its lifetime cap, reserved at join (in the current program; see "Replaced programs") | `/verify` (hash, wiring, vault, cap below fee on the demo product) |
 | Anyone | Fund the vault; advance any account; extend the Reflector archive; open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written. Not archiving a tick within the feed's history does lose that price for everyone (see "Trust window") | Core property tests; `verify_account` |
-| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
+| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. Accounts opened by others cost it at most 100 reads per pass, so very many of them with open orders can delay it after a restart. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
 | Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke. The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract | `get_account` shows the delegate and its last ledger |
 | Reflector's operators | Publish the prices of the 10K to 100K plans | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
 | `demo_oracle` (Sprint plan) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: Sprint is a demo, and its lifetime payout cap (8 USDC) is below its fee (10 USDC), so knowing the future does not pay. The plans on Reflector are the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
@@ -43,11 +43,17 @@ anyone can check it. Here is who can affect what.
 - Account numbers come from one counter. If others open accounts between a
   purchase's simulation and its ledger, the number moves on. The SDK leaves
   room for 4 such accounts; with more, the transaction fails without taking
-  the fee and has to be signed again.
+  the fee and has to be signed again. Opening an account costs little, so
+  somebody willing to open more than 4 per ledger, all the time, can hold up
+  purchases and stage changes on purpose. They cannot change or take
+  anything. A later venue should derive account numbers from the trader, so
+  that nobody else can move them.
 - **Idle challenges.** A challenge has no time limit, and its payout reserve
   stays locked until it fails or is paid out. Nobody, the admin included,
   can end an idle one, so abandoned challenges keep part of the vault
-  locked.
+  locked. Buying many challenges to leave them idle can use up the free
+  funds on purpose, at the price of their fees; sales then stop until
+  someone adds funds. Rewards already set aside are not affected.
 
 ## Prices and time
 
