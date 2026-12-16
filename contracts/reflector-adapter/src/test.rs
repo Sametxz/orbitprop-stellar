@@ -161,9 +161,9 @@ fn px(k: u64) -> i128 {
 }
 
 impl Setup {
-    /// Source with BTC prices for windows 1..n, all published; the adapter is
+    /// Source with prices for windows 1..n, all published; the adapter is
     /// created when the source has published window 0, so its archive starts
-    /// with window 1. ETH is archived too but has no prices.
+    /// with window 1.
     fn new(n: u64) -> Self {
         let env = Env::default();
         env.mock_all_auths();
@@ -185,9 +185,15 @@ impl Setup {
         s
     }
 
-    /// The source's BTC price for window `k`, which it publishes as the window ends.
+    /// The source's price of both assets for window `k`, which it publishes as
+    /// the window ends.
     fn set(&self, k: u64, price: i128) {
         self.src().set(&btc(), &tick(k + 1), &price);
+        self.set_eth(k, price);
+    }
+
+    fn set_eth(&self, k: u64, price: i128) {
+        self.src().set(&eth(), &tick(k + 1), &price);
     }
 
     /// The source has published window `k` and no later one; it is at least that late.
@@ -225,6 +231,7 @@ impl Setup {
 fn reads_come_only_from_the_archive_up_to_its_head() {
     let s = Setup::new(10);
     let a = s.adapter();
+    s.set_eth(2, 0);
     assert_eq!(a.resolution(), RES as u32);
     assert_eq!(a.decimals(), 14);
     assert_eq!(a.source(), s.source);
@@ -251,10 +258,10 @@ fn reads_come_only_from_the_archive_up_to_its_head() {
     let v = a.prices_range(&btc(), &tick(1), &10);
     assert_eq!(v.len(), 4);
     assert!(v.iter().all(|p| p.is_some()));
-    // ETH has no prices at the source: archived as gaps.
+    // ETH has no price for tick 2 at the source: a gap of ETH only.
     let v = a.prices_range(&eth(), &tick(1), &10);
-    assert_eq!(v.len(), 4);
-    assert!(v.iter().all(|p| p.is_none()));
+    let there: std::vec::Vec<bool> = v.iter().map(|p| p.is_some()).collect();
+    assert_eq!(there, [true, false, true, true]);
     // Before the archive started: never served.
     assert_eq!(a.price(&btc(), &T0), None);
 }
@@ -263,6 +270,9 @@ fn reads_come_only_from_the_archive_up_to_its_head() {
 fn the_latest_prices_come_newest_first_without_gaps() {
     let s = Setup::new(40);
     let a = s.adapter();
+    for k in 1..40 {
+        s.set_eth(k, 0);
+    }
     assert_eq!(a.base(), Asset::Other(symbol_short!("USD")));
     assert_eq!(a.assets(), vec![&s.env, btc(), eth()]);
     // Nothing is archived yet.
@@ -306,7 +316,7 @@ fn record_is_in_order_capped_and_stops_at_what_the_source_published() {
     let ev = Archived {
         from: tick(65),
         to: tick(79),
-        prices: 15,
+        prices: 30,
     };
     assert_eq!(
         s.env.events().all().events().last().unwrap(),
@@ -381,20 +391,52 @@ fn a_feed_that_fails_is_waited_for() {
     }
 }
 
-/// One asset whose price cannot be read is a gap of that asset; it holds up
-/// no other.
+/// One asset whose price cannot be read is a gap of that asset. It holds up the
+/// others by one tick, not more.
 #[test]
-fn one_asset_that_fails_holds_up_no_other() {
+fn one_asset_that_fails_is_a_gap_once_the_feed_has_gone_on() {
     let s = Setup::new(10);
     let a = s.adapter();
-    s.src().set(&eth(), &tick(4), &px(3));
-    s.src().set(&eth(), &tick(5), &px(4));
     assert_eq!(a.record(&3), 3);
     s.src().break_it(&Fault::OneAsset);
-    assert_eq!(a.record(&10), 6);
+    assert_eq!(a.record(&10), 5, "all but the feed's latest");
     assert_eq!(a.price(&eth(), &tick(3)).unwrap().price, px(3));
     assert_eq!(a.price(&eth(), &tick(4)), None);
+    assert_eq!(a.price(&btc(), &tick(8)).unwrap().price, px(8));
+    s.set(10, px(10));
+    s.publish(10);
+    assert_eq!(a.record(&10), 1);
     assert_eq!(a.price(&btc(), &tick(9)).unwrap().price, px(9));
+}
+
+/// A feed may publish its assets one after the other. Whoever archives in
+/// between must not make a gap of a price that is about to come: they would
+/// choose what an account sees of, say, a crash.
+#[test]
+fn nobody_makes_a_gap_of_a_price_that_is_on_its_way() {
+    let s = Setup::new(5);
+    let a = s.adapter();
+    assert_eq!(a.record(&10), 4);
+    s.src().set(&btc(), &tick(6), &px(5));
+    s.publish(5);
+    assert_eq!(a.record(&10), 0, "ETH's price is not there yet");
+    assert_eq!(a.last_timestamp(), tick(4));
+    assert_eq!(a.price(&btc(), &tick(5)), None);
+    s.set_eth(5, px(5));
+    assert_eq!(a.record(&10), 1);
+    for asset in [btc(), eth()] {
+        assert_eq!(a.price(&asset, &tick(5)).unwrap().price, px(5));
+    }
+    // One that does not come by the next tick is a gap.
+    s.src().set(&btc(), &tick(7), &px(6));
+    s.publish(6);
+    assert_eq!(a.record(&10), 0);
+    s.set(7, px(7));
+    s.publish(7);
+    assert_eq!(a.record(&10), 2);
+    assert_eq!(a.price(&btc(), &tick(6)).unwrap().price, px(6));
+    assert_eq!(a.price(&eth(), &tick(6)), None);
+    assert_eq!(a.price(&eth(), &tick(7)).unwrap().price, px(7));
 }
 
 /// If a feed never comes back, the archive goes on without it after a while,

@@ -20,7 +20,10 @@
 //!   (anyone may call it; the keeper does every tick) copies the next ticks
 //!   after the archive's head, and only ticks the feed has already published.
 //!   For each asset it stores the price the feed has for exactly that tick, or
-//!   nothing if the feed has none (a gap).
+//!   nothing if the feed has none (a gap). A price that is missing while the
+//!   others are there may still be on its way: a tick with one is archived only
+//!   once the feed has published the next, so that nobody can make a gap of a
+//!   price by being quick.
 //! - `last_timestamp` is the archive's head. The venue never processes a tick
 //!   after it, and every tick up to it is settled for good: a price that can
 //!   never change, or a gap that can never be filled. Every caller sees the
@@ -280,8 +283,9 @@ impl ReflectorAdapter {
     }
 
     /// Archive up to `n` (at most [`MAX_RECORD_TICKS`]) ticks after the head,
-    /// in order, stopping where the source has not published yet or does not
-    /// answer. Ticks it did not give within [`GIVE_UP_SECS`] are gaps; a call
+    /// in order, stopping where the source has not published yet, may still
+    /// have a price to come, or does not answer. Ticks it did not give within
+    /// [`GIVE_UP_SECS`] are gaps; a call
     /// that writes such gaps writes nothing else. Anyone may call it. Returns
     /// how many ticks were archived.
     pub fn record(env: Env, n: u32) -> u32 {
@@ -309,31 +313,37 @@ impl ReflectorAdapter {
             let Some(end) = next.checked_add(res) else {
                 break;
             };
+            let mut found = [None; MAX_ASSETS as usize];
             let mut settled = giving_up && given_up(next);
-            if published.is_some_and(|p| end <= p) {
-                let (k, slot) = chunk_slot(next, res);
-                for (i, asset) in assets.iter().enumerate() {
-                    // One asset that fails is a gap. If all of them do, it is
-                    // the source that fails, and it is waited for.
-                    let Some(price) = ask(&src, &asset, end) else {
-                        continue;
-                    };
-                    settled = true;
-                    let Some(price) = price else {
-                        continue;
-                    };
-                    let key = (i as u32, k);
-                    let mut c = match chunks.get(key) {
-                        Some(c) => c,
-                        None => read_chunk(&env, &asset, k).unwrap_or_else(|| empty_chunk(&env)),
-                    };
-                    c.set(slot, price);
-                    chunks.set(key, c);
-                    prices += 1;
+            if let Some(latest) = published.filter(|p| end <= *p) {
+                let (mut answered, mut missing) = (false, false);
+                for (asset, price) in assets.iter().zip(found.iter_mut()) {
+                    let answer = ask(&src, &asset, end);
+                    answered |= answer.is_some();
+                    *price = answer.flatten();
+                    missing |= price.is_none();
                 }
+                // If every call fails it is the source that does, and it is
+                // waited for. One asset that fails or has no price is a gap,
+                // once the source has gone on without it.
+                settled = answered && (!missing || end.saturating_add(res) <= latest);
             }
             if !settled {
                 break;
+            }
+            let (k, slot) = chunk_slot(next, res);
+            for ((i, asset), price) in assets.iter().enumerate().zip(found) {
+                let Some(price) = price else {
+                    continue;
+                };
+                let key = (i as u32, k);
+                let mut c = match chunks.get(key) {
+                    Some(c) => c,
+                    None => read_chunk(&env, &asset, k).unwrap_or_else(|| empty_chunk(&env)),
+                };
+                c.set(slot, price);
+                chunks.set(key, c);
+                prices += 1;
             }
             t = next;
             ticks += 1;
