@@ -6,9 +6,9 @@ challenge account as its delegate.
 | Tool | What it does | Needs a key |
 |---|---|---|
 | `list_products` | Products: fee, size, targets, loss floors, markets, price source | no |
-| `get_account` | Status, the challenge it belongs to and whether it still counts for it (each phase has its own account), equity, balance, halt floor, positions, orders, freshness, delegate | no |
+| `get_account` | Status, the challenge it belongs to and whether it still counts for it (each phase has its own account), equity, balance, halt floor, positions, orders, freshness, delegate, and when the account ends if nobody trades it | no |
 | `get_prices` | Latest final oracle price of each market | no |
-| `verify_account` | Replays the account's fills against the oracle and the fill rules | no |
+| `verify_account` | Replays the account's fills and loss limits against the oracle and the rules | no |
 | `verify_deployment` | Contract WASM hashes and how the contracts point at each other | no |
 | `place_order` | Market, limit or stop entry, optional stop loss / take profit | delegate |
 | `set_brackets`, `close_position`, `cancel_order` | Manage positions and orders | delegate |
@@ -27,6 +27,8 @@ challenge account as its delegate.
   what a stranger wrote.
 - A delegate can place, change and cancel orders. It cannot claim payouts,
   withdraw or move funds; the venue enforces this, not the server.
+- Orders the agent left stay in force after its access is revoked, until the
+  owner cancels them.
 - An agent can lose the challenge it trades. `ORBIT_AGENT_MAX_NOTIONAL` caps
   the size of one order; this server enforces it, not the contract.
 - Use a key made for the agent, never the owner's key.

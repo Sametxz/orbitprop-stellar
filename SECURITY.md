@@ -19,29 +19,34 @@ anyone can check it. Here is who can affect what.
 | Party | Can | Cannot | Check it with |
 |---|---|---|---|
 | `venue` contract | Run accounts by fixed rules | Be changed: it has no admin and no upgrade function | `/verify` (WASM hash, exported functions) |
-| `prop_challenge` admin | Add products; change a product (including its oracle) until the first is sold; switch products on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a sold product; touch reserved payout funds; change any account's rules or outcome. Each challenge's payouts are bounded by its lifetime cap, reserved at join (in the current program; see "Replaced programs") | `/verify` (hash, wiring, vault, cap below fee on the demo product) |
-| Anyone | Fund the vault; advance any account; extend the Reflector archive; open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written. Not archiving a tick within the feed's history does lose that price for everyone (see "Trust window") | Core property tests; `verify_account` |
-| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. It archives prices first in every pass and follows only accounts our programs opened; after a restart it reads past everybody else's 200 at a time, so opening many does not hold up prices or orders. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
-| Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke. The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract. The server refuses accounts our programs did not open, since a stranger can open one with texts and prices of their own and name the agent's key its delegate | `get_account` shows the delegate and its last ledger |
-| Reflector's operators | Publish the prices of the 10K to 100K plans | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
+| `prop_challenge` admin | Add products; switch their sale on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a product once it is added, sold or not; end, change or pay a challenge; touch reserved payout funds. Each challenge's payouts are bounded by its lifetime cap, reserved at join | `/verify` (hash, wiring, vault, cap below fee on the demo product) |
+| Anyone | Fund the vault; advance any account; extend the Reflector archive; record that a challenge is over (`release`); open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written, and `release` does nothing while the challenge goes on. Not archiving a tick within the feed's history does lose that price for everyone (see "Trust window") | Core property tests; `verify_account` |
+| Keeper (ours, on Fly.io) | Choose when accounts are advanced, the archive is extended and the end of a challenge is recorded | Change outcomes; a trader or anyone can do the same instead. It archives prices first in every pass and follows only accounts our programs opened; after a restart it reads past everybody else's 200 at a time, so opening many does not hold up prices or orders. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
+| Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke (orders it left stay in force until they are cancelled). The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract. The server refuses accounts our programs did not open, since a stranger can open one with texts and prices of their own and name the agent's key its delegate | `get_account` shows the delegate and its last ledger |
+| Reflector's operators | Publish the prices of the 10K to 100K plans | Rewrite a price once it is archived | `/verify` shows the feed address and the newest prices next to Chainlink's. The contracts take a price as it comes (see "If something stops") |
 | `demo_oracle` (Sprint plan) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: Sprint is a demo, and its lifetime payout cap (8 USDC) is below its fee (10 USDC), so knowing the future does not pay. The plans on Reflector are the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
 | Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with a wallet without your approval in that wallet. A script from elsewhere does not run: every address has a content security policy, and pages may only talk to the network's servers | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
 | RPC providers (SDF; Ankr when SDF's is down or unhealthy) | Answer reads and simulations, possibly wrongly; be down (the web server, and the keeper after repeated failures, then use the other; a page, the MCP server and the scripts keep the RPC they started with) | Forge a signed transaction, or get more signed than the call itself (see "What gets signed"); take over from a working SDF RPC (a fallback is used only when SDF's fails its health and passphrase check, never for reporting a later ledger) | Run the SDK checks against another RPC |
 
 ## What gets signed
 
-An RPC's simulation says what a signature covers and what the call costs, and
-every contract the call reaches has a say in it: the price source of an
-account could ask to move the signer's tokens. So the SDK checks each
-transaction before any key signs it, also one that signs without asking:
+A signature covers a call and whatever the call reaches, if that asks for
+it. The price source of an account is a contract too, and one that is called
+while a signature is in use could ask to move the signer's tokens under the
+same one. Two independent things prevent it:
 
-- The signature covers the one call it is for and nothing below it. Buying a
-  challenge may also move the fee: exactly the token and the amount the buyer
-  was shown.
-- The network fee is at most 20 XLM (ours came to 4.2 at most), and the
-  transaction expires after one to three minutes. A clock more than a day
-  behind the network's is refused.
-- A purchase that failed is not sent again by itself.
+- **The contracts** ask for a signature only after their last call to a
+  price source. A signature covers the one call, and for `join` the fee.
+- **The SDK** checks each transaction before any key signs it, also one that
+  signs without asking, because it is an RPC's simulation that says what a
+  signature covers and what the call costs:
+  - The signature covers the one call it is for and nothing below it. Buying
+    a challenge may also move the fee: exactly the token and the amount the
+    buyer was shown.
+  - The network fee is at most 20 XLM (ours came to 4.2 at most), and the
+    transaction expires after one to three minutes. A clock more than a day
+    behind the network's is refused.
+  - A purchase that failed is not sent again by itself.
 
 ## Accounts of a challenge
 
@@ -55,31 +60,63 @@ transaction before any key signs it, also one that signs without asking:
   those: it uses only the accounts it opened itself.
 - A delegate key is set per account. It does not follow the challenge to the
   next account; the owner sets it again.
-- Account numbers come from one counter. If others open accounts between a
-  purchase's simulation and its ledger, the number moves on. The SDK leaves
-  room for 4 such accounts; with more, the transaction fails without taking
-  the fee and has to be signed again. Opening an account costs little, so
-  somebody willing to open more than 4 per ledger, all the time, can hold up
-  purchases and stage changes on purpose. They cannot change or take
-  anything. A later venue should derive account numbers from the trader, so
-  that nobody else can move them.
-- **Idle challenges.** A challenge has no time limit, and its payout reserve
-  stays locked until it fails or is paid out. Nobody, the admin included,
-  can end an idle one, so abandoned challenges keep part of the vault
-  locked. Buying many challenges to leave them idle can use up the free
-  funds on purpose, at the price of their fees; sales then stop until
-  someone adds funds. Rewards already set aside are not affected.
+- Each program's accounts are numbered in a row of their own, so nobody who
+  opens accounts elsewhere can move the number of a program's next one. If
+  other customers of the same program buy or move on between a purchase's
+  simulation and its ledger, the number does move on. The SDK leaves room
+  for 4 of them; with more, the transaction fails without taking the fee and
+  has to be signed again. To cause that on purpose somebody would have to
+  buy more than 4 challenges per ledger.
+- **Unused challenges end.** When a trader has placed and cancelled nothing
+  for 30 days (7 on Sprint), the account expires: its positions close at
+  their last prices and its orders are cancelled. That also holds for a
+  stage that reached its target but was never moved on from. The payout
+  reserve then returns to the vault, so nobody can lock it up for good by
+  buying challenges and leaving them. A payout that is due at that moment
+  stays reserved for the trader until it is claimed, without a time limit.
 
 ## Prices and time
 
-- A tick counts once it is final: `tick + finality_lag <= now` (120 s for
-  the plans on Reflector), **and** the oracle has published it (its SEP-40
+- An order fills at a tick after it was placed, never at one that has
+  passed.
+- A tick counts once it is final: `tick + finality_lag <= now` (360 s for
+  the plans on Reflector), **and** the oracle has it (its SEP-40
   `last_timestamp`). A late feed delays processing; it never lets a tick be
   skipped. Trader calls made meanwhile queue (at most 4) and apply with the
   same result.
-- The Reflector adapter archives the feed in order and only what the feed
-  has published. A tick the feed never had is a gap for everyone; a
-  missing price never fills a market order beyond its wait.
+- What Reflector publishes for a time is the average of the trades in the
+  five minutes *before* it. The archive serves it under the time those five
+  minutes begin, so the price an order gets is made of trades nobody had
+  made when it was placed. Such an order therefore fills 6 to 11 minutes
+  after it was placed.
+- **Why not the last price on chain?** It can be old, and whoever watches an
+  exchange sees by how much. Chainlink's feeds on Stellar, for example, get a
+  new price when the market has moved by 0.5 %.
+  `scripts/stale-price.mjs` replays eleven days of them (testnet, run on
+  16 Dec 2026): a bot that is filled at once wins 88 % of its trades and
+  passes both phases in 92 % of 239 starts, half of those within four hours.
+  Filled at the first price made after its order, it wins 51 %. So
+  Chainlink's prices fill nothing; `/verify` shows them next to ours as a
+  second opinion.
+- **No order is picked by the price it gets.** An average lags the market:
+  when the average of five minutes says that a stop was reached, the market
+  has on average gone half as far again. Filled at that price, a stop would
+  be a bargain, without anybody knowing the future: in our tests a bot that
+  only places stops around a price moving at random gained 0.09 to 0.11 % a
+  trade that way, against 0.09 % in fees. So a stop or stop loss that a price
+  reaches becomes a market order, and the price after that one fills it. The
+  margin an entry may use is counted at the prices before its own, and a
+  limit keeps its margin from later ones whether it is reached or not, so
+  that margin does not do the picking either.
+- The archive copies the feed in order and only what the feed has published.
+  A tick the feed never had is a gap for everyone. A feed that does not
+  answer, or no longer looks like the one the archive began with, makes no
+  gaps: the archive waits for it. A price that is missing while the others
+  are there becomes a gap only once the feed has gone on to the next tick.
+- **A market without prices.** A position keeps the last price its market
+  had. Equity, margin and the loss limits go on using it, so a silent market
+  does not switch the limits off. A market order waits a few ticks for a
+  price and is then cancelled.
 - **Trust window.** Reflector keeps about a day of history. A tick must be
   archived within that day; if nobody archives it in time (the keeper is
   down and nobody else calls `record`), it is archived as a gap. The gap is
@@ -89,34 +126,90 @@ transaction before any key signs it, also one that signs without asking:
   would not count). The keeper archives on every pass and logs an alert
   for each gap it archives and when the archive trails the clock by more
   than an hour.
-- **Known problem of the deployed adapter.** Reflector's price for a time is
-  the average of the trades in the five minutes *before* it. An order still
-  gets that price when it is placed seconds before, with nearly all of the
-  average known. We measured it on 16 December 2026 over seven hours: a bot
-  that followed the last trades would have made 2 to 5 % at 1x leverage. The
-  fix is to serve a price under the time its five minutes begin, so that an
-  order only gets prices made after it. It needs a new adapter and new
-  products, which are not deployed yet. Until then the results of the 10K to
-  100K plans do not show skill.
 - Archived prices live in persistent storage extended to the network's
   maximum TTL on each write. If an entry expires, reads fail until someone
   restores it; an expired price is never read as missing.
 
-## Replaced programs
+## If something stops
 
-`prop_challenge` has no upgrade function, so a fix ships as a new program on
-the same venue (`deploy.mjs --program-only`). The old program's products are
-switched off and its free vault funds move to the new one; funds reserved
-for challenges already bought stay with the old program, and those
-challenges keep running under the old code. If the price adapter is
-replaced too, the keeper goes on archiving prices in the old one, so no
-price is lost for accounts opened on it. `deployments/<network>.json`
-lists every replaced program (`prop_challenge.replaces`).
+| What stops | What happens |
+|---|---|
+| The trader | The account expires after 30 days (Sprint: 7) and its reserve is freed; a payout that is due stays theirs (see "Unused challenges end") |
+| Our keeper | Nothing is lost for most of a day, only later. Anyone may advance an account, extend the price archive or record an end, and the account page does it when the keeper is late |
+| Reflector, for a while | Accounts wait and orders queue. Nothing is skipped |
+| Reflector, for good | The archive waits two days for each price and then goes on without it. Positions can be closed at their last price once it is a day old, and accounts nobody uses expire as always. Fees are not refunded |
+| Reflector's honesty: it publishes a wrong price | It counts. The archive copies what the feed says, and nobody can take a price back. Every five minutes the keeper compares the newest prices with Chainlink's on Stellar and logs an alert when a market is more than 2 % apart (in 31 hours of December 2026 it was never more than 0.5 %), so that the admin can stop selling the plans that use it. Running challenges go on with it. `/verify` shows the same comparison. SOL has no Chainlink feed on testnet |
+| One market of the feed | Its positions count at their last price, its market orders are cancelled after a few ticks, the other markets go on |
+| The RPC | The web server and the keeper use the second one. A transaction whose outcome nobody can tell is reported as open, with its hash; a purchase is never sent a second time |
+| The website | It only makes calls to the contracts. The SDK, the scripts and the MCP server make the same ones |
+| The vault's free funds | No further challenge can be sold. Those sold have their payouts reserved |
+| The admin | No new products and no withdrawals. Sold challenges, payouts and the recording of ends need no admin |
+| An entry's time in storage | The network archives an entry that nobody has written to for one to six months. Calls that need it fail until somebody restores it; nothing is lost or read as missing |
 
-Our keeper serves the challenges of replaced programs until they end, and
-anyone can advance them too; the web app lists challenges through the
-current program only. Two programs were replaced on testnet. Both were paid
-in test XLM, their products are off and their free funds are 0:
+## What was attacked
+
+The tests below play an attacker and run in CI. `pnpm proofs` puts some of
+the attempts on testnet as failed transactions; `/verify` lists them.
+
+| Attempt | What holds | Test |
+|---|---|---|
+| Call every function that changes something without a signature, or with the wrong one | Nothing changes: no state, no balance | `nobody_gets_anything_without_the_right_signature` in `contracts/prop-challenge/src/attack_test.rs` |
+| Long random games in which traders who know the prices to come, strangers and the admin do whatever the contracts let them | The vault's books are right after every move; every account ends like a twin that only its trader ever touched; when all have left, nothing is locked up | `hostile_worlds_keep_the_books_and_the_outcomes`, same file |
+| A price source that asks for its callers' tokens | It gets nothing | `a_price_source_cannot_use_the_signature_of_a_call_that_reads_it`, same file |
+| Order just before a price, knowing most of its trades | The order gets the next window's price | `past_trades_do_not_tell_the_fill_price` in `contracts/reflector-adapter/src/test.rs` |
+| Choose when, how far and by whom an account is advanced, or when a price is archived | Same outcome | `path_independence` in `crates/orbit-core/tests/engine_props.rs`, `venue_outcome_does_not_depend_on_when_the_feed_publishes_or_is_archived` in the adapter's tests |
+| Have a stop, a stop loss or one's own margin pick the orders that get a good price | A price goes to the same orders whatever it is, and bots that try earn nothing before fees | `crates/orbit-core/tests/blind_fills.rs` |
+| Archive a tick while the feed has only some of its prices, to make gaps of the others | The archive waits for them until the feed goes on | `nobody_makes_a_gap_of_a_price_that_is_on_its_way` in the adapter's tests |
+| Call from so deep inside other contracts that the price source cannot answer, to have an account taken for up to date | It is not reported as up to date, so no program acts on it | `an_account_is_not_settled_if_its_price_source_is_silent` in `contracts/venue/src/test.rs` |
+| Make a market silent, or wait for it, to escape a loss limit | The last price counts | `a_market_without_prices_does_not_switch_the_loss_limits_off` in `crates/orbit-core/src/engine.rs` |
+| Take more than the cap with a price series that is known in full | The cap holds | `a_known_series_cannot_take_more_than_the_cap` in `contracts/prop-challenge/src/test.rs` |
+| Sit at a target and move on long after the account's time is up | The next phase is closed from that second on | `a_passed_phase_nobody_moves_on_from_expires`, same file |
+| Trade on, or profit from, an account the challenge has left, or one opened in somebody's name | It does not count | `a_passed_account_no_longer_counts`, `accounts_opened_by_others_never_count`, same file |
+| Hide a fill, report one a unit off, a tick late or after the account's end, fill a stop at the price that reached it, or give a false reason for a cancel | The verifier notices | `packages/sdk/test/audit.test.ts` |
+| An RPC that has more signed than the call | Nothing is signed | `packages/sdk/test/covers.test.ts` |
+
+## Known limits
+
+- **Fees and payout caps are set for a testnet demo.** Passing takes no
+  proof of skill: whoever trades at random sometimes passes. With real
+  money, fees and caps would have to be set so that this does not pay on
+  average.
+- **A stop loss closes one price late:** at the one after the price that
+  reached it, which is five minutes later on the Reflector plans and ten
+  seconds on Sprint. The loss can be larger than planned, and the account can
+  break a loss limit in between, which ends the challenge.
+- **Orders of a revoked delegate** stay in force, and so do up to four
+  requests still waiting in the queue, until the owner cancels them.
+- **After a day without prices** a position can be closed at its last price.
+  A trader who knows from elsewhere that the market has fallen avoids that
+  loss. The payout cap bounds what it is worth.
+- **The admin's key** is fixed at deployment. It can be replaced only through
+  the signers of its own Stellar account, where several can be required.
+- **The payment token** is Circle's test USDC. Its issuer could freeze the
+  vault, and payouts would wait until it is released.
+- **Tokens sent to a contract by mistake** stay there. `fund_vault` is the
+  way to add to the vault.
+
+## Replaced contracts
+
+No contract has an upgrade function, so a fix ships as a new contract. The
+old program's products are switched off and its free vault funds move to the
+new one. Funds reserved for challenges already bought stay with the old
+program, and those challenges keep running under the old code.
+`deployments/<network>.json` lists what was replaced.
+
+- **A new program on the same venue** (`deploy.mjs --program-only`): our
+  keeper serves the old program's challenges until they end, and goes on
+  archiving prices for them if the price archive was replaced too. The web
+  app lists challenges through the current program only.
+- **A new venue** (`deploy.mjs`): our keeper and web app serve the current
+  one. Anyone can still advance accounts on an earlier one, extend its price
+  archive and claim from its program, with the code of the commit it was
+  deployed from. If nobody extends its archive, its prices become gaps after
+  about a day.
+
+Two programs were replaced on testnet before. Both were paid in test XLM,
+their products are off and their free funds are 0:
 
 - `CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT` (until 16 Dec
   2026): phase 2 ran on the same account as phase 1. It holds 48 XLM
@@ -143,9 +236,20 @@ in test XLM, their products are off and their free funds are 0:
 ## Verification and its limits
 
 - `/verify` and `verifyAccount` replay every fill against the oracle and
-  the engine's fill rules, check that no pending, cancelled or bracket
-  order met its trigger without filling, and reconcile the balance.
-- They do not re-check margin, the daily and trailing floors or halts.
+  the engine's fill rules, check that no order that is waiting or was
+  cancelled should have filled, and reconcile the balance.
+- They replay the loss limits tick by tick: an account must have ended at
+  the first limit it broke, or when its time ran out, at the equity it had
+  then; not earlier, not later, and it must not have gone on after it.
+- These rules are written a second time for the verifier, in TypeScript, so
+  a mistake in one shows against the other. CI compares both on 40 random
+  accounts that the engine itself played
+  (`crates/orbit-core/examples/accounts.rs`); when the rules last changed,
+  on 17 Dec 2026, both agreed on 20,000.
+- They do not re-check margin: of an entry the venue cancelled for want of
+  margin they check only that it would have filled there. Nor can they tell
+  whether a trader asked for a cancel: the venue writes no event for that, but
+  the signed transaction is on chain.
 - They can only read events the RPC still keeps (about 7 days on testnet);
   older accounts are reported as not fully verified rather than as clean.
 - The contracts' WASM hashes on chain are compared with those recorded at
