@@ -210,12 +210,14 @@ record({
 if (admin) {
   const reader = new PropChallenge(network, programId);
   const vault = await reader.vault();
-  const tooMuch = vault.free + 10_000_000n; // one whole unit more than is free
+  // All of it: what somebody buys in the meantime cannot make that legitimate.
+  const all = vault.free + vault.reserved;
+  if (vault.reserved === 0n) throw new Error("nothing is reserved, so nothing would be refused");
   const withdraw = await landRefused({
     attacker: admin,
     contractId: programId,
     fn: "withdraw_free",
-    args: [addr(admin), i128(tooMuch)],
+    args: [addr(admin), i128(all)],
     authBySource: true,
     allowed: { source: admin.publicKey(), args: [addr(admin), i128(1n)] },
     expect: "Error(Contract, #6)",
@@ -224,7 +226,7 @@ if (admin) {
     id: "admin-reserved",
     allowed: false,
     who: "The program's admin",
-    tried: `tried to withdraw 1 ${USDC} more than the vault's free funds (${sdk.formatUnits(vault.free)} ${USDC} free, ${sdk.formatUnits(vault.reserved)} ${USDC} reserved for payouts)`,
+    tried: `tried to withdraw everything the vault holds (${sdk.formatUnits(vault.free)} ${USDC} free, and ${sdk.formatUnits(vault.reserved)} ${USDC} reserved for payouts)`,
     outcome: `refused on chain: ${withdraw.reason}, prop_challenge's InsufficientFree`,
     tx: withdraw.hash,
   });

@@ -30,10 +30,11 @@
 //
 // --wasm-from-ci deploys the release WASMs a CI run built (its
 // `release-wasm` artifact, fetched with the GitHub CLI) instead of building
-// here. The run must be for the commit checked out, or for an ancestor with
-// the same contract sources (the WASMs depend on nothing else), with no
-// uncommitted changes to them; every file must match the hash the run
-// recorded, and the deployment file names the run.
+// here. The run must be one of CI for a push to main, for the commit checked
+// out or an ancestor with the same contract sources (the WASMs depend on
+// nothing else), with no uncommitted changes to them; every file must match
+// the hash the run recorded and, where the repository is public, carry the
+// signed provenance of that run. The deployment file names the run.
 //
 // Needs stellar-cli 30.x on PATH; for `local`, `stellar container start local`.
 // Keys live in the gitignored .orbit/ folder, one deployer per network.
@@ -47,6 +48,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordedHashes, refuseRun } from "./lib/ci.mjs";
 import { moveFree } from "./lib/move.mjs";
 import { ASSETS, DECIMALS, RESOLUTION, syntheticSeries } from "./lib/series.mjs";
 import { parseToml } from "./lib/toml.mjs";
@@ -83,13 +85,14 @@ let build;
 /** Everything the release WASMs are built from. */
 const CONTRACT_SOURCES = ["contracts", "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
 
-/** Fetch a CI run's release WASMs and check them against its recorded hashes. */
+/** Fetch a CI run's release WASMs and check where they come from. */
 function wasmFromCi(runId) {
   const gh = (a) => execFileSync("gh", a, { cwd: root, encoding: "utf8" }).trim();
-  const run = JSON.parse(gh(["run", "view", runId, "--json", "headSha,conclusion,workflowName,url"]));
+  const run = JSON.parse(gh(["run", "view", runId, "--json", "headSha,headBranch,event,conclusion,workflowName,url"]));
   const git = (a) => execFileSync("git", a, { cwd: root, encoding: "utf8" }).trim();
   const head = git(["rev-parse", "HEAD"]);
-  if (run.conclusion !== "success") throw new Error(`CI run ${runId} did not succeed (${run.conclusion})`);
+  const why = refuseRun(run);
+  if (why) throw new Error(`the contracts of run ${runId} are not deployed: ${why}`);
   if (git(["status", "--porcelain", "--", ...CONTRACT_SOURCES])) {
     throw new Error(`uncommitted changes to the contract sources (${CONTRACT_SOURCES.join(" ")}); commit them and let CI build`);
   }
@@ -106,14 +109,18 @@ function wasmFromCi(runId) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   gh(["run", "download", runId, "--name", "release-wasm", "--dir", dir]);
-  const lines = readFileSync(join(dir, "wasm-sha256.txt"), "utf8").trim().split("\n");
+  const hashes = recordedHashes(readFileSync(join(dir, "wasm-sha256.txt"), "utf8"));
   // The artifact keeps the files' path under the repository root.
   const files = existsSync(join(dir, "venue.wasm")) ? dir : join(dir, "target", "wasm32v1-none", "release");
-  for (const line of lines) {
-    const [hash, name] = line.trim().split(/\s+\*?/);
-    if (sha256File(join(files, name)) !== hash) throw new Error(`${name} does not match the hash CI recorded`);
+  const { nameWithOwner, visibility } = JSON.parse(gh(["repo", "view", "--json", "nameWithOwner,visibility"]));
+  // GitHub signs builds of public repositories only.
+  const signed = visibility === "PUBLIC";
+  for (const [name, hash] of Object.entries(hashes)) {
+    const file = join(files, name);
+    if (sha256File(file) !== hash) throw new Error(`${name} does not match the hash CI recorded`);
+    if (signed) gh(["attestation", "verify", file, "--repo", nameWithOwner, "--signer-workflow", `${nameWithOwner}/.github/workflows/ci.yml`, "--source-digest", run.headSha, "--source-ref", "refs/heads/main"]);
   }
-  console.log(`   using the release WASMs of CI run ${runId} (${run.headSha.slice(0, 7)}), hashes checked`);
+  console.log(`   using the release WASMs of CI run ${runId} (${run.headSha.slice(0, 7)}), hashes ${signed ? "and signed provenance " : ""}checked`);
   wasmDir = files;
   build = { ciRun: Number(runId), commit: run.headSha, url: run.url };
 }
@@ -327,22 +334,12 @@ function tokenBalance(pay, address) {
   return BigInt(invoke(pay.sac, "balance", { id: address }, { send: "no" }));
 }
 
-/** Trust the asset and sell `xlm` units of XLM for it. Returns the units held after. */
-async function sellXlm(pay, key, address, xlm) {
-  classic("change-trust", { line: pay.name }, key);
-  const out = await quote("send", pay.asset, xlm);
-  classic(
-    "path-payment-strict-send",
-    {
-      "send-asset": "native",
-      "send-amount": xlm,
-      destination: address,
-      "dest-asset": pay.name,
-      "dest-min": (out * (10_000n - SLIPPAGE_BPS)) / 10_000n,
-    },
-    key,
-  );
-  return tokenBalance(pay, address);
+/** The least of the asset to accept for `xlm` units of XLM, at the best offer now. */
+const leastFor = async (pay, xlm) => ((await quote("send", pay.asset, xlm)) * (10_000n - SLIPPAGE_BPS)) / 10_000n;
+
+/** Sell `xlm` units of XLM for at least `least` of the asset, which `address` trusts already. */
+function sellXlm(pay, key, address, xlm, least) {
+  classic("path-payment-strict-send", { "send-asset": "native", "send-amount": xlm, destination: address, "dest-asset": pay.name, "dest-min": least }, key);
 }
 
 /** Make sure `address` holds `units` of the asset, buying the missing part with XLM. */
@@ -371,7 +368,10 @@ async function fundVault(pay, program, n) {
     // A fresh key per purchase: the friendbot gives an address XLM only once.
     const key = `orbit-${NETWORK}-funder-${Date.now().toString(36)}`;
     const from = await fundedKey(key);
-    const amount = await sellXlm(pay, key, from, FUNDER_XLM * TOKEN);
+    const xlm = FUNDER_XLM * TOKEN;
+    classic("change-trust", { line: pay.name }, key);
+    sellXlm(pay, key, from, xlm, await leastFor(pay, xlm));
+    const amount = tokenBalance(pay, from);
     invoke(program, "fund_vault", { from, amount: amount.toString() }, { source: key });
     total += amount;
     console.log(`   vault: +${whole(amount)} ${pay.asset.code} (${i + 1}/${n})`);
@@ -532,7 +532,7 @@ async function retireOne(pay, program, oldProgram, deployer) {
     free: () => BigInt(vault().free),
     held: () => tokenBalance(pay, deployer),
     withdraw: (amount) => invoke(oldProgram, "withdraw_free", { to: deployer, amount: amount.toString() }),
-    convert: same ? undefined : (amount) => sellXlm(pay, DEPLOYER, deployer, amount),
+    sale: same ? undefined : { least: (amount) => leastFor(pay, amount), sell: (amount, least) => sellXlm(pay, DEPLOYER, deployer, amount, least) },
     fund: (amount) => invoke(program, "fund_vault", { from: deployer, amount: amount.toString() }),
   });
   if (moved) {
@@ -738,8 +738,6 @@ async function main() {
   const oracles = { demo_oracle: oracle, ...(adapter ? { reflector: adapter.id } : {}) };
   const productIds = addProducts(program, oracles, products);
 
-  await seedVault(pay, program);
-
   const deployment = {
     network: NETWORK,
     startLedger,
@@ -753,8 +751,11 @@ async function main() {
       prop_challenge: { id: program, wasmSha256: sha256File(programWasm), token: pay.sac, asset: pay.asset, products: productIds },
     },
   };
+  // Written before any money moves, so that a failure below leaves a file that
+  // names these contracts; `--fund` then finishes the vault.
   mkdirSync(join(root, "deployments"), { recursive: true });
   writeFileSync(join(root, "deployments", `${NETWORK}.json`), JSON.stringify(deployment, null, 2) + "\n");
+  await seedVault(pay, program);
 
   console.log("6/6 smoke trade");
   await smoke(pay, venue, program, productIds, deployer);

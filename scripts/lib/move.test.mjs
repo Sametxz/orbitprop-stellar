@@ -23,7 +23,12 @@ function world({ same = false, failAt = 0, late = false } = {}) {
     free: () => w.old,
     held: () => w.usdc,
     withdraw: (a) => change(() => ((w.old -= a), same ? (w.usdc += a) : (w.xlm += a))),
-    convert: same ? undefined : async (a) => change(() => ((w.xlm -= a), (w.usdc += a / 5n))),
+    sale: same
+      ? undefined
+      : {
+          least: async (a) => (a / 5n) * 98n / 100n,
+          sell: async (a, least) => change(() => (assert.ok(a / 5n >= least), (w.xlm -= a), (w.usdc += a / 5n))),
+        },
     fund: (a) => change(() => ((w.usdc -= a), (w.vault += a))),
   };
   return w;
@@ -47,6 +52,16 @@ for (const same of [false, true]) {
         await assert.rejects(moveFree(w.io));
         await moveFree(w.io);
         assert.deepEqual([w.old, w.xlm, w.usdc, w.vault, w.note], [0n, 0n, 7n, paid, undefined]);
+      });
+
+      test(`a little money sent to the deployer between the runs changes nothing (change ${failAt} failed ${late ? "late" : "early"}, ${unit})`, async () => {
+        const w = world({ same, failAt, late });
+        await assert.rejects(moveFree(w.io));
+        w.usdc += 1n;
+        const moved = await moveFree(w.io);
+        // It ends up in the vault or stays with the deployer; all of the old vault's money arrives.
+        assert.deepEqual([w.old, w.xlm, w.usdc + w.vault, w.note], [0n, 0n, 7n + paid + 1n, undefined]);
+        assert.ok(w.vault >= paid && moved.funded === w.vault, `${w.vault}`);
       });
     }
   }
