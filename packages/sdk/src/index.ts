@@ -4,6 +4,7 @@ export * from "./net.js";
 export * from "./payment.js";
 export * from "./signers.js";
 export * from "./venue.js";
+export * from "./footprint.js";
 export * from "./programs.js";
 export * from "./events.js";
 export * from "./oracle.js";

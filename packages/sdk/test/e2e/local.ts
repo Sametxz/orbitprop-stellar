@@ -187,7 +187,27 @@ async function main() {
   const plan = (await program.product(planId!)).product;
   await ensurePayment(network, deployment, signer, plan.fee);
   assert.equal(await ensurePayment(network, deployment, signer, plan.fee), undefined, "nothing is missing the second time");
-  const planAccount = await program.join(planId!);
+  // Somebody else opens an account after this purchase was simulated, so it
+  // gets another number than it was simulated with, and still goes through
+  // with one signature.
+  const rival = keypairSigner(Keypair.random(), network.networkPassphrase);
+  await fund(network, rival.address);
+  await ensurePayment(network, deployment, rival, fee);
+  let signatures = 0;
+  let overtaken = 0n;
+  const slow = new PropChallenge(network, pc.id, {
+    ...signer,
+    signTransaction: async (...args: Parameters<typeof signer.signTransaction>) => {
+      if (signatures++ === 0) overtaken = await new PropChallenge(network, pc.id, rival).join(productId!);
+      return signer.signTransaction(...args);
+    },
+  });
+  const planAccount = await slow.join(planId!);
+  assert.equal(signatures, 1, "the purchase had to be signed again");
+  assert.ok(planAccount > overtaken);
+  const owned = await slow.challenge(planAccount);
+  assert.deepEqual([owned.trader, owned.account], [signer.address, planAccount]);
+  console.log(`plan bought as account ${planAccount}, after ${overtaken} got in first`);
   assert.equal((await venue.info(planAccount)).markets.length, 4);
   // SOL, the market only these plans have.
   const sol = plan.markets.findIndex((m) => m.asset.tag === "Other" && m.asset.values[0] === "SOL");

@@ -5,7 +5,7 @@
 import { Address, Contract, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { Stage, type Challenge, type Evaluation, type ProductEntry } from "@orbitprop/contracts/prop-challenge";
 import { rpcServer, type Deployment, type Network } from "./net.js";
-import { PropChallenge } from "./programs.js";
+import { PropChallenge, challengeFrom } from "./programs.js";
 import { Venue, type AccountSummary } from "./venue.js";
 
 /** Most ledger keys one RPC request takes. */
@@ -50,7 +50,7 @@ export async function allChallenges(network: Network, deployment: Deployment): P
     // accounts (funded stages, other programs) have no entry and are left out.
     const { entries } = await server.getLedgerEntries(...ids.slice(i, i + KEYS_PER_REQUEST).map((id) => challengeKey(program, id)));
     for (const { val } of entries) {
-      if (val.type === "contractData") out.push(scValToNative(val.contractData.val) as Challenge);
+      if (val.type === "contractData") out.push(challengeFrom(scValToNative(val.contractData.val) as object));
     }
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : 1));

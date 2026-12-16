@@ -38,7 +38,12 @@ export interface Deployment {
   /** The CI run that built every contract, when one did. */
   build?: CiBuild;
   contracts: {
-    demo_oracle?: { id: string; wasmSha256?: string };
+    demo_oracle?: {
+      id: string;
+      wasmSha256?: string;
+      /** Ledger time of the first tick of its series. */
+      t0?: number;
+    };
     reflector_adapter?: {
       id: string;
       source: string;
