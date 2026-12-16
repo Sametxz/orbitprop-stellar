@@ -311,7 +311,7 @@ pub struct PhaseAdvanced {
     #[topic]
     pub challenge: u64,
     pub stage: Stage,
-    /// The account for the new stage (a new one when funded).
+    /// The account opened for the new stage.
     pub account: u64,
 }
 
@@ -811,7 +811,8 @@ fn validate(p: &Product) -> Result<(), Error> {
         && (1..=10_000).contains(&r.cap_bps)
         && r.buffer_bps <= 10_000
         && r.claim_gap_secs <= 365 * 86_400;
-    if ok {
+    // Rounded down to nothing, the payout could never be paid.
+    if ok && cap_amount(p)? > 0 {
         Ok(())
     } else {
         Err(Error::InvalidProduct)

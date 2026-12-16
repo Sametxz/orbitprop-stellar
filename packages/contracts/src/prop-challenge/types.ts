@@ -313,7 +313,7 @@ export interface PhaseAdvancedEvent {
     challenge: bigint;
     stage?: Stage;
     /**
-     * The account for the new stage (a new one when funded).
+     * The account opened for the new stage.
      */
     account?: bigint;
   };

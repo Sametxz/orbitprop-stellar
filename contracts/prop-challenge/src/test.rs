@@ -242,6 +242,12 @@ fn add_product_is_admin_only_and_validated() {
     p.markets = Vec::new(&s.env);
     assert_eq!(c.try_add_product(&p, &true), Err(Ok(Error::InvalidProduct)));
 
+    // A payout cap that rounds down to nothing could never be paid.
+    let mut p = s.demo_sprint();
+    p.limits.start = 5;
+    (p.rules.cap_bps, p.rules.split_bps) = (1, 1);
+    assert_eq!(c.try_add_product(&p, &true), Err(Ok(Error::InvalidProduct)));
+
     // Each phase has its own account, so neither target bounds the other.
     let mut p = s.demo_sprint();
     (p.rules.p1_bps, p.rules.p2_bps) = (800, 500);
@@ -748,6 +754,98 @@ fn a_delegate_does_not_carry_over_to_the_next_account() {
     assert!(v.try_place(&agent, &phase2, &order).is_err());
 }
 
+/// One pass opens one account: a second call in the same ledger finds the new
+/// account at its start balance, below even the smallest target.
+#[test]
+fn a_pass_counts_once() {
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    let mut p = s.demo_sprint();
+    (p.rules.p1_bps, p.rules.p2_bps) = (1, 1);
+    c.add_product(&p, &true);
+    let id = c.join(&s.trader, &0);
+    s.round_trip(id, 2);
+    assert_eq!(c.progress(&s.trader, &id), Stage::Phase2);
+    let ch = c.challenge(&id);
+    assert_eq!(c.try_progress(&s.trader, &id), Err(Ok(Error::TargetNotMet)));
+    assert_eq!(c.challenge(&id), ch);
+}
+
+#[test]
+fn moving_on_and_claiming_need_the_traders_signature() {
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    s.round_trip(id, 2);
+    let before = c.challenge(&id);
+    s.env.set_auths(&[]);
+    assert!(c.try_progress(&s.trader, &id).is_err());
+    assert_eq!(c.challenge(&id), before);
+
+    s.env.mock_all_auths();
+    c.progress(&s.trader, &id);
+    s.round_trip(c.challenge(&id).account, 3);
+    c.progress(&s.trader, &id);
+    s.round_trip(c.challenge(&id).account, 4);
+    let (before, vault) = (c.challenge(&id), c.vault());
+    s.env.set_auths(&[]);
+    assert!(c.try_claim(&s.trader, &id).is_err());
+    assert_eq!((c.challenge(&id), c.vault()), (before, vault));
+    s.env.mock_all_auths();
+    assert!(c.claim(&s.trader, &id) > 0);
+}
+
+/// A funded account that halts after a first payout returns only what is left
+/// of its reserve, once.
+#[test]
+fn a_halt_after_a_payout_releases_the_rest_of_the_reserve() {
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    let funded = s.fund(id);
+    s.round_trip(funded, 4);
+    let paid = c.claim(&s.trader, &id);
+    assert!(paid > 0 && paid < CAP);
+
+    s.open_btc(funded, VenueSide::Short);
+    s.at(s.now() + 12 * RES);
+    assert_eq!(s.venue().summary(&funded).status, VenueStatus::Halted);
+    // A claim records the failure and pays nothing.
+    assert_eq!(c.claim(&s.trader, &id), 0);
+    let ch = c.challenge(&id);
+    assert_eq!((ch.stage, ch.reserved, ch.paid), (Stage::Failed, 0, paid));
+    let vault = c.vault();
+    assert_eq!((vault.reserved, vault.total_paid), (0, paid));
+    assert_eq!(vault.free, SEED + 10 * TOKEN - paid);
+    assert_eq!(s.balance(&s.program), vault.free);
+    assert_eq!(c.release(&id), Stage::Failed);
+    assert_eq!(c.vault(), vault);
+}
+
+/// With prices that are final only later, a result counts once it is final.
+#[test]
+fn a_target_counts_once_its_prices_are_final() {
+    let s = Setup::with_btc(&path(100, 200));
+    let (c, v) = (s.client(), s.venue());
+    let mut p = s.demo_sprint();
+    p.finality_lag = 40;
+    c.add_product(&p, &true);
+    let id = c.join(&s.trader, &0);
+    let t = s.now();
+    s.open_btc(id, VenueSide::Long);
+    s.at(t + 3 * RES + 45);
+    let pos = v.view(&id).state.positions.get(0).unwrap().id;
+    v.place(&s.trader, &id, &OrderReq::Close(pos));
+    // The close fills at the next tick, which is final 40 s after it.
+    s.at(t + 8 * RES + 39);
+    assert_eq!(c.try_progress(&s.trader, &id), Err(Ok(Error::NotFlat)));
+    s.at(t + 8 * RES + 40);
+    assert_eq!(c.progress(&s.trader, &id), Stage::Phase2);
+    assert_eq!(v.info(&c.challenge(&id).account).finality_lag, 40);
+}
+
 /// Anyone can open venue accounts, in any owner's name. The program uses
 /// only those it opened itself.
 #[test]
@@ -779,6 +877,9 @@ fn accounts_opened_by_others_never_count() {
     s.round_trip(id, 2);
     c.progress(&s.trader, &id);
     let phase2 = c.challenge(&id).account;
+    // Accounts opened in between only move the number on.
+    assert!(phase2 > own);
+    assert_eq!(v.info(&phase2).manager, s.program);
     assert_eq!(
         c.try_progress(&s.trader, &phase2),
         Err(Ok(Error::ChallengeNotFound))
