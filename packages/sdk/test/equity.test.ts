@@ -16,16 +16,20 @@ test("equity follows the price while a position is open, and the balance after i
   ]);
 });
 
-test("a tick without a price for an open position is left out, not guessed", () => {
-  const curve = equityCurve(5_000n, [fill({})], marks(100n, 100n, undefined, 110n), [20n, 30n, 40n]);
-  assert.deepEqual(curve.map((p) => p.tick), [20n, 40n]);
+test("without a price a position counts at the last one; a tick is left out if none was read", () => {
+  const curve = equityCurve(5_000n, [fill({})], marks(100n, 100n, 90n, undefined, 110n), [20n, 30n, 40n, 50n]);
+  assert.deepEqual(curve.map((p) => [p.tick, p.equity]), [[20n, 4_998n], [30n, 4_898n], [40n, 4_898n], [50n, 5_098n]]);
+  assert.deepEqual(equityCurve(5_000n, [fill({})], marks(undefined, undefined, undefined, 110n), [20n, 30n, 40n]).map((p) => p.tick), [40n]);
   // Ticks may be a sample: fills in between still count.
   assert.deepEqual(equityCurve(5_000n, [fill({ tick: 30n })], marks(100n, 100n, 100n, 110n), [10n, 40n]).map((p) => p.equity), [5_000n, 5_098n]);
 });
 
 test("positions from before the events read are in the curve from its first point", () => {
   const closed = fill({ order: 7, position: 3, closing: true, tick: 30n, price: 120n, realized: 200n }) as TimedFill;
-  const now = [{ id: 4, market: 0, side: Side.Short, notional: 500n, entry: 110n }, { id: 9, market: 0, side: Side.Long, notional: 1n, entry: 1n }];
+  const now = [
+    { id: 4, market: 0, side: Side.Short, notional: 500n, entry: 110n, mark: 120n, marked_at: 30n },
+    { id: 9, market: 0, side: Side.Long, notional: 1n, entry: 1n, mark: 120n, marked_at: 30n },
+  ];
   // Order 9 is one of those read, so its position is newer than the fills, not older.
   const h = { fills: [closed], orders: new Map([[9, {} as never]]), complete: false };
   const held = openBefore(h, now);

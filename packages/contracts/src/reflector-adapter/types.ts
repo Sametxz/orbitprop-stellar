@@ -15,7 +15,7 @@ import {Address} from '@stellar/stellar-sdk';
 export const Error = {
   /**
    * The source reports a resolution of zero, more than 38 decimals, or
-   * has published nothing yet.
+   * has published nothing yet, or something for a time to come.
    */
   1 : { message: "InvalidSource" },
   /**

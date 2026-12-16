@@ -160,7 +160,7 @@ export function findOrder(nextId: number, ask: Ask, r: { state: Pick<State, "ord
   return ids.length ? Math.min(...ids) : undefined;
 }
 
-const FIRST = { "stop-loss": "Its stop loss came first.", "take-profit": "Its take profit came first.", halt: "The challenge ended and closed it." };
+const FIRST = { "stop-loss": "Its stop loss came first.", "take-profit": "Its take profit came first.", halt: "The challenge ended and closed it.", expired: "The account ended unused, which closed it." };
 
 function withResult(f: Flow, r: Reading): Flow {
   if (f.ask.kind !== "close") return f;
@@ -226,7 +226,7 @@ export function unasked(
 }
 
 /** Why a position closed that nobody on this page asked to close. */
-export const REASON = { close: undefined, "stop-loss": "Its stop loss was reached.", "take-profit": "Its take profit was reached.", halt: "The challenge ended." };
+export const REASON = { close: undefined, "stop-loss": "Its stop loss was reached.", "take-profit": "Its take profit was reached.", halt: "The challenge ended.", expired: "The account ended unused." };
 
 /** Seconds until the price at `from` is final, at chain time `now`. */
 export const secondsLeft = (from: bigint, lag: bigint, now: number) => Math.max(0, Math.ceil(Number(from + lag) - now));

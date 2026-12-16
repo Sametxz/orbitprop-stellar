@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Stage, isAccountAddress } from "@orbitprop/sdk";
+import { Stage, isAccountAddress, isOver } from "@orbitprop/sdk";
 import { Track } from "@/components/app/Track";
 import { Figure, Head } from "@/components/app/ui";
 import { assetName, displayName } from "@/lib/catalog";
@@ -36,7 +36,7 @@ export default async function TraderPage({ params }: Props) {
         <dl className="figures">
           <Figure label="Challenges">{rows.length}</Figure>
           <Figure label="Got funded">{funded}</Figure>
-          <Figure label="Open now">{rows.filter((r) => r.evaluation.stage !== Stage.Failed).length}</Figure>
+          <Figure label="Open now">{rows.filter((r) => !isOver(r.evaluation.stage)).length}</Figure>
           <Figure label="Rewards paid" hint={asset}>
             {tokens(paid)}
           </Figure>
@@ -48,7 +48,8 @@ export default async function TraderPage({ params }: Props) {
           <ul className="challenges">
             {rows.map(({ challenge: c, product, evaluation, summary }) => {
               const s = standing(product.product, evaluation.stage, summary);
-              const over = evaluation.stage === Stage.Failed;
+              const over = isOver(evaluation.stage);
+              const how = evaluation.stage === Stage.Expired ? "Ended, as it was no longer used" : "Ended below a loss limit";
               return (
                 <li key={c.id.toString()}>
                   <div className="who">
@@ -65,7 +66,14 @@ export default async function TraderPage({ params }: Props) {
                     <span className="soft small">{over ? "Last balance" : "Equity"}</span>
                     <b>{tokens(over ? s.balance : s.equity)}</b>
                   </div>
-                  {over ? <p className="soft">Ended below a loss limit{c.funded_at > 0n && ", after it was funded"}.</p> : <Track product={product.product} s={s} />}
+                  {over ? (
+                    <p className="soft">
+                      {how}
+                      {c.funded_at > 0n && ", after it was funded"}.
+                    </p>
+                  ) : (
+                    <Track product={product.product} s={s} />
+                  )}
                   <div className="go">
                     <Link className="link" href={`/account/${c.id}`}>
                       See the account

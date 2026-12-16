@@ -20,7 +20,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     {
       top: true,
       q: "What can the admin still do?",
-      a: "The trading venue has no admin. The challenge program has one: it can add plans, change a plan nobody has bought yet, stop selling one, and withdraw vault funds that are not reserved, fees included. It cannot withdraw a reserve or edit a plan that has been sold.",
+      a: "The trading venue has no admin. The challenge program has one: it can add plans, stop selling one, and withdraw vault funds that are not reserved, fees included. It cannot edit a plan or withdraw a reserve.",
     },
     {
       top: true,
@@ -33,9 +33,10 @@ export function questions(links: { venue?: string; prices?: string; code: string
       a: (
         <>
           An account’s orders are in the {to(links.venue, "trading venue")} and its prices in the {to(links.prices, "price adapter")}. Both are
-          public. <a href="/verify">The verify page</a> replays an account’s fills from them in your browser, and an agent can do the same with{" "}
-          <code>verify_account</code>. It reads about the last week, which is how long public nodes keep events, and checks the balance if the
-          account was opened within it. It does not yet re-check margin or the loss limits; the venue contract enforces those.
+          public. <a href="/verify">The verify page</a> replays an account from them in your browser, and an agent can do the same with{" "}
+          <code>verify_account</code>. It reads about the last week, which is how long public nodes keep events. It checks every fill, and if the
+          account was opened within that week also its balance and both loss limits at every price, so whether it ended when it should and not
+          before. It does not re-check margin; the venue contract enforces that.
         </>
       ),
     },
@@ -68,7 +69,11 @@ export function questions(links: { venue?: string; prices?: string; code: string
     },
     {
       q: "Why does my order not fill at once?",
-      a: "An order fills at the first price timed after it, so nobody can trade on a price that is already out. Reflector has one every five minutes, and it counts once it is final, two minutes later. A market order therefore fills two to seven minutes after you send it, or within about 20 seconds on Sprint.",
+      a: "An order fills at the first price timed after it. Reflector has one every five minutes: the average of the trades in the five minutes from its time on, so no trade made before your order is in it, and nobody can know it in advance. It counts once it is final, a minute after those five. You therefore learn a market order’s fill 6 to 11 minutes after you send it, or within about 20 seconds on Sprint. A stop loss sent with it already counts at the price it fills at.",
+    },
+    {
+      q: "What if the prices stop?",
+      a: "Orders in that market wait, and an open position counts at the last price there was, so missing prices alone cannot end a challenge. Once a market has had no price for a day you can close a position there at the last one. If Reflector stopped for good, challenges on its prices could not go on, and no fee is returned.",
     },
     {
       q: "How do I pay in XLM?",
@@ -88,7 +93,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     },
     {
       q: "Is there a time limit?",
-      a: "No. Take as long as you need for each phase. There is no minimum number of trading days either.",
+      a: "Not for reaching a target, and there is no minimum number of trading days. But an account on which you place or cancel no order for 30 days, or 7 on Sprint, ends, so that no reserve is held for a challenge nobody uses. Your account’s page warns you in time.",
     },
     {
       q: "Can I hold positions overnight or over a weekend?",

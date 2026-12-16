@@ -63,8 +63,8 @@ export interface Market {
   feePpm: number;
   /** Newest price on screen. */
   last?: bigint;
-  /** Margin not used by open positions; missing while a price is. */
-  free?: bigint;
+  /** Margin not used by open positions. */
+  free: bigint;
 }
 
 export interface Checked {
@@ -109,7 +109,7 @@ export function checkOrder(d: Draft, m: Market): Checked {
   const notional = size.value;
   const margin = notional === undefined ? 0n : (notional + lev - 1n) / lev;
   const fee = notional === undefined ? 0n : feeOf(notional, m.feePpm);
-  if (notional !== undefined && m.free !== undefined && margin + fee > m.free) problems.size = `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`;
+  if (notional !== undefined && margin + fee > m.free) problems.size = `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`;
 
   const result = (exit: bigint | undefined, problem: string | undefined) => {
     if (at === undefined || at === 0n || exit === undefined || problem || notional === undefined) return undefined;

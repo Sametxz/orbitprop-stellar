@@ -109,6 +109,9 @@ export default async function TransparencyPage() {
                   Failed
                 </th>
                 <th scope="col" className="num">
+                  Expired
+                </th>
+                <th scope="col" className="num">
                   Rewards paid
                 </th>
               </tr>
@@ -126,6 +129,7 @@ export default async function TransparencyPage() {
                     <td className="num">{t.everFunded}</td>
                     <td className="num">{t.stages[Stage.Funded]}</td>
                     <td className="num">{t.stages[Stage.Failed]}</td>
+                    <td className="num">{t.stages[Stage.Expired]}</td>
                     <td className="num">{tokens(t.paid)}</td>
                   </tr>
                 );
@@ -134,8 +138,8 @@ export default async function TransparencyPage() {
           </table>
         </div>
         <p className="soft small after">
-          “Got funded” includes accounts that failed later. An account that breaks a limit counts as failed once that is recorded on chain, usually
-          within minutes. Most of these challenges are our own tests; the product is on a test network.
+          “Got funded” includes accounts that ended later. One that breaks a loss limit counts as failed, and one whose trader no longer uses it as
+          expired, once that is recorded on chain, usually within minutes. Most of these challenges are our own tests; the product is on a test network.
         </p>
       </Section>
 

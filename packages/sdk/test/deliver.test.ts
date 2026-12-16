@@ -102,7 +102,7 @@ test("a clock that is behind is made up for; a person who was too slow is told",
     assert.equal(await c.result, 7);
     assert.ok(Math.abs(c.limits[1]! - secs) <= 1, `${c.limits}`);
   }
-  const expired = (e: unknown) => e instanceof OrbitError && e.code === "Expired";
+  const expired = (e: unknown) => e instanceof OrbitError && e.code === "TxExpired";
   const slow = call(server([late(-2)], []), false);
   await assert.rejects(slow.result, expired);
   assert.equal(slow.limits.length, 1, "and is not asked again");

@@ -38,10 +38,12 @@ test("a trade opened before the events read has no entry", () => {
   assert.equal(t!.fees, 2n, "both fills of a position cost the same");
 });
 
-test("why a trade closed: halt, stop loss or take profit, for both sides", () => {
-  const reason = (f: Partial<TimedFill>, req?: OrderReq) =>
-    tradesOf([fill({ order: 9, closing: true, ...f })], new Map(req ? [[9, req]] : []))[0]!.reason;
+test("why a trade closed: the account's end, stop loss or take profit, for both sides", () => {
+  const reason = (f: Partial<TimedFill>, req?: OrderReq, expired?: boolean) =>
+    tradesOf([fill({ order: 9, closing: true, ...f })], new Map(req ? [[9, req]] : []), expired)[0]!.reason;
   assert.equal(reason({ order: 0 }), "halt");
+  assert.equal(reason({ order: 0 }, undefined, true), "expired");
+  assert.equal(reason({ price: 94n }, brackets(95n, 110n), true), "stop-loss");
   assert.equal(reason({ price: 94n }, brackets(95n, 110n)), "stop-loss");
   assert.equal(reason({ price: 110n }, brackets(95n, 110n)), "take-profit");
   assert.equal(reason({ price: 106n, side: Side.Short }, brackets(105n, 90n)), "stop-loss");
@@ -86,12 +88,14 @@ test("totals over challenges", () => {
     // Funded once, then broke a limit.
     ch({ id: 4n, trader: "GB", stage: Stage.Failed, funded_at: 5n, reserved: 0n, paid: 1n }),
     ch({ id: 5n, trader: "GC", stage: Stage.Failed, reserved: 0n }),
+    // Funded and paid, then not used any more.
+    ch({ id: 6n, trader: "GD", stage: Stage.Expired, funded_at: 5n, reserved: 0n, paid: 2n }),
   ];
   const t = challengeTotals(all);
-  assert.deepEqual([t.challenges, t.open, t.everFunded, t.traders], [4, 2, 2, 3]);
-  assert.deepEqual([t.fees, t.paid, t.reserved], [40n, 6n, 11n]);
-  assert.deepEqual(t.stages, { [Stage.Phase1]: 1, [Stage.Phase2]: 0, [Stage.Funded]: 1, [Stage.Failed]: 2 });
-  assert.deepEqual(topTraders(all), [{ trader: "GB", paid: 6n, challenges: 2 }]);
+  assert.deepEqual([t.challenges, t.open, t.everFunded, t.traders], [5, 2, 3, 4]);
+  assert.deepEqual([t.fees, t.paid, t.reserved], [50n, 8n, 11n]);
+  assert.deepEqual(t.stages, { [Stage.Phase1]: 1, [Stage.Phase2]: 0, [Stage.Funded]: 1, [Stage.Failed]: 2, [Stage.Expired]: 1 });
+  assert.deepEqual(topTraders(all), [{ trader: "GB", paid: 6n, challenges: 2 }, { trader: "GD", paid: 2n, challenges: 1 }]);
 });
 
 test("a challenge's accounts, in order", () => {
@@ -121,6 +125,21 @@ test("the history says how every order ended, and what ended the account", () =>
   // The trader's own cancel is no news to the trader.
   assert.deepEqual(h.unfilled.map((u) => u.order), [3]);
   assert.deepEqual(h.halt, { tick: 1_200n, equity: 940n, breach: Breach.Trailing });
+  assert.equal(h.expired, undefined);
+});
+
+test("an account nobody used ended for that, and so did its positions", () => {
+  const f = { position: 1, market: 0, side: Side.Long, notional: 1_000n, price: 100n, fee: 1n, realized: 0n, tick: 600n };
+  const h = historyOf([
+    event("AccountOpened", {}),
+    event("OrderPlaced", { order: 1, req: open }),
+    event("OrderFilled", { ...f, order: 1, closing: false }),
+    event("AccountExpired", { tick: 9_000n, equity: 998n }),
+    event("OrderFilled", { ...f, order: 0, closing: true, tick: 9_000n }),
+  ]);
+  assert.deepEqual(h.expired, { tick: 9_000n, equity: 998n });
+  assert.equal(h.halt, undefined);
+  assert.deepEqual(h.trades.map((t) => [t.reason, t.closedAt]), [["expired", 9_000n]]);
 });
 
 test("a refused request names what was asked for, and the transaction that asked", () => {

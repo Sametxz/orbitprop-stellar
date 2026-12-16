@@ -191,7 +191,7 @@ async function submitClassic(server: rpc.Server, tx: ReturnType<typeof Transacti
   const sent = await deliver("payment", server, tx);
   if (sent.status === "SUCCESS") return;
   if (sent.status === "FAILED") throw failure(sent.tx.resultXdr);
-  if (sent.status === "EXPIRED") throw new OrbitError("payment", "Expired", "it was not in a ledger in time");
+  if (sent.status === "EXPIRED") throw new OrbitError("payment", "TxExpired", "it was not in a ledger in time");
   if (sent.reply.errorResult) throw failure(sent.reply.errorResult);
   throw new OrbitError("payment", "SendFailed", "the network is busy");
 }
@@ -202,7 +202,7 @@ const REASONS: [RegExp, string, string][] = [
   [/too_few_offers/, "NoMarket", "not enough offers for this amount"],
   [/path_payment_strict_receive[^}]*underfunded|insufficient_balance/, "NotEnoughXlm", "not enough XLM"],
   [/low_reserve/, "NotEnoughXlm", "not enough XLM to hold the asset"],
-  [/too_late/, "Expired", "it was signed too late; try again"],
+  [/too_late/, "TxExpired", "it was signed too late; try again"],
   [/bad_auth/, "NotSigned", "the signature is not valid for this network; check the wallet's network"],
   [/bad_seq/, "StaleAccount", "another transaction went first; try again"],
 ];

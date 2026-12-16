@@ -3,7 +3,7 @@
 import { Side, type PositionData } from "@orbitprop/contracts/venue";
 import type { AccountHistory } from "./history.js";
 import type { Fill, Marks } from "./verify.js";
-import { markAt } from "./verify.js";
+import { lastMark } from "./verify.js";
 import { positionPnl } from "./pnl.js";
 
 export interface EquityPoint {
@@ -36,9 +36,9 @@ export function openBefore(h: Pick<AccountHistory, "fills" | "orders" | "complet
 
 /**
  * Equity at each of `ticks` (oldest first), starting from a balance of
- * `start` with the positions `held`. A tick whose price is missing for an
- * open position is left out, as the venue does not judge an account at a
- * price it does not have.
+ * `start` with the positions `held`. Where a market has no price, a position
+ * counts at the last one it had, as on the venue. A tick is left out if none
+ * was read for an open position.
  */
 export function equityCurve(start: bigint, fills: readonly Fill[], marks: ReadonlyMap<number, Marks>, ticks: readonly bigint[], held: readonly Held[] = []): EquityPoint[] {
   const open = new Map<number, Held>(held.map((p) => [p.position, p]));
@@ -55,8 +55,8 @@ export function equityCurve(start: bigint, fills: readonly Fill[], marks: Readon
     let equity: bigint | undefined = balance;
     for (const p of open.values()) {
       const m = marks.get(p.market);
-      const at = m && markAt(m, tick);
-      equity = at === undefined || equity === undefined ? undefined : equity + positionPnl(p.side, p.notional, p.price, at);
+      const at = m && lastMark(m, tick);
+      equity = at === undefined || equity === undefined ? undefined : equity + positionPnl(p.side, p.notional, p.price, at.price);
     }
     if (equity !== undefined) out.push({ tick, equity, balance });
   }

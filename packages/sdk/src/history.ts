@@ -15,7 +15,7 @@ export interface TimedFill extends Fill {
 }
 
 /** Why a position closed. */
-export type CloseReason = "close" | "stop-loss" | "take-profit" | "halt";
+export type CloseReason = "close" | "stop-loss" | "take-profit" | "halt" | "expired";
 
 /** A closed position. Amounts are in token units; `entry` and `exit` in oracle units. */
 export interface Trade {
@@ -69,6 +69,8 @@ export interface AccountHistory {
   cancelled: ReadonlyMap<number, CancelReason>;
   /** The loss that ended the account. */
   halt?: { tick: bigint; equity: bigint; breach: Breach };
+  /** Its trader did nothing for too long, and that ended it. */
+  expired?: { tick: bigint; equity: bigint };
   /** The account's opening was read too, so nothing is missing. */
   complete: boolean;
 }
@@ -101,6 +103,7 @@ export function historyOf(events: readonly OrbitEvent[]): AccountHistory {
   const fills: TimedFill[] = [];
   const unfilled: Unfilled[] = [];
   let halt: AccountHistory["halt"];
+  let expired: AccountHistory["expired"];
   let complete = false;
   for (const e of events) {
     if (e.source !== "venue") continue;
@@ -115,12 +118,13 @@ export function historyOf(events: readonly OrbitEvent[]): AccountHistory {
     if (event.name === "AccountHalted" && event.data.breach !== undefined) {
       halt = { tick: event.data.tick ?? 0n, equity: event.data.equity ?? 0n, breach: event.data.breach };
     }
+    if (event.name === "AccountExpired") expired = { tick: event.data.tick ?? 0n, equity: event.data.equity ?? 0n };
     const u = unfilledOf(e, orders, queued);
     if (u) unfilled.push(u);
     const f = fillOf(e);
     if (f) fills.push({ ...f, ...timing(e.meta) });
   }
-  return { fills, trades: tradesOf(fills, orders), unfilled, orders, cancelled, halt, complete };
+  return { fills, trades: tradesOf(fills, orders, expired !== undefined), unfilled, orders, cancelled, halt, expired, complete };
 }
 
 /** Requests the venue queued, by the ledger time they were made at; hardly ever more than one at a time. */
@@ -144,8 +148,8 @@ export function unfilledOf(e: OrbitEvent, orders: ReadonlyMap<number, OrderReq>,
 
 const timing = (m: EventMeta) => ({ closedAt: m.closedAt, txHash: m.txHash });
 
-/** Pair each closing fill with the fill that opened its position. */
-export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderReq>): Trade[] {
+/** Pair each closing fill with the fill that opened its position. `expired`: that, and no loss, ended the account. */
+export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderReq>, expired = false): Trade[] {
   const open = new Map<number, TimedFill>();
   const trades: Trade[] = [];
   for (const f of fills) {
@@ -166,7 +170,7 @@ export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderRe
       realized: f.realized,
       // The fee follows from the size, so a fill that is older than the events cost the same.
       fees: f.fee + (o?.fee ?? f.fee),
-      reason: reasonOf(f, orders.get(f.order)),
+      reason: f.order === 0 ? (expired ? "expired" : "halt") : reasonOf(f, orders.get(f.order)),
       txHash: f.txHash,
     });
   }
@@ -174,7 +178,6 @@ export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderRe
 }
 
 function reasonOf(f: Fill, req: OrderReq | undefined): CloseReason {
-  if (f.order === 0) return "halt";
   if (req?.tag !== "Brackets") return "close";
   const { stop_loss: sl } = req.values[0];
   // The engine tests the stop loss first, so a price at or past it is one.
@@ -282,7 +285,7 @@ export interface ChartMarks extends Marks {
 
 /**
  * {@link priceHistory} for a chart. A Reflector adapter's archive begins when
- * it was deployed; prices from before that come from the adapters it replaced,
+ * it was deployed; prices from before that come from the adapters before it,
  * which archived the same feed. Nothing here is priced by those: they only
  * show how the market got to where the account's own oracle begins.
  */
@@ -298,14 +301,23 @@ export async function chartHistory(
   const own = await priceHistory(network, deployment, oracle, asset, from, to, resolution);
   const missing = own.marks.findIndex((p) => p !== undefined);
   const adapters = reflectorAdapters(deployment);
-  const replaced = adapters.slice(adapters.indexOf(oracle) + 1);
-  if (missing === 0 || !adapters.includes(oracle) || replaced.length === 0) return withEarlier(own, []);
+  const earlier = [
+    ...adapters.slice(adapters.indexOf(oracle) + 1).map((id) => ({ id, later: 0n })),
+    ...(deployment.contracts.reflector_adapter?.earlier ?? []).map((e) => ({ id: e.id, later: BigInt(e.later) })),
+  ];
+  if (missing === 0 || !adapters.includes(oracle) || earlier.length === 0) return withEarlier(own, []);
   // A price before `from` means the archive had begun: what is missing is a gap, and stays one.
   const before = own.from - BigInt(TICKS_PER_READ) * resolution;
   const prior = before > 0n ? await priceHistory(network, deployment, oracle, asset, before, own.from - resolution, resolution) : undefined;
   if (prior?.marks.some((p) => p !== undefined)) return withEarlier(own, []);
   const end = missing < 0 ? to : own.from + BigInt(missing - 1) * resolution;
-  return withEarlier(own, await Promise.all(replaced.map((id) => priceHistory(network, deployment, id, asset, own.from, end, resolution))));
+  return withEarlier(
+    own,
+    await Promise.all(
+      // The same price, under the time this one gives it.
+      earlier.map(async ({ id, later }) => ({ ...(await priceHistory(network, deployment, id, asset, own.from + later, end + later, resolution)), from: own.from })),
+    ),
+  );
 }
 
 /** `own` with the ticks before its first price taken from the first of `earlier` that has them. */

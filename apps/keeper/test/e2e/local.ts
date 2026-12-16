@@ -3,7 +3,7 @@
 // `pnpm deploy:local`.
 
 import assert from "node:assert/strict";
-import { Keypair, PropChallenge, Side, Stage, Venue, ensurePayment, fund, keypairSigner, toUnits } from "@orbitprop/sdk";
+import { Breach, Keypair, PropChallenge, Side, Stage, Venue, ensurePayment, fund, keypairSigner, toUnits, verifyAccount } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { Keeper } from "../../src/keeper.js";
 
@@ -70,6 +70,13 @@ async function main() {
   assert.ok((await program.vault()).reserved < reservedBefore, "reserve was not freed");
   assert.ok(!log.some((e) => e.error), `keeper logged an error: ${JSON.stringify(log.filter((e) => e.error))}`);
   console.log(`keeper released failed challenge ${doomed}`);
+
+  // Whoever checks it from public data finds that it had to end there.
+  const audit = await verifyAccount(network, deployment, doomed);
+  assert.deepEqual(audit.problems, []);
+  assert.ok(audit.limitsReplayed, `the loss limits were not judged again: ${JSON.stringify(audit.unverified)}`);
+  assert.ok(audit.ending?.breach !== undefined, "the halt was not found again");
+  console.log(`the replay halts it at the same price, ${Breach[audit.ending.breach]} limit`);
   console.log("keeper e2e ok");
 }
 

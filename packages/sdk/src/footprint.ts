@@ -1,13 +1,14 @@
 // A transaction names its storage and its limits in advance, as the simulation
 // saw them. Three things can move on before it is in a ledger, and it would
-// fail: the venue numbers accounts from one counter, so somebody else may open
-// one in between; another price may become final, which a trader's write
-// settles first; and an account that somebody advances may get another order,
-// so that there is more to write. Each kind of transaction gets room for that.
+// fail: the venue numbers a program's accounts in a row, so somebody else may
+// buy a challenge in between; another price may become final, which a trader's
+// write settles first; and an account that somebody advances may get another
+// order, so that there is more to write. Each kind of transaction gets room
+// for that.
 
 import { SorobanDataBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 
-/** How many accounts may be opened by others between the simulation and the ledger. */
+/** How many accounts the program may open for others between the simulation and the ledger. */
 export const SPARE_ACCOUNTS = 4;
 /** Room per spare account for what it may make the transaction write: the entries another purchase left there. */
 const SPARE_BYTES = 2_500;

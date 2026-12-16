@@ -7,11 +7,12 @@ import { contract, nativeToScVal, rpc } from "@stellar/stellar-sdk";
 import * as demoGen from "@orbitprop/contracts/demo-oracle";
 import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
 import * as programGen from "@orbitprop/contracts/prop-challenge";
-import { CancelReason, Side, type AccountInfo, type OrderReq } from "@orbitprop/contracts/venue";
+import { CancelReason, Side, Status, type AccountInfo, type AccountState, type Breach, type OrderReq } from "@orbitprop/contracts/venue";
 import { EventReader, isLastPage, type OrbitEvent } from "./events.js";
 import { challengePrograms, clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
 import { assetContract, paymentAsset } from "./payment.js";
 import { positionPnl } from "./pnl.js";
+import { checkEnding, expiryTick, replayLimits, type Ending } from "./replay.js";
 import { readPlain } from "./tx.js";
 import { Venue } from "./venue.js";
 
@@ -50,7 +51,7 @@ export interface Marks {
 export interface FillContext {
   /** Prices of the fill's market; must reach the fill's tick. */
   marks?: Marks;
-  /** The order, when its `order_placed` event was read; absent for halt closes (order 0). */
+  /** The order, when its `order_placed` event was read; absent for the closes of an account that ended (order 0). */
   placed?: PlacedOrder;
   /** The fill that opened the position a closing fill closes. */
   opening?: Fill;
@@ -61,12 +62,8 @@ export interface FillContext {
   maxFillDelayTicks?: number;
   /** Tick of an `order_cancelled` event for this order, if one was read. */
   cancelledAt?: bigint;
-  /**
-   * For entries: whether every other market with an open position had a
-   * price at tick `t`. The engine needs all open positions priced to test
-   * margin, so an entry waits at a tick where one is missing.
-   */
-  othersPriced?: (t: bigint) => boolean;
+  /** The tick the account's time ran out at, if it has: from there on no order acts. */
+  expiry?: bigint;
 }
 
 /** Problems with a fill, and checks that could not be made for lack of data. */
@@ -84,14 +81,26 @@ export function fillFee(notional: bigint, feePpm: number): bigint {
 /** Largest oracle price the engine uses; larger ones count as missing. */
 export const MAX_PRICE = 10n ** 21n;
 
+/** After this many seconds without a price a position can be closed at the last one. */
+export const STALE_SECS = 86_400n;
+
+/** What a position is valued at: the last price its market had, and the tick it is from. */
+export interface LastMark {
+  price: bigint;
+  at: bigint;
+}
+
 /**
- * The price the engine fills an order at, at a tick with price `mark`, or
- * undefined if it does not fill there (`side` is the order's side; for
- * brackets and closes, the position's).
+ * The price the engine fills an order at, at tick `t`, or undefined if it does
+ * not fill there. `last` is the last price of its market up to `t`. `side` is
+ * the order's side; for brackets and closes, the position's. "end" stands for
+ * the closes of an account that halts or expires.
  */
-export function engineFill(req: OrderReq | "halt", side: Side, mark: bigint): bigint | undefined {
+export function engineFill(req: OrderReq | "end", side: Side, t: bigint, last: LastMark): bigint | undefined {
   const long = side === Side.Long;
-  if (req === "halt") return mark;
+  const mark = last.price;
+  if (req === "end") return mark;
+  if (last.at !== t) return req.tag === "Close" && t - last.at >= STALE_SECS ? mark : undefined;
   switch (req.tag) {
     case "Open":
     case "Close":
@@ -118,28 +127,32 @@ export const markAt = (m: Marks, t: bigint): bigint | undefined => {
   return m.marks[Number((t - m.from) / m.resolution)];
 };
 
+/** The last price at or before tick `t`; undefined if `t` was not read, or no price up to it was. */
+export function lastMark(m: Marks, t: bigint): LastMark | undefined {
+  if (t < m.from || (t - m.from) % m.resolution !== 0n) return undefined;
+  const at = Number((t - m.from) / m.resolution);
+  if (at >= m.marks.length) return undefined;
+  for (let i = at; i >= 0; i--) {
+    const price = m.marks[i];
+    if (price !== undefined) return { price, at: m.from + BigInt(i) * m.resolution };
+  }
+  return undefined;
+}
+
 const isEntry = (req: OrderReq) => req.tag === "Open" || req.tag === "Limit" || req.tag === "Stop";
 
 /**
  * The first tick in `from..=to` at which the engine would fill `req`, or
  * undefined. Ticks before the prices read are skipped (`fromRead` tells).
  */
-export function firstTrigger(
-  req: OrderReq,
-  side: Side,
-  marks: Marks,
-  from: bigint,
-  to: bigint,
-  othersPriced?: (t: bigint) => boolean,
-): { tick?: bigint; fromRead: boolean } {
+export function firstTrigger(req: OrderReq, side: Side, marks: Marks, from: bigint, to: bigint): { tick?: bigint; fromRead: boolean } {
   const start = from > marks.from ? from : marks.from;
+  const fromRead = from >= marks.from;
   for (let t = start; t <= to; t += marks.resolution) {
-    const m = markAt(marks, t);
-    if (m === undefined || engineFill(req, side, m) === undefined) continue;
-    if (isEntry(req) && othersPriced && !othersPriced(t)) continue;
-    return { tick: t, fromRead: from >= marks.from };
+    const last = lastMark(marks, t);
+    if (last && engineFill(req, side, t, last) !== undefined) return { tick: t, fromRead };
   }
-  return { fromRead: from >= marks.from };
+  return { fromRead };
 }
 
 /** First tick brackets may act on: their position's first tick if a market order opened it (brackets run after market orders), otherwise the next. */
@@ -151,20 +164,22 @@ function bracketsFrom(activeFrom: bigint, opening: Fill, openingReq: OrderReq | 
 /**
  * Check one fill against the engine's rules:
  * - its price is the one the engine fills its order kind at, given the
- *   oracle price at its tick (market, close, stop, stop loss and halt closes
- *   at the tick price; limit and take profit at their own price, only once
- *   the tick price reaches it; a stop loss before a take profit);
+ *   oracle price at its tick (market, close, stop and stop loss at the tick
+ *   price; limit and take profit at their own price, only once the tick price
+ *   reaches it; a stop loss before a take profit; the closes of an account
+ *   that ended, and a close in a market without prices for a day, at the last
+ *   price there was);
  * - no earlier tick since the order became active would have filled it;
  * - a market order or close fills within its wait for a price, and no
- *   order fills after it was cancelled;
+ *   order fills after it was cancelled or the account's time had run out;
  * - it matches its order (market, side, size) or the position it closes;
  * - the fee is the product's, and a close realizes exactly the PnL from entry.
  */
 export function checkFill(f: Fill, c: FillContext): FillVerdict {
   const problems: string[] = [];
   const unverified: string[] = [];
-  const halt = f.closing && f.order === 0;
-  const req: OrderReq | "halt" | undefined = halt ? "halt" : c.placed?.req;
+  const end = f.closing && f.order === 0;
+  const req: OrderReq | "end" | undefined = end ? "end" : c.placed?.req;
 
   // Fee and realized PnL.
   const fee = fillFee(f.notional, c.feePpm);
@@ -184,13 +199,14 @@ export function checkFill(f: Fill, c: FillContext): FillVerdict {
     if (f.position !== f.order) problems.push(`opened position ${f.position}, expected ${f.order}`);
   }
   if (c.cancelledAt !== undefined) problems.push(`filled although the order was cancelled at tick ${c.cancelledAt}`);
+  if (!end && c.expiry !== undefined && f.tick >= c.expiry) problems.push(`filled although the account's time had run out at tick ${c.expiry}`);
 
   if (req === undefined) {
     unverified.push("its order was placed before the events read");
     return { problems, unverified };
   }
   // The order matches the fill.
-  if (req !== "halt") {
+  if (req !== "end") {
     const tag = req.tag;
     if (isEntry(req) !== !f.closing) problems.push(`a ${tag} order cannot ${f.closing ? "close" : "open"} a position`);
     if (tag === "Open" || tag === "Limit" || tag === "Stop") {
@@ -212,26 +228,27 @@ export function checkFill(f: Fill, c: FillContext): FillVerdict {
     }
   }
 
-  // Price at the fill's tick.
-  const mark = c.marks && markAt(c.marks, f.tick);
-  if (mark === undefined) {
+  // Price at the fill's tick, or the last one before it.
+  const last = c.marks && lastMark(c.marks, f.tick);
+  if (last === undefined) {
     unverified.push(`no oracle price read for tick ${f.tick}`);
     return { problems, unverified };
   }
-  const expected = engineFill(req, f.side, mark);
-  if (expected === undefined) problems.push(`the order would not fill at tick ${f.tick} (oracle price ${mark})`);
-  else if (f.price !== expected) problems.push(`price ${f.price}, expected ${expected} (oracle price ${mark})`);
+  const source = last.at === f.tick ? `oracle price ${last.price}` : `no oracle price; the last was ${last.price} at tick ${last.at}`;
+  const expected = engineFill(req, f.side, f.tick, last);
+  if (expected === undefined) problems.push(`the order would not fill at tick ${f.tick} (${source})`);
+  else if (f.price !== expected) problems.push(`price ${f.price}, expected ${expected} (${source})`);
 
   // No earlier tick would have filled it.
-  if (req !== "halt" && c.placed && c.marks) {
+  if (req !== "end" && c.placed && c.marks) {
     let from = c.placed.activeFrom;
     if (req.tag === "Brackets") {
       if (!c.opening) from = f.tick;
       else from = bracketsFrom(from, c.opening, c.openingReq, c.marks.resolution);
     }
-    const r = firstTrigger(req, f.side, c.marks, from, f.tick - c.marks.resolution, c.othersPriced);
+    const r = firstTrigger(req, f.side, c.marks, from, f.tick - c.marks.resolution);
     if (!r.fromRead) unverified.push("earlier ticks were not read");
-    if (r.tick !== undefined) problems.push(`it would already have filled at tick ${r.tick} (oracle price ${markAt(c.marks, r.tick)})`);
+    if (r.tick !== undefined) problems.push(`it would already have filled at tick ${r.tick} (oracle price ${lastMark(c.marks, r.tick)?.price})`);
   }
   return { problems, unverified };
 }
@@ -254,6 +271,10 @@ export interface AccountAudit {
   expectedBalance?: bigint;
   /** Balance stored on chain, at the same point as the events read. */
   balance: bigint;
+  /** How the account ended, if it has. */
+  ending?: Ending;
+  /** Every tick since the opening was judged by the loss limits, with the same result as on chain. */
+  limitsReplayed: boolean;
   /** Rules broken. Empty means no fill broke a rule that could be checked. */
   problems: string[];
   /** Checks that could not be made (missing events or prices). */
@@ -325,7 +346,8 @@ export type RangeReader = (asset: Asset, from: bigint, n: number) => Promise<Arr
 
 export function rangeReader(network: Network, deployment: Deployment, oracle: string): RangeReader | undefined {
   const opts = { ...clientOptions(network), contractId: oracle };
-  if (reflectorAdapters(deployment).includes(oracle)) {
+  const archives = [...reflectorAdapters(deployment), ...(deployment.contracts.reflector_adapter?.earlier ?? []).map((e) => e.id)];
+  if (archives.includes(oracle)) {
     const c = new adapterGen.Client(opts);
     return async (asset, from, n) =>
       (await readPlain(c.prices_range({ asset: asset as adapterGen.Asset, from, n }))).map((p) => p ?? undefined);
@@ -359,11 +381,21 @@ export async function readMarks(read: RangeReader, asset: Asset, from: bigint, t
   return { from, resolution: res, marks };
 }
 
-/**
- * Check every fill of an account against the oracle and the engine's
- * rules, check that no pending or cancelled order should have filled, and
- * reconcile the balance stored on chain with the fills.
- */
+/** What is public about an account, for {@link auditAccount}. */
+export interface AccountRecord {
+  account: bigint;
+  info: AccountInfo;
+  /** As stored on chain. */
+  stored: AccountState;
+  /** Its venue events, oldest first. */
+  events: readonly OrbitEvent[];
+  /** The stored state and the events are of the same point. */
+  settled: boolean;
+  /** Opened by a challenge program of the deployment. */
+  ours: boolean;
+}
+
+/** {@link auditAccount} for an account on chain. */
 export async function verifyAccount(network: Network, deployment: Deployment, account: bigint): Promise<AccountAudit> {
   const venue = new Venue(network, deployment.contracts.venue.id);
   const info = await venue.info(account);
@@ -382,25 +414,40 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
     }
   }
 
+  const ours = challengePrograms(deployment).includes(info.manager);
+  return auditAccount({ account, info, stored, events, settled, ours }, rangeReader(network, deployment, info.oracle));
+}
+
+/**
+ * Check every fill of an account against the oracle and the engine's
+ * rules, check that no pending or cancelled order should have filled,
+ * reconcile the balance stored on chain with the fills, and replay the loss
+ * limits: the account must have ended when they were first broken or its time
+ * ran out, and not before. `read` reads the prices of the account's oracle;
+ * without it they are not checked.
+ */
+export async function auditAccount(record: AccountRecord, read: RangeReader | undefined): Promise<AccountAudit> {
+  const { account, info, stored, events, settled, ours } = record;
   const unverified: string[] = [];
   const problems: string[] = [];
   if (!settled) unverified.push("the account kept changing while it was read; read it again for an exact balance check");
-  const read = rangeReader(network, deployment, info.oracle);
   if (!read) unverified.push(`oracle ${info.oracle} is not one this deployment names; prices were not checked`);
-  const ours = challengePrograms(deployment).includes(info.manager);
   if (!ours) unverified.push(`opened by ${info.manager}, which is not a challenge program of this deployment`);
 
   const res = info.resolution;
   const placed = new Map<number, PlacedOrder>();
   const cancelled = new Map<number, { tick: bigint; reason?: number }>();
   const all: Fill[] = [];
+  let ending: Ending | undefined;
   for (const e of events) {
     if (e.source !== "venue") continue;
-    const d = e.event.data as { order?: number; req?: OrderReq; active_from?: bigint; tick?: bigint; reason?: number };
+    const d = e.event.data as { order?: number; req?: OrderReq; active_from?: bigint; tick?: bigint; reason?: number; equity?: bigint; breach?: Breach };
     if (e.event.name === "OrderPlaced" && d.order !== undefined && d.req && d.active_from !== undefined) {
       placed.set(d.order, { req: d.req, activeFrom: d.active_from });
     } else if (e.event.name === "OrderCancelled" && d.order !== undefined && d.tick !== undefined) {
       cancelled.set(d.order, { tick: d.tick, reason: d.reason });
+    } else if (e.event.name === "AccountHalted" || e.event.name === "AccountExpired") {
+      ending = { tick: d.tick ?? 0n, equity: d.equity ?? 0n, breach: d.breach };
     } else {
       const f = fillOf(e);
       if (f) all.push(f);
@@ -432,17 +479,9 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
   const openFill = new Map<number, Fill>();
   const closeFill = new Map<number, Fill>();
   for (const f of all) (f.closing ? closeFill : openFill).set(f.position, f);
-  /** Every other market with an open position at the entry stage of tick `t` had a price. */
-  const othersPriced = (market: number) => (t: bigint) => {
-    for (const [id, o] of openFill) {
-      if (o.market === market || o.tick > t) continue;
-      const c = closeFill.get(id);
-      if (c && c.tick <= t) continue;
-      const m = marks.get(o.market);
-      if (m && markAt(m, t) === undefined && t >= m.from) return false;
-    }
-    return true;
-  };
+  // The tick the account's time runs out at, and the last at which its orders act.
+  const expiry = expiryTick(stored.touched_at, info.limits.idle_secs, res);
+  const acting = (t: bigint) => (expiry !== undefined && t >= expiry ? expiry - res : t);
 
   const fills: CheckedFill[] = [];
   for (const f of all) {
@@ -458,7 +497,7 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
           feePpm: info.limits.fee_ppm,
           maxFillDelayTicks: info.limits.max_fill_delay_ticks,
           cancelledAt: f.order === 0 ? undefined : cancelled.get(f.order)?.tick,
-          othersPriced: othersPriced(f.market),
+          expiry,
         })
       : { problems: [`market ${f.market} does not exist`], unverified: [] };
     fills.push({ ...f, tickPrice: m ? markAt(m, f.tick) : undefined, ...verdict });
@@ -474,7 +513,7 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
     if (filled.has(id)) continue;
     const c = cancelled.get(id);
     // A halt cancels after the tick's orders ran; other cancels take effect at their tick.
-    const end = c ? (c.reason === CancelReason.Halt ? c.tick : c.tick - res) : stored.cursor;
+    const end = acting(c ? (c.reason === CancelReason.Halt ? c.tick : c.tick - res) : stored.cursor);
     let market: number;
     let side: Side;
     let start = p.activeFrom;
@@ -491,7 +530,7 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
       // The position closed by another order: market closes run before brackets, halts after.
       const closed = closeFill.get(position);
       if (closed) {
-        const until = closed.order === 0 ? closed.tick : closed.tick - res;
+        const until = acting(closed.order === 0 ? closed.tick : closed.tick - res);
         if (until < end) {
           const r = firstTrigger(p.req, side, marks.get(market) ?? { from: 0n, resolution: res, marks: [] }, start, until);
           if (r.tick !== undefined) problems.push(`order ${id} should have filled at tick ${r.tick} but did not`);
@@ -502,22 +541,44 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
     const m = marks.get(market);
     if (!m) continue;
     // A market order or close that met no price is cancelled at its deadline (NoPrice); that is expected.
-    const r = firstTrigger(p.req, side, m, start, end, othersPriced(market));
+    const r = firstTrigger(p.req, side, m, start, end);
     if (!r.fromRead) unverified.push(`order ${id}: ticks before the prices read were not checked`);
-    if (r.tick !== undefined) problems.push(`order ${id} should have filled at tick ${r.tick} (oracle price ${markAt(m, r.tick)}) but did not`);
+    if (r.tick !== undefined) problems.push(`order ${id} should have filled at tick ${r.tick} (oracle price ${lastMark(m, r.tick)?.price}) but did not`);
   }
+
+  // Nothing can have happened after the last tick the account was processed to.
+  const latest = [...all, ...(ending ? [ending] : [])].reduce((m, e) => (e.tick > m ? e.tick : m), 0n);
+  if (settled && latest > stored.cursor) problems.push(`account: its events go on to tick ${latest}, but it was processed only to ${stored.cursor}`);
 
   const complete = events.some((e) => e.source === "venue" && e.event.name === "AccountOpened");
   let expectedBalance: bigint | undefined;
+  let limitsReplayed = false;
   if (complete) {
     expectedBalance = fills.reduce((b, f) => b + f.realized - f.fee, info.limits.start);
     if (settled && expectedBalance !== stored.balance) {
       problems.push(`balance ${stored.balance} on chain, but the fills add up to ${expectedBalance}`);
     }
+    // The loss limits, judged again at every tick.
+    const until = ending ? ending.tick : stored.cursor;
+    const replay = replayLimits(info.limits, all, marks, info.opened_at, until, res);
+    if (settled) {
+      const wrong = checkEnding(ending, replay, expiry, stored.cursor);
+      if ((ending !== undefined) !== (stored.status !== Status.Active)) wrong.push("its status on chain does not match its events");
+      // The venue keeps these three as it goes; at an end they are from before the last closes.
+      if (!ending && (replay.floor !== stored.floor || replay.hwm !== stored.hwm || replay.sod !== stored.sod)) {
+        wrong.push(`loss limits on chain (floor ${stored.floor}, day's start ${stored.sod}) differ from those that follow from its fills (${replay.floor}, ${replay.sod})`);
+      }
+      // Its time may not be counted from before an order it took.
+      const lastOrder = [...placed.values()].reduce((m, p) => (p.activeFrom > m ? p.activeFrom : m), 0n);
+      if (stored.touched_at < lastOrder - res) wrong.push(`its trader counts as last active at ${stored.touched_at}, before its last order`);
+      problems.push(...wrong.map((p) => `account: ${p}`));
+      limitsReplayed = wrong.length === 0 && replay.unread === 0;
+    }
+    if (replay.unread > 0) unverified.push(`the loss limits were not judged at ${replay.unread} ticks whose prices were not read`);
   } else {
-    unverified.push("the account opened before the oldest event the RPC keeps; the balance was not reconciled");
+    unverified.push("the account opened before the oldest event the RPC keeps; the balance and the loss limits were not checked");
   }
-  return { account, info, ours, complete, fills, expectedBalance, balance: stored.balance, problems, unverified };
+  return { account, info, ours, complete, fills, expectedBalance, balance: stored.balance, ending, limitsReplayed, problems, unverified };
 }
 
 export interface ContractCheck {

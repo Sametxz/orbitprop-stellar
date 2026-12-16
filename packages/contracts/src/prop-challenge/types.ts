@@ -35,7 +35,7 @@ export const Error = {
   2 : { message: "ProductNotFound" },
   3 : { message: "ProductInactive" },
   /**
-   * A product that has been sold cannot change.
+   * No longer returned: no product can change.
    */
   4 : { message: "ProductLocked" },
   5 : { message: "ChallengeNotFound" },
@@ -69,7 +69,11 @@ export const Error = {
   /**
    * Storage the constructor writes is missing; cannot happen.
    */
-  18 : { message: "Internal" }
+  18 : { message: "Internal" },
+  /**
+   * The vault cannot be paid out to itself.
+   */
+  19 : { message: "BadReceiver" }
 }
 
 /**
@@ -120,9 +124,13 @@ export enum Stage {
    */
   Funded = 2,
   /**
-   * Enum Case: Failed
+   * A loss limit was broken.
    */
-  Failed = 3
+  Failed = 3,
+  /**
+   * The trader did nothing for too long, and no payout is due.
+   */
+  Expired = 4
 }
 
 /**
@@ -147,6 +155,7 @@ export interface Vault {
 export interface Limits {
   daily_bps: number;
   fee_ppm: number;
+  idle_secs: bigint;
   max_fill_delay_ticks: number;
   max_positions: number;
   start: bigint;
@@ -331,16 +340,6 @@ export interface ProductActiveEvent {
 }
 
 /**
- * Event: ProductUpdated
- */
-export interface ProductUpdatedEvent {
-  name: "ProductUpdated";
-  data: {
-    product: number;
-  };
-}
-
-/**
  * Event: VaultWithdrawn
  */
 export interface VaultWithdrawnEvent {
@@ -368,4 +367,26 @@ export interface ChallengeFailedEvent {
     released?: bigint;
   };
 }
-    export type ContractEvent = JoinedEvent | PayoutSentEvent | VaultFundedEvent | ProductAddedEvent | PhaseAdvancedEvent | ProductActiveEvent | ProductUpdatedEvent | VaultWithdrawnEvent | ChallengeFailedEvent;
+
+/**
+ * The trader did nothing for too long.
+ */
+export interface ChallengeExpiredEvent {
+  name: "ChallengeExpired";
+  data: {
+    challenge: bigint;
+    /**
+     * The stage it expired in.
+     */
+    stage?: Stage;
+    /**
+     * Reserve returned to the vault's free funds.
+     */
+    released?: bigint;
+    /**
+     * What stays reserved because the trader can still claim it.
+     */
+    owed?: bigint;
+  };
+}
+    export type ContractEvent = JoinedEvent | PayoutSentEvent | VaultFundedEvent | ProductAddedEvent | PhaseAdvancedEvent | ProductActiveEvent | VaultWithdrawnEvent | ChallengeFailedEvent | ChallengeExpiredEvent;

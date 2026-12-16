@@ -71,7 +71,7 @@ export default async function CertificatePage({ params }: Props) {
           </div>
           <div>
             <dt>The account now</dt>
-            <dd>{c.stage === Stage.Failed ? "Ended below a loss limit later" : "Open"}</dd>
+            <dd>{c.stage === Stage.Failed ? "Ended below a loss limit later" : c.stage === Stage.Expired ? "Ended later, as it was no longer used" : "Open"}</dd>
           </div>
           <div>
             <dt>Recorded by</dt>

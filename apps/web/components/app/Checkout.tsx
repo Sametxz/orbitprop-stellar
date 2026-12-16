@@ -151,7 +151,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
       hash = e.hash;
       setBusy("Still waiting for the network. This can take three minutes; do not pay again…");
       const outcome = await settle(() => txStatus(network, e.hash, e.expiresAt));
-      if (outcome !== "SUCCESS") throw new OrbitError("payment", outcome === "EXPIRED" ? "Expired" : "TxFailed");
+      if (outcome !== "SUCCESS") throw new OrbitError("payment", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
     }
     setSwapped(hash);
     for (let i = 0; i < BALANCE_READS; i++) {
@@ -184,7 +184,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
   async function settled(e: TxPendingError, program: PropChallenge, trader: string): Promise<bigint> {
     setBusy("Still waiting for the network. This can take three minutes; do not pay again…");
     const outcome = await settle(() => txStatus(network, e.hash, e.expiresAt));
-    if (outcome !== "SUCCESS") throw new OrbitError("prop_challenge", outcome === "EXPIRED" ? "Expired" : "TxFailed");
+    if (outcome !== "SUCCESS") throw new OrbitError("prop_challenge", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
     const id = (await program.challengesOf(trader)).at(-1);
     if (id === undefined) throw new Error("The purchase landed. Open your dashboard to find the challenge.");
     return id;

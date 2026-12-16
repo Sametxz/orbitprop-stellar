@@ -107,7 +107,6 @@ test("the price where the loss floor is reached", () => {
   assert.equal(floorPrice(0, [at(Side.Long, 2_000n)], 100_000n * P, 980n * T, 980n * T), 100_000n * P);
 });
 
-test("without a price for the equity, the margin is not called used up", () => {
+test("nothing fits without free margin", () => {
   assert.ok(check({}, { free: 0n }).problems.size);
-  assert.equal(check({}, { free: undefined }).problems.size, undefined);
 });

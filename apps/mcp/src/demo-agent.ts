@@ -59,7 +59,7 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
 
     type Account = {
       status: string;
-      equity: string | null;
+      equity: string;
       positions: Array<{ position: number; market: string; entry: string }>;
       orders: Array<{ order: number }>;
       on_chain_positions: number[];
@@ -69,7 +69,7 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
     const before = await call<Account>("get_account", { account: o.account });
     log(`  status ${before.status}, equity ${before.equity}, ${before.positions.length} positions, can trade: ${before.this_server_can_trade}`);
     if (!before.this_server_can_trade) throw new Error("this agent's key is not the account's delegate");
-    if (before.status !== "active") throw new Error("the account is halted");
+    if (before.status !== "active") throw new Error(`the account is ${before.status}`);
 
     const prices = await call<{ prices: Array<{ symbol: string; price: string | null }> }>("get_prices", { account: o.account });
     const p = prices.prices.find((x) => x.symbol.toUpperCase() === o.market.toUpperCase())?.price;

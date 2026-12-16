@@ -33,7 +33,7 @@ test("an order that leaves the book without a fill ends, with the reason", () =>
   assert.deepEqual(told(follow(flow(), read({}, end(CancelReason.Margin)))), ["rejected", "why: margin"]);
   assert.deepEqual(told(follow(flow(), read({}, end(CancelReason.NoPrice)))), ["rejected", "why: no-price"]);
   assert.deepEqual(told(follow(flow(), read({}, end(CancelReason.User)))), ["done", "Cancelled."]);
-  assert.match(follow(flow(), read({}, end(CancelReason.Halt))).text!, /challenge ended/);
+  for (const over of [CancelReason.Halt, CancelReason.Expired]) assert.match(follow(flow(), read({}, end(over))).text!, /challenge ended/);
   // A limit that another key cancelled before this page saw it on the book.
   const limit = flow({ ask: { ...buy, type: "limit" } });
   assert.deepEqual(told(follow(limit, read({}, end(CancelReason.User)))), ["done", "Cancelled."]);
@@ -105,6 +105,8 @@ test("a close is over when the position is gone, and gets its price and result w
   assert.deepEqual([done.price, done.net, done.text], [70n, 6n, undefined]);
   const stopped = follow(f, read({}, { trades: [{ ...(trade as object), reason: "stop-loss" } as never] }));
   assert.match(stopped.text!, /stop loss came first/);
+  const unused = follow(f, read({}, { trades: [{ ...(trade as object), reason: "expired" } as never] }));
+  assert.match(unused.text!, /account ended unused/);
 });
 
 test("a cancel counts from its price on, and says when the order filled first", () => {

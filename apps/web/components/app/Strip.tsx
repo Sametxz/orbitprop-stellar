@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Stage, type Product } from "@orbitprop/sdk";
+import { isOver, type Product } from "@orbitprop/sdk";
 import { percent } from "@/lib/catalog";
 import { short, signed, tokens } from "@/lib/format";
 import { share, used } from "@/lib/risk";
@@ -15,7 +15,6 @@ import type { AccountLive } from "./useAccount";
 export function Strip({ id, name, mine, live, product, s, asset }: { id: bigint; name: string; mine: boolean; live: AccountLive; product: Product; s: Standing; asset: string }) {
   const { view, challenge: c, evaluation } = live;
   const { sod } = view.state;
-  const known = view.equity !== null;
   const open = s.equity - s.balance;
   const daily = used(sod, s.equity, s.daily);
   const left = (floor: bigint) => (s.equity > floor ? s.equity - floor : 0n);
@@ -37,7 +36,7 @@ export function Strip({ id, name, mine, live, product, s, asset }: { id: bigint;
           </span>
         </p>
       </div>
-      {evaluation.stage === Stage.Failed ? (
+      {isOver(evaluation.stage) ? (
         <dl className="strip">
           <Cell label="Final balance" value={tokens(s.balance)} />
           <Cell label="Result" value={signed(result)} note={signedPercent(share(result, s.start))} tone={result === 0n ? undefined : result < 0n ? "down" : "up"} />
@@ -46,21 +45,16 @@ export function Strip({ id, name, mine, live, product, s, asset }: { id: bigint;
         </dl>
       ) : (
         <dl className="strip">
-          <Cell label="Equity" value={known ? tokens(s.equity) : "price missing"} />
+          <Cell label="Equity" value={tokens(s.equity)} />
           <Cell label="Balance" value={tokens(s.balance)} />
-          <Cell label="Open profit" value={known ? signed(open) : "–"} note={known && open !== 0n ? signedPercent(share(open, s.start)) : undefined} tone={!known || open === 0n ? undefined : open < 0n ? "down" : "up"} />
+          <Cell label="Open profit" value={signed(open)} note={open !== 0n ? signedPercent(share(open, s.start)) : undefined} tone={open === 0n ? undefined : open < 0n ? "down" : "up"} />
           <Cell
             label="Daily loss used"
-            value={known ? `${daily.toFixed(daily > 0 && daily < 10 ? 1 : 0)}%` : "–"}
-            note={known ? `${tokens(left(s.daily))} left of ${percent(product.limits.daily_bps)}` : undefined}
-            fill={known ? daily : undefined}
+            value={`${daily.toFixed(daily > 0 && daily < 10 ? 1 : 0)}%`}
+            note={`${tokens(left(s.daily))} left of ${percent(product.limits.daily_bps)}`}
+            fill={daily}
           />
-          <Cell
-            label="To max-loss floor"
-            value={known ? tokens(left(s.maxLoss)) : "–"}
-            note={`at ${tokens(s.maxLoss)}`}
-            fill={known ? trail : undefined}
-          />
+          <Cell label="To max-loss floor" value={tokens(left(s.maxLoss))} note={`at ${tokens(s.maxLoss)}`} fill={trail} />
           {goal !== undefined ? (
             <Cell
               label={s.targetName === "Payouts open" ? "Until payouts open" : "To profit target"}

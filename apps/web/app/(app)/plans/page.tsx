@@ -4,7 +4,7 @@ import { Head, Section } from "@/components/app/ui";
 import { assetName, claimGap, leverageGroups, onSale, percent } from "@/lib/catalog";
 import { readBooks, readPlans, readXlmPrices } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
-import { tokens } from "@/lib/format";
+import { duration, tokens } from "@/lib/format";
 
 export const metadata: Metadata = {
   title: "Plans",
@@ -140,7 +140,10 @@ export default async function PlansPage() {
             </div>
             <div>
               <dt>Time limit</dt>
-              <dd>None, and no minimum number of days.</dd>
+              <dd>
+                None for a target, and no minimum number of days. An account on which nobody places or cancels an order for {duration(rules.limits.idle_secs)}{" "}
+                ends.
+              </dd>
             </div>
           </dl>
           <p className="after">

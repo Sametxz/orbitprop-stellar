@@ -38,7 +38,7 @@ export default async function HowItWorksPage() {
           </p>
           <p>
             Loss limits, markets and leverage are copied into your account, and the venue has no function to change them, for anybody. Targets,
-            profit share and maximum reward stay in the plan, which is frozen once it has been sold.
+            profit share and maximum reward stay in the plan, which nobody can change either.
           </p>
         </Part>
         <Part title="You trade">
@@ -51,7 +51,7 @@ export default async function HowItWorksPage() {
         <Part title="Prices decide">
           <p>
             Every five minutes Reflector, a public oracle on Stellar, publishes prices. A {to(c.reflector_adapter?.id, "price adapter")} keeps each
-            one for good. The venue walks your account through every price in order: fills, stop losses, take profits, then the loss limits.
+            one for good, under the time its five minutes began. The venue walks your account through every price in order: fills, stop losses, take profits, then the loss limits.
           </p>
           <p>
             Anyone can send that step. Our keeper does it all day, and an open account page can do it if the keeper is late. Who sends it, and when, cannot change
@@ -93,9 +93,8 @@ export default async function HowItWorksPage() {
         </Part>
         <Part title="What the admin can do">
           <p>
-            The challenge program has an admin key. It can add a plan, change one nobody has bought yet, including its price
-            source, stop selling one, and withdraw vault funds that are not set aside for traders, fees included.
-            It cannot change a plan that has been sold, take from a reserve, or touch a trading account. The venue and the price adapter have no admin.
+            The challenge program has an admin key. It can add a plan, stop selling one, and withdraw vault funds that are not set aside for traders,
+            fees included. It cannot change a plan, take from a reserve, or touch a trading account. The venue and the price adapter have no admin.
           </p>
         </Part>
         <Part title="If something stops">
@@ -103,7 +102,12 @@ export default async function HowItWorksPage() {
             <li>Our keeper stops: anyone can write prices to accounts, and an open account page does it with a guest or one-click key, or offers a button. A price
               that nobody stores within about a day is skipped, the same for every account.</li>
             <li>
-              Reflector stops: accounts stay at the last price and continue when it returns.
+              Reflector stops: positions count at the last price, orders wait, and all goes on when it returns. If it does not, you can close what is open
+              at the last price, from a day after it on.
+            </li>
+            <li>
+              You stop: an account on which you place or cancel no order for a month or so ends, so that no reserve is held for ever. The{" "}
+              <Link href="/rules">rules</Link> say after how long.
             </li>
             <li>This website stops: your account and reserve stay in the contracts, and any Stellar client can call them.</li>
           </ul>

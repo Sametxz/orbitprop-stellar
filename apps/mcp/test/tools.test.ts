@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { OrbitError, Side, TxPendingError, type AccountInfo, type Deployment, type Network } from "@orbitprop/sdk";
+import { OrbitError, Side, Status, TxPendingError, type AccountInfo, type Deployment, type Network } from "@orbitprop/sdk";
 import { createServer } from "../src/server.js";
 import { OrbitTools, describeError, parseAmount, parseId, resolveMarket, sideOf } from "../src/tools.js";
 
@@ -148,6 +148,33 @@ test("an account OrbitProp did not open is refused by every tool, before anythin
   ];
   for (const call of calls) await assert.rejects(call(), /account 9 is not an OrbitProp challenge/);
   assert.deepEqual(new Set(read), new Set(["info"]));
+});
+
+test("an account is told with its last prices, its floor and when it ends unused", async () => {
+  const tools = new OrbitTools(network, deployment);
+  const state = {
+    status: Status.Active, balance: 100_0000000n, floor: 90_0000000n, sod: 100_0000000n, cursor: 900n, touched_at: 600n, orders: [], intents: [],
+    positions: [{ id: 3, market: 1, side: Side.Short, notional: 50_0000000n, entry: 2_00n, mark: 1_50n, marked_at: 300n }],
+  };
+  const t = tools as unknown as Record<string, unknown>;
+  t.priceDecimals = async () => 2;
+  t.challengeOf = async () => null;
+  const own = { ...info, oracle: C, owner: "G", resolution: 300n, finality_lag: 0n, limits: { start: 100_0000000n, daily_bps: 500, idle_secs: 86_400n } };
+  t.venue = {
+    info: async () => own,
+    view: async () => ({ state, equity: 112_5000000n, final_until: 900n, as_of: 900n, settled: true }),
+    state: async () => state,
+    delegate: async () => undefined,
+  };
+  const a = await tools.getAccount(1n);
+  assert.deepEqual([a.status, a.equity, a.halt_floor, a.expires_at], ["active", "112.5", "95", "1970-01-02T00:10:00.000Z"]);
+  assert.deepEqual(a.positions, [{ position: 3, market: "ETH", side: "short", notional: "50", entry: "2", mark: "1.5", mark_tick: "1970-01-01T00:05:00.000Z" }]);
+  // Nothing more can end it, and no limit means never.
+  state.status = Status.Expired;
+  assert.deepEqual([(await tools.getAccount(1n)).status, (await tools.getAccount(1n)).expires_at], ["expired", null]);
+  state.status = Status.Active;
+  own.limits.idle_secs = 0n;
+  assert.equal((await tools.getAccount(1n)).expires_at, null);
 });
 
 test("an error is one short line, whatever is in it", () => {

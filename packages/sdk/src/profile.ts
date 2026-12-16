@@ -6,19 +6,20 @@ import { scValToNative } from "@stellar/stellar-sdk";
 import { Stage, type Challenge, type Evaluation, type ProductEntry } from "@orbitprop/contracts/prop-challenge";
 import { LedgerReader, entryKey } from "./ledger.js";
 import { rpcServer, type Deployment, type Network } from "./net.js";
-import { PropChallenge } from "./programs.js";
+import { PropChallenge, isOver } from "./programs.js";
 import { Venue, type AccountSummary } from "./venue.js";
 
 /**
- * Every challenge the program has sold, oldest first, as stored (a halted
- * account shows its old stage until somebody records the failure, which the
- * keeper does within a pass). One request per 200 venue accounts.
+ * Every challenge the program has sold, oldest first, as stored (one whose
+ * account has ended shows its old stage until somebody records that, which the
+ * keeper does within a pass). One request per 200 accounts the program opened.
  */
 export async function allChallenges(network: Network, deployment: Deployment): Promise<Challenge[]> {
+  const program = deployment.contracts.prop_challenge.id;
   const ledger = new LedgerReader(network, deployment.contracts.venue.id);
-  const { next } = await ledger.nextAccount();
-  const ids = Array.from({ length: Number(next) - 1 }, (_, i) => BigInt(i + 1));
-  const { found } = await ledger.challenges([deployment.contracts.prop_challenge.id], ids);
+  const row = (await ledger.opened([program])).found[0];
+  if (!row) return [];
+  const { found } = await ledger.challenges([program], Array.from({ length: Number(row.count) }, (_, i) => row.first + BigInt(i)));
   return found.map((f) => f.challenge).sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
@@ -37,7 +38,7 @@ export interface ChallengeTotals {
   /** Still in phase 1, phase 2 or funded. */
   open: number;
   stages: Record<Stage, number>;
-  /** Passed both phases, including those that failed later. */
+  /** Passed both phases, including those that ended later. */
   everFunded: number;
   traders: number;
   fees: bigint;
@@ -51,7 +52,7 @@ export function challengeTotals(challenges: Challenge[]): ChallengeTotals {
   const t: ChallengeTotals = {
     challenges: challenges.length,
     open: 0,
-    stages: { [Stage.Phase1]: 0, [Stage.Phase2]: 0, [Stage.Funded]: 0, [Stage.Failed]: 0 },
+    stages: { [Stage.Phase1]: 0, [Stage.Phase2]: 0, [Stage.Funded]: 0, [Stage.Failed]: 0, [Stage.Expired]: 0 },
     everFunded: 0,
     traders: new Set(challenges.map((c) => c.trader)).size,
     fees: 0n,
@@ -60,7 +61,7 @@ export function challengeTotals(challenges: Challenge[]): ChallengeTotals {
   };
   for (const c of challenges) {
     t.stages[c.stage]++;
-    if (c.stage !== Stage.Failed) t.open++;
+    if (!isOver(c.stage)) t.open++;
     if (c.funded_at > 0n) t.everFunded++;
     t.fees += c.fee;
     t.paid += c.paid;

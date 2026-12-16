@@ -20,6 +20,9 @@ export type {
 /** Calls a challenge's `evaluate` can offer as available now. */
 export type ChallengeAction = "progress" | "claim" | "release" | "advance";
 
+/** A challenge that has ended: below a loss limit, or because its trader did nothing for too long. */
+export const isOver = (stage: gen.Stage): boolean => stage === gen.Stage.Failed || stage === gen.Stage.Expired;
+
 const C: ContractRef = { name: "prop_challenge", errors: gen.Error };
 
 /**
@@ -96,8 +99,8 @@ export class PropChallenge {
 
   /**
    * Move to the next stage (phase 2, then funded), on a new account. Needs a
-   * flat account at its target. Returns the stage after; `Failed` if the
-   * account had halted.
+   * flat account at its target. Returns the stage after; `Failed` or
+   * `Expired` if the account had ended.
    */
   progress(id: bigint): Promise<gen.Stage> {
     const signer = requireSigner(C.name, this.signer);
@@ -111,14 +114,14 @@ export class PropChallenge {
   }
 
   /**
-   * Record a halted account as failed and free its reserve. Anyone may.
-   * Simulates first and sends nothing unless the challenge would fail now
-   * (its account has halted and it is not recorded as failed yet).
+   * Record that a challenge's account has halted or expired, which frees its
+   * reserve up to a payout that is due. Anyone may. Returns the stage after,
+   * or undefined, without sending anything, if there is nothing to record.
    */
-  async release(id: bigint): Promise<gen.Stage> {
+  async release(id: bigint): Promise<gen.Stage | undefined> {
     const signer = requireSigner(C.name, this.signer);
-    const [before, after] = await Promise.all([this.challenge(id), read(C, this.reader.release({ challenge: id }))]);
-    if (after !== gen.Stage.Failed || before.stage === gen.Stage.Failed) return after;
+    const offered: ChallengeAction = "release";
+    if (!(await this.evaluate(id)).actions.includes(offered)) return undefined;
     return write(C, signer, () => this.client.release({ challenge: id }));
   }
 }

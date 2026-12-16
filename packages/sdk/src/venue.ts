@@ -96,6 +96,11 @@ export class Venue {
     return read(C, this.reader.summary({ account }));
   }
 
+  /** How many accounts `manager` has opened, and the number of the first: they are numbered in a row. */
+  async opened(manager: string): Promise<gen.Opened | undefined> {
+    return (await readPlain(this.reader.opened({ manager }))) ?? undefined;
+  }
+
   /** Stored state, not advanced. */
   state(account: bigint): Promise<gen.AccountState> {
     return read(C, this.reader.state({ account }));
@@ -222,9 +227,7 @@ export class Venue {
       read(C, this.reader.advance({ account, until })),
       this.state(account),
     ]);
-    const progress =
-      probe.cursor > stored.cursor || probe.fills > 0 || (probe.halted && stored.status !== gen.Status.Halted);
-    if (!progress) return undefined;
+    if (!moved(probe, stored)) return undefined;
     return unpinned(await write(C, signer, () => this.client.advance({ account, until: probe.cursor }), { adjust: (data) => withSpareOrders(data, 1) }), probe);
   }
 
@@ -244,10 +247,7 @@ export class Venue {
       read(C, this.reader.advance_many({ accounts, until: U64_MAX })),
       Promise.all(accounts.map((a) => this.state(a))),
     ]);
-    const progress = probe.some(
-      (r, i) => r.cursor > stored[i]!.cursor || r.fills > 0 || (r.halted && stored[i]!.status !== gen.Status.Halted),
-    );
-    if (!progress) return undefined;
+    if (!probe.some((r, i) => moved(r, stored[i]!))) return undefined;
     const until = probe.reduce((m, r) => (r.cursor > m ? r.cursor : m), 0n);
     const reports = await write(C, signer, () => this.client.advance_many({ accounts, until }), {
       adjust: (data) => withSpareOrders(data, accounts.length),
@@ -255,6 +255,9 @@ export class Venue {
     return reports.map((report, i) => ({ account: accounts[i]!, report: unpinned(report, probe[i]) }));
   }
 }
+
+/** Whether an advance leaves an account other than it was stored. */
+const moved = (r: gen.AdvanceReport, stored: gen.AccountState) => r.cursor > stored.cursor || r.fills > 0 || r.status !== stored.status;
 
 /**
  * A transaction pinned to the tick its simulation reached always reports that

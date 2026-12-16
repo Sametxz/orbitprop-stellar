@@ -33,12 +33,15 @@ export const INSTRUCTIONS = `OrbitProp runs prop-trading challenges on Stellar (
 simulated positions priced by an on-chain oracle; its rules (profit targets,
 daily loss and trailing drawdown floors, fees) are enforced by contracts with
 no admin. Prices are in the oracle's units (shown as decimals); notionals and
-balances in tokens. Orders fill at the first final tick from their
-active_from time: Reflector-priced products tick every 300 s with a 120 s
-finality lag, so a market order fills a few minutes later. Breaking a floor
-halts the account and fails the challenge. Trading tools act as the
-account's delegate: they can place and cancel orders but never move funds.
-Accounts that OrbitProp did not open are refused.`;
+balances in tokens. Orders fill at the first tick from their active_from time
+on, once its price is final. Reflector-priced products have a tick every
+300 s, whose price is the average of the trades in the 300 s after it and is
+final 360 s after it: a market order's fill is known 6 to 11 minutes after it
+was placed, and only then can its position be closed, so set a stop loss with
+the order. Breaking a floor halts the account and fails the challenge. An
+account whose trader does nothing until expires_at ends, too. Trading tools act
+as the account's delegate: they can place and cancel orders but never move
+funds. Accounts that OrbitProp did not open are refused.`;
 
 export function createServer(tools: OrbitTools): McpServer {
   const server = new McpServer({ name: "orbitprop", version: "0.1.0" }, { instructions: INSTRUCTIONS });
@@ -58,7 +61,7 @@ export function createServer(tools: OrbitTools): McpServer {
     {
       title: "Get an account",
       description:
-        "An account as of now: status, equity, balance, halt floor, open positions, pending orders, freshness, whether this server may trade it, and its challenge. Every phase has its own account: if challenge.counts is false, the challenge is over or has moved to challenge.current_account, which needs its own delegate.",
+        "An account as of now: status, equity, balance, halt floor, open positions, pending orders, when it expires if nobody trades it, freshness, whether this server may trade it, and its challenge. Every phase has its own account: if challenge.counts is false, the challenge is over or has moved to challenge.current_account, which needs its own delegate.",
       inputSchema: { account },
       annotations: READ,
     },
@@ -81,7 +84,7 @@ export function createServer(tools: OrbitTools): McpServer {
     {
       title: "Verify an account",
       description:
-        "Replay the account's fills from public events against the oracle and the engine's fill rules, and reconcile its balance. Independent of the app and the keeper.",
+        "Replay the account from public events and oracle prices: every fill, its balance, and its loss limits at every tick, so whether it ended when it should and not before. Independent of the app and the keeper.",
       inputSchema: { account },
       annotations: READ,
     },
@@ -172,7 +175,7 @@ export function createServer(tools: OrbitTools): McpServer {
     {
       title: "Advance an account",
       description:
-        "Write the account's final ticks on chain (fills, halts). Anyone may; the outcome is the same whoever does it and when. Useful when no keeper runs.",
+        "Write the account's final ticks on chain (fills, and its end). Anyone may; the outcome is the same whoever does it and when. Useful when no keeper runs.",
       inputSchema: { account },
       annotations: { ...WRITE, idempotentHint: true },
     },

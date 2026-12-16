@@ -52,6 +52,12 @@ export interface Deployment {
       build?: CiBuild;
       /** Adapters it replaced, newest first; accounts opened on them keep them. */
       replaces?: string[];
+      /**
+       * Archives of the same feed that priced the accounts of earlier venues,
+       * newest first: for charts of the time before this one. Each gives a
+       * price a time `later` seconds after the one this adapter gives it.
+       */
+      earlier?: Array<{ id: string; later: number }>;
     };
     venue: { id: string; wasmSha256?: string };
     prop_challenge: {

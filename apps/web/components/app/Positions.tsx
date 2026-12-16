@@ -68,7 +68,7 @@ export function Positions({
   const { info, decimals } = setup;
   const { state, equity } = live.view;
   const px = (v: bigint) => price(v, decimals);
-  const may = a.mine && state.status !== Status.Halted;
+  const may = a.mine && state.status === Status.Active;
   const account = live.challenge.account;
   const { start } = info.limits;
   if (state.positions.length === 0) return <p className="soft nothing">No open position.</p>;
@@ -108,19 +108,17 @@ export function Positions({
         </thead>
         <tbody>
           {state.positions.map((p) => {
-            const mark = live.marks.get(p.market);
-            const pnl = mark === undefined ? undefined : positionPnl(p.side, p.notional, p.entry, mark);
+            const { mark } = p;
+            const pnl = positionPnl(p.side, p.notional, p.entry, mark);
             const name = assetLabel(info.markets[p.market]!.asset);
             const side = p.side === Side.Long ? "long" : "short";
             const closing = state.orders.some((o) => o.req.tag === "Close" && o.req.values[0] === p.id);
             const b = bracketsOf(state.orders, p.id);
             // Its price is final, so it counts already, though no transaction has written the fill yet.
             const written = live.stored.positions.some((x) => x.id === p.id);
-            const ends = equity === null ? {} : breaches(p.market, state.positions, mark, equity, floors);
+            const ends = breaches(p.market, state.positions, mark, equity, floors);
             const limit = (at: bigint | undefined) =>
-              mark === undefined || equity === null ? (
-                "–"
-              ) : at === undefined ? (
+              at === undefined ? (
                 "out of reach"
               ) : (
                 <>
@@ -143,19 +141,13 @@ export function Positions({
                     {px(p.entry)} {!written && <span>being written on chain</span>}
                   </td>
                   <td className="num" data-l="Now">
-                    {mark === undefined ? "–" : px(mark)}
+                    {px(mark)} {p.marked_at < state.cursor && <span>the last price, from {clock(p.marked_at)}</span>}
                   </td>
                   <td className={tone(pnl)} data-l="Profit">
-                    {pnl === undefined ? (
-                      "–"
-                    ) : (
-                      <>
-                        {signed(pnl)}{" "}
-                        <span>
-                          {signedPercent(share(pnl, p.notional))}, account {signedPercent(share(pnl, start))}
-                        </span>
-                      </>
-                    )}
+                    {signed(pnl)}{" "}
+                    <span>
+                      {signedPercent(share(pnl, p.notional))}, account {signedPercent(share(pnl, start))}
+                    </span>
                   </td>
                   <td className="num" data-l="Stop loss">
                     {b?.stop_loss != null ? px(b.stop_loss) : "–"}
@@ -195,7 +187,7 @@ export function Positions({
                       <BracketsForm
                         now={exitsOf(state.orders, p.id, decimals, edit)}
                         onChange={(change) => onEdit({ ...edit, ...change })}
-                        exits={mark === undefined ? undefined : suggest(p.side, mark)}
+                        exits={suggest(p.side, mark)}
                         side={p.side}
                         mark={mark}
                         decimals={decimals}
@@ -246,7 +238,7 @@ export function CloseAll({ a, setup, live, offered }: Props & { offered: boolean
   const { state } = live.view;
   const account = live.challenge.account;
   const open = state.positions.filter((p) => !state.orders.some((o) => o.req.tag === "Close" && o.req.values[0] === p.id));
-  if (!left && (!offered || !a.mine || state.status === Status.Halted || state.positions.length < 2)) return null;
+  if (!left && (!offered || !a.mine || state.status !== Status.Active || state.positions.length < 2)) return null;
   if (a.separate) return <p className="soft">Closing all at once needs one-click trading.</p>;
   const all = async () => {
     for (const [i, p] of open.entries()) {
@@ -272,14 +264,14 @@ export function CloseAll({ a, setup, live, offered }: Props & { offered: boolean
 }
 
 /** Green for a gain, red for a loss. */
-export const tone = (v: bigint | undefined) => (v === undefined || v === 0n ? "num" : v < 0n ? "num down" : "num up");
+export const tone = (v: bigint) => (v === 0n ? "num" : v < 0n ? "num down" : "num up");
 
 function BracketsForm(props: {
   now: { stopLoss: string; takeProfit: string };
   onChange: (change: Partial<Edit>) => void;
-  exits?: ReturnType<Suggest>;
+  exits: ReturnType<Suggest>;
   side: Side;
-  mark?: bigint;
+  mark: bigint;
   decimals: number;
   disabled: boolean;
   onSave: (sl: bigint | undefined, tp: bigint | undefined) => void;
@@ -299,10 +291,10 @@ function BracketsForm(props: {
       }}
     >
       <NumberField label="Stop loss" value={now.stopLoss} placeholder="none" onChange={(stopLoss) => onChange({ stopLoss })} invalid={!!problems.stopLoss}>
-        {exits && !now.stopLoss && <Place what="stop loss" onClick={() => onChange({ stopLoss: typed(exits.stopLoss, decimals) })} />}
+        {!now.stopLoss && <Place what="stop loss" onClick={() => onChange({ stopLoss: typed(exits.stopLoss, decimals) })} />}
       </NumberField>
       <NumberField label="Take profit" value={now.takeProfit} placeholder="none" onChange={(takeProfit) => onChange({ takeProfit })} invalid={!!problems.takeProfit}>
-        {exits && !now.takeProfit && <Place what="take profit" onClick={() => onChange({ takeProfit: typed(exits.takeProfit, decimals) })} />}
+        {!now.takeProfit && <Place what="take profit" onClick={() => onChange({ takeProfit: typed(exits.takeProfit, decimals) })} />}
       </NumberField>
       <Button type="submit" className="btn quiet" off={disabled || !!problem || (a.value ?? b.value) === undefined}>
         Save
@@ -321,7 +313,7 @@ export function Orders({ a, setup, live }: Props) {
   const { info, decimals } = setup;
   const { state } = live.view;
   const account = live.challenge.account;
-  const may = a.mine && state.status !== Status.Halted;
+  const may = a.mine && state.status === Status.Active;
   const px = (v: bigint) => price(v, decimals);
   const market = (m: number) => assetLabel(info.markets[m]!.asset);
   const held = (id: number) => {

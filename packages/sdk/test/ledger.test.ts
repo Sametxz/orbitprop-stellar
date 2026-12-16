@@ -22,7 +22,7 @@ const struct = (fields: Record<string, xdr.ScVal>) =>
       .sort()
       .map((k) => new xdr.ScMapEntry({ key: sym(k), val: fields[k]! })),
   );
-const limits = struct({ daily_bps: u32(300), fee_ppm: u32(450), max_fill_delay_ticks: u32(3), max_positions: u32(5), start: i128(1_000n), trail_bps: u32(200) });
+const limits = struct({ daily_bps: u32(300), fee_ppm: u32(450), idle_secs: u64(86_400n), max_fill_delay_ticks: u32(3), max_positions: u32(5), start: i128(1_000n), trail_bps: u32(200) });
 const info = struct({
   finality_lag: u64(120n),
   limits,
@@ -43,12 +43,15 @@ const state = struct({
   intents: xdr.ScVal.scvVec([]),
   next_id: u32(2),
   orders: xdr.ScVal.scvVec([struct({ active_from: u64(900n), cancel_from: u64(1n << 60n), id: u32(1), req: open })]),
-  positions: xdr.ScVal.scvVec([]),
+  positions: xdr.ScVal.scvVec([
+    struct({ entry: i128(100n), id: u32(3), mark: i128(110n), marked_at: u64(300n), market: u32(0), notional: i128(50n), side: u32(Side.Long) }),
+  ]),
   sod: i128(1_000n),
   status: u32(Status.Active),
+  touched_at: u64(590n),
 });
 
-/** An RPC that holds \`stored\` ("<contract> <name> <id>" -> value) and counts what it is asked. */
+/** An RPC that holds `stored` ("<contract> <name> <id or address>" -> value) and counts what it is asked. */
 function server(stored: Map<string, xdr.ScVal>, ledgers = [100]) {
   const asked: number[] = [];
   return {
@@ -58,7 +61,7 @@ function server(stored: Map<string, xdr.ScVal>, ledgers = [100]) {
       const entries = keys.flatMap((k) => {
         assert.ok(k.type === "contractData");
         const { contract, key, durability } = k.contractData;
-        const [name, id] = scValToNative(key) as [string, bigint];
+        const [name, id] = scValToNative(key) as [string, bigint | string];
         const val = stored.get(`${Address.fromScAddress(contract).toString()} ${name} ${id}`);
         if (!val) return [];
         const data = new xdr.ContractDataEntry({ ext: xdr.ExtensionPoint.v0(), contract, key, durability, val });
@@ -83,7 +86,9 @@ test("accounts are read in bulk, with their orders, and one without both entries
   assert.equal(found.length, 1);
   const { id, info: i, state: st } = found[0]!;
   assert.deepEqual([id, i.manager, i.owner, i.oracle, i.finality_lag], [7n, OURS, TRADER, ORACLE, 120n]);
-  assert.deepEqual([st.status, st.balance, st.intents, st.positions], [Status.Active, 990n, [], []]);
+  assert.deepEqual([i.limits.idle_secs, st.touched_at], [86_400n, 590n]);
+  assert.deepEqual([st.status, st.balance, st.intents], [Status.Active, 990n, []]);
+  assert.deepEqual(st.positions, [{ id: 3, market: 0, side: Side.Long, notional: 50n, entry: 100n, mark: 110n, marked_at: 300n }]);
   assert.deepEqual(st.orders[0]!.req, { tag: "Open", values: [{ market: 0, side: Side.Short, notional: 50n }] });
 });
 
@@ -107,4 +112,11 @@ test("challenges of several programs are found among the venue's accounts, 200 k
       [BEFORE, 250n, 0n],
     ],
   );
+});
+
+test("each program's accounts are a row of their own; one that opened none has no row", async () => {
+  const s = server(new Map([[`${VENUE} Manager ${OURS}`, struct({ count: u64(12n), first: u64(1_000_000_001n) })]]));
+  const { ledger, found } = await new LedgerReader(network, VENUE, s).opened([BEFORE, OURS]);
+  assert.deepEqual([ledger, s.asked], [100, [2]]);
+  assert.deepEqual(found, [{ program: OURS, first: 1_000_000_001n, count: 12n }]);
 });

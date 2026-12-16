@@ -185,12 +185,12 @@ export function Landing(props: LandingProps) {
 
 function Sealed() {
   const bands = [
-    ["Your rules", "Targets, loss limits and leverage are frozen the first time a plan is sold. After that nobody can edit them, including us."],
+    ["Your rules", "Targets, loss limits and leverage are part of the plan you buy, and the contract has no way to edit a plan. Nobody can, including us."],
     [
       "Your prices",
-      "Reflector, a public oracle, publishes a price every five minutes. Your order fills at the first one timed after it, never at one that is already out. Sprint uses a demo replay that is public in advance, so its maximum reward is below its fee.",
+      "Reflector, a public oracle, publishes a price every five minutes: the average of the trades in them. Your order fills at the first one that begins after it, so nobody can know it in advance. Sprint uses a demo replay that is public in advance, so its maximum reward is below its fee.",
     ],
-    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can replay an account’s fills of the last week and compare."],
+    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can replay an account of the last week and compare."],
     ["Your reward", "The most you can earn moves into a reserve in the same transaction that sells you the challenge. The admin cannot withdraw it. Your claim pays it out, or it returns to the vault if the challenge ends."],
   ];
   return (

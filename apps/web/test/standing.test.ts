@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Stage, type Product } from "@orbitprop/sdk";
-import { along, span, standing } from "../lib/standing.ts";
+import { Stage, Status, type Product } from "@orbitprop/sdk";
+import { along, endsSoon, endsUnused, span, standing } from "../lib/standing.ts";
 
 const UNIT = 10_000_000n;
 const k = (n: number) => BigInt(n) * UNIT;
@@ -27,10 +27,20 @@ test("each stage names what it asks for next", () => {
   // Once the floor is locked at the start, payouts are open and stay open.
   assert.equal(standing(product, Stage.Funded, { ...fresh, floor: k(25_000) }).target, undefined);
   assert.equal(standing(product, Stage.Failed, fresh).target, undefined);
+  assert.equal(standing(product, Stage.Expired, fresh).target, undefined);
 });
 
-test("a missing price falls back to the balance", () => {
-  assert.equal(standing(product, Stage.Phase1, { ...fresh, equity: null }).equity, k(25_000));
+test("an account that nobody uses ends, and that is said in its last quarter", () => {
+  const idle = 30n * 86_400n;
+  const at = endsUnused(idle, { status: Status.Active, touched_at: 1_000n });
+  assert.equal(at, 1_000n + idle);
+  assert.equal(endsSoon(at, idle, 1_000), false);
+  assert.equal(endsSoon(at, idle, 1_000 + 22.4 * 86_400), false);
+  assert.equal(endsSoon(at, idle, 1_000 + 22.6 * 86_400), true);
+  // One that has ended, or has no such rule, ends no more.
+  assert.equal(endsUnused(idle, { status: Status.Expired, touched_at: 1_000n }), undefined);
+  assert.equal(endsUnused(0n, { status: Status.Active, touched_at: 1_000n }), undefined);
+  assert.equal(endsSoon(undefined, idle, 1e12), false);
 });
 
 test("the track holds the floor, the equity and the target", () => {

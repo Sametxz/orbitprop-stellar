@@ -9,7 +9,7 @@
 // not done so in time, the script advances the account itself (anyone may).
 //
 //   pnpm demo            # sprint (10 s ticks), about 2 minutes
-//   pnpm demo -- --10k   # also the 10K plan (Reflector, 5 min ticks), +10 min
+//   pnpm demo -- --10k   # also the 10K plan (Reflector, 5 min ticks), +12 to 22 min
 //
 // Needs Node 22 and `pnpm i`; no Docker, no stellar-cli, no keys.
 
@@ -22,7 +22,7 @@ const load = (p) => import(pathToFileURL(join(root, p)).href);
 const sdk = await load("packages/sdk/dist/src/index.js");
 const node = await load("packages/sdk/dist/src/node.js");
 const { TransactionBuilder } = createRequire(join(root, "packages/sdk/package.json"))("@stellar/stellar-sdk");
-const { Keypair, keypairSigner, PropChallenge, Venue, Oracle, Side, Stage, toUnits, formatUnits, fund, bringUpToDate } = sdk;
+const { Keypair, keypairSigner, PropChallenge, Venue, Oracle, Side, Stage, Unit, toUnits, formatUnits, fund, bringUpToDate } = sdk;
 
 const WITH_10K = process.argv.includes("--10k");
 const network = await sdk.pickRpc(node.loadNetwork("testnet", root));
@@ -104,7 +104,7 @@ async function loop(key, { brackets }) {
   const view = await venue.view(account);
   const pos = view.state.positions[0];
   if (!pos) throw new Error(`${name}: no position after the fill (it may have been cancelled for want of a price)`);
-  log(`${name}: long BTC at ${formatUnits(pos.entry, 14)}, equity ${formatUnits(view.equity ?? 0n)}`);
+  log(`${name}: long BTC at ${formatUnits(pos.entry, 14)}, equity ${formatUnits(view.equity)}`);
 
   if (brackets) {
     const oracle = new Oracle(network, info.oracle);
@@ -125,7 +125,8 @@ async function loop(key, { brackets }) {
   log(`${name}: flat, balance ${formatUnits(s.balance)} (start ${formatUnits(entry.product.limits.start)})`);
 
   const e = await program.evaluate(id);
-  log(`${name}: stage ${Stage[e.stage]}; ${e.metrics.map((m) => `${m.label} ${formatUnits(m.value)}/${formatUnits(m.goal)}`).join(", ")}`);
+  const shown = (m) => (m.unit === Unit.Seconds ? `${m.value} s` : `${formatUnits(m.value)}/${formatUnits(m.goal)}`);
+  log(`${name}: stage ${Stage[e.stage]}; ${e.metrics.map((m) => `${m.label} ${shown(m)}`).join(", ")}`);
 }
 
 log(`fresh key ${kp.publicKey()}; funding it with the testnet friendbot`);

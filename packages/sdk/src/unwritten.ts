@@ -8,7 +8,7 @@ import { U64_MAX, Venue } from "./venue.js";
 
 /**
  * The venue events the next `advance` of `account` would emit, oldest first:
- * fills, cancels, a halt. They are final, because the prices behind them
+ * fills, cancels, the account's end. They are final, because the prices behind them
  * are; only their transaction is still missing, so `meta.txHash` is empty.
  * Nothing is signed or sent.
  */

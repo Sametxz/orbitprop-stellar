@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Stage, Status, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
+import { Stage, Status, type AccountInfo, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
 import {
+  acted,
   advanced,
   apply as applyTo,
   batches,
@@ -12,9 +13,11 @@ import {
   needsChallenge,
   needsInfo,
   releasable,
+  runOut,
   seed,
   seedChallenge,
   sweepEvery,
+  terms,
   track,
   type Tracks,
 } from "../src/plan.js";
@@ -91,26 +94,29 @@ test("conditional orders are swept like positions, not due at once", () => {
     ],
     positions: [],
     intents: [],
+    touched_at: 0n,
   } as unknown as AccountState);
   assert.deepEqual([...t.pending], [[3, 70n]]);
   assert.deepEqual([...t.resting], [4]);
 });
 
-test("halted accounts are left alone", () => {
-  const tracks = setup();
-  apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, active_from: 0n }));
-  apply(tracks, venue("AccountHalted", { account: 1n }));
-  assert.deepEqual(due(tracks, { now: 10, sweepSecs: 1 }), []);
-  assert.deepEqual(needsInfo(tracks), []);
+test("accounts that have halted or expired are left alone", () => {
+  for (const end of ["AccountHalted", "AccountExpired"]) {
+    const tracks = setup();
+    apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, active_from: 0n }));
+    apply(tracks, venue(end, { account: 1n }));
+    assert.deepEqual(due(tracks, { now: 10, sweepSecs: 1 }), []);
+    assert.deepEqual(needsInfo(tracks), []);
+  }
 });
 
 test("accounts with unknown lag need info first and are never due", () => {
   const tracks: Tracks = new Map();
-  apply(tracks, opened(7n));
-  // Nothing to do yet, so nothing to read.
-  assert.deepEqual(needsInfo(tracks), []);
+  // Also without an order: when it ends unused is in its terms.
+  for (const a of [5n, 7n]) apply(tracks, opened(a));
+  assert.deepEqual(needsInfo(tracks), [5n, 7n]);
   apply(tracks, venue("OrderPlaced", { account: 7n, order: 1, active_from: 0n }));
-  assert.deepEqual(needsInfo(tracks), [7n]);
+  assert.deepEqual(needsInfo(tracks), [7n, 5n], "those with work first");
   assert.deepEqual(due(tracks, { now: 1_000, sweepSecs: 0 }), []);
 });
 
@@ -143,9 +149,9 @@ test("a queued intent makes the account due until an advance catches up", () => 
   apply(tracks, venue("IntentQueued", { account: 1n, at: 50n, active_from: 60n }));
   assert.deepEqual(due(tracks, { now: 50, sweepSecs: 0 }), [{ account: 1n, reason: "behind" }]);
   const t = tracks.get(1n)!;
-  advanced(t, 51, { more: true, halted: false });
+  advanced(t, 51, { more: true, status: Status.Active });
   assert.deepEqual(due(tracks, { now: 52, sweepSecs: 0 }), [{ account: 1n, reason: "behind" }]);
-  advanced(t, 53, { more: false, halted: false });
+  advanced(t, 53, { more: false, status: Status.Active });
   assert.deepEqual(due(tracks, { now: 54, sweepSecs: 0 }), []);
 });
 
@@ -168,7 +174,7 @@ test("accounts that are behind take turns with sweeps and never share a call wit
   ]);
   assert.deepEqual(batches(list, tracks, 8).map((b) => b.map((x) => x.account)), [[9n], [1n], [2n]]);
   // Once advanced, they go to the back of the line.
-  advanced(tracks.get(1n)!, 100, { more: true, halted: false });
+  advanced(tracks.get(1n)!, 100, { more: true, status: Status.Active });
   assert.deepEqual(due(tracks, { now: 101, sweepSecs: 60, maxSweeps: 2 }).map((d) => d.account), [9n, 2n, 3n]);
 });
 
@@ -204,7 +210,7 @@ test("the longer a trader is away, the less often their account is swept", () =>
   assert.equal(sweepEvery(t, 8_010, 60), 60);
   // After a restart nobody knows how long they have been away: it counts from then.
   const fresh: Tracks = new Map();
-  seed(fresh, 1n, { status: Status.Active, orders: [], positions: [{ id: 1 }], intents: [] } as unknown as AccountState, undefined, 50_000);
+  seed(fresh, 1n, { status: Status.Active, orders: [], positions: [{ id: 1 }], intents: [], touched_at: 0n } as unknown as AccountState, undefined, 50_000);
   assert.equal(sweepEvery(fresh.get(1n)!, 50_100, 60), 60);
 });
 
@@ -246,14 +252,16 @@ test("seeding from stored state replaces what was known", () => {
     orders: [{ id: 3, active_from: 70n }],
     positions: [{ id: 2 }],
     intents: [{}],
+    touched_at: 40n,
   } as unknown as AccountState;
   seed(tracks, 4n, state);
   const t = tracks.get(4n)!;
   assert.deepEqual([...t.pending], [[3, 70n]]);
   assert.deepEqual([...t.positions], [2]);
   assert.equal(t.behind, true);
+  assert.equal(t.activeAt, 40);
   seed(tracks, 4n, { ...state, status: Status.Halted } as AccountState);
-  assert.equal(t.halted, true);
+  assert.equal(t.over, true);
   assert.equal(t.behind, false);
 });
 
@@ -345,7 +353,7 @@ test("after a restart, accounts with work are looked up and passed ones are skip
   assert.deepEqual(due(tracks, { now: 100, sweepSecs: 1 }).map((d) => d.account), [3n]);
   // In phase 2 the second account is the current one.
   const other: Tracks = new Map();
-  for (const a of [1n, 2n]) track(other, a).halted = true;
+  for (const a of [1n, 2n]) track(other, a).over = true;
   seedChallenge(other, 1n, { account: 2n, phase2: 2n, stage: Stage.Phase2 });
   assert.deepEqual(releasable(other, 0), [{ account: 2n, challenge: 1n }]);
 });
@@ -400,4 +408,63 @@ test("joining ties the challenge to its account; the one of a replaced program i
   seedChallenge(tracks, 6n, { account: 9n, phase2: 9n, stage: Stage.Phase2 });
   assert.deepEqual(needsChallenge(tracks, 0), []);
   assert.deepEqual(releasable(tracks, 0), [{ account: 4n, challenge: 4n }, { account: 9n, challenge: 6n }]);
+});
+
+/** An account of ours opened at 1,000 that ends after 600 s unused; ticks of 10 s, final 5 s later. */
+function unused(): Tracks {
+  const tracks: Tracks = new Map();
+  apply(tracks, { ...opened(1n), meta: { ...meta, closedAt: 1_000 } } as OrbitEvent);
+  terms(tracks.get(1n)!, { finality_lag: 5n, resolution: 10n, limits: { idle_secs: 600n }, oracle: "O", manager: "PROGRAM", owner: "TRADER" } as unknown as AccountInfo);
+  seedChallenge(tracks, 1n, { account: 1n, stage: Stage.Phase1 });
+  return tracks;
+}
+const timed = (e: OrbitEvent, closedAt: number) => ({ ...e, meta: { ...meta, closedAt } }) as OrbitEvent;
+
+test("an account nobody uses is released once its last tick is final, and not before", () => {
+  const tracks = unused();
+  assert.deepEqual(releasable(tracks, 1_614), []);
+  assert.deepEqual(releasable(tracks, 1_615), [{ account: 1n, challenge: 1n }]);
+  assert.deepEqual(due(tracks, { now: 9_999, sweepSecs: 1 }), [], "nothing to advance: its end is recorded with the release");
+  // Recorded, by whoever: the rest is its trader's to claim.
+  apply(tracks, program("ChallengeExpired", { challenge: 1n, stage: Stage.Phase1, released: 8n, owed: 0n }));
+  assert.equal(tracks.size, 0);
+});
+
+test("the time starts again with each thing its trader does", () => {
+  const tracks = unused();
+  const t = tracks.get(1n)!;
+  // An order that was cancelled at once: no work left.
+  apply(tracks, timed(venue("OrderPlaced", { account: 1n, order: 1, active_from: 1_510n }), 1_503));
+  apply(tracks, timed(venue("OrderCancelled", { account: 1n, order: 1 }), 1_503));
+  assert.deepEqual([runOut(t, 2_117), runOut(t, 2_118)], [false, true]);
+  // A request that waited counts from when it was made, not from when it was placed.
+  apply(tracks, timed(venue("IntentQueued", { account: 1n, at: 1_700n, active_from: 1_710n }), 1_700));
+  advanced(t, 1_900, { more: false, status: Status.Active });
+  apply(tracks, timed(venue("OrderPlaced", { account: 1n, order: 2, active_from: 1_710n }), 1_900));
+  apply(tracks, timed(venue("OrderCancelled", { account: 1n, order: 2 }), 1_900));
+  assert.deepEqual([runOut(t, 2_314), runOut(t, 2_315)], [false, true]);
+  // A cancel writes no event of its own; the stored state tells.
+  acted(t, 2_000);
+  assert.equal(runOut(t, 2_315), false);
+  acted(t, 10);
+  assert.equal(t.activeAt, 2_000, "never earlier than known");
+});
+
+test("with positions or orders an account is taken to its end by its sweeps", () => {
+  const tracks = unused();
+  apply(tracks, timed(venue("OrderFilled", { account: 1n, order: 1, position: 1, closing: false }), 1_010));
+  assert.equal(runOut(tracks.get(1n)!, 99_999), false);
+  assert.deepEqual(due(tracks, { now: 99_999, sweepSecs: 60 }), [{ account: 1n, reason: "sweep" }]);
+  // The advance that got there says so, and the event may come later.
+  advanced(tracks.get(1n)!, 99_999, { more: false, status: Status.Expired });
+  assert.deepEqual(releasable(tracks, 99_999), [{ account: 1n, challenge: 1n }]);
+});
+
+test("an account without a time limit, or one whose terms are unknown, never runs out", () => {
+  const tracks = unused();
+  const t = tracks.get(1n)!;
+  t.idleSecs = 0;
+  assert.equal(runOut(t, 1e12), false);
+  t.idleSecs = undefined;
+  assert.equal(runOut(t, 1e12), false);
 });

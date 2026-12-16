@@ -109,7 +109,7 @@ export function refusal(reply: { status: string; errorResult?: unknown }): strin
  * If the network refuses the transaction outright nothing was applied: a
  * stale sequence number is retried the same way, otherwise an
  * `OrbitError(name, "SendFailed", reason)` is thrown. One that was not in a
- * ledger in time is an `OrbitError(name, "Expired")`, and nothing changed
+ * ledger in time is an `OrbitError(name, "TxExpired")`, and nothing changed
  * either. If the RPC stops answering, a `TxPendingError` with the hash is
  * thrown: it may still land, so callers must not blindly send it again.
  */
@@ -144,7 +144,7 @@ async function send<R, T>(
   { adjust, covers, once }: WriteOptions = {},
 ): Promise<T> {
   const { name } = c;
-  const late = () => new OrbitError(name, "Expired", "it was not in a ledger in time and never will be, so nothing changed");
+  const late = () => new OrbitError(name, "TxExpired", "it was not in a ledger in time and never will be, so nothing changed");
   /** Seconds this computer's clock is behind the network's, once a refusal shows it. */
   let behind = 0;
   for (let attempt = 1; ; attempt++) {

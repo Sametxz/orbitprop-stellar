@@ -118,7 +118,7 @@ async function main() {
   assert.ok(filled, "order did not fill");
   const view = await venue.view(account);
   assert.equal(view.state.positions.length, 1);
-  console.log(`filled at ${view.state.positions[0]!.entry}; equity ${formatUnits(view.equity ?? 0n)}`);
+  console.log(`filled at ${view.state.positions[0]!.entry}; equity ${formatUnits(view.equity)}`);
   // A stage change needs every position closed.
   await assert.rejects(program.progress(account), (err: unknown) => err instanceof OrbitError && err.code === "NotFlat");
   assert.equal((await venue.summary(account)).positions, 1);
@@ -178,11 +178,13 @@ async function main() {
   assert.equal(audit.expectedBalance, audit.balance);
   assert.ok(audit.fills.length >= 2, "open and close fills");
   assert.ok(audit.fills.every((f) => f.unverified.length === 0), JSON.stringify(audit.unverified));
+  assert.ok(audit.limitsReplayed, `the loss limits were not judged again: ${JSON.stringify(audit.unverified)}`);
+  assert.equal(audit.ending, undefined);
   const code = await verifyContracts(network, deployment);
   assert.ok(code.every((c) => c.matches), JSON.stringify(code.filter((c) => !c.matches).map((c) => c.name)));
   const links = await verifyLinks(network, deployment);
   assert.ok(links.every((l) => l.ok), JSON.stringify(links.filter((l) => !l.ok)));
-  console.log(`verify: ${audit.fills.length} fills checked, ${code.length} contracts match, ${links.length} links ok`);
+  console.log(`verify: ${audit.fills.length} fills and the loss limits checked, ${code.length} contracts match, ${links.length} links ok`);
 
   // A plan on the archived price feed, from purchase to a verified fill.
   const planId = pc.products["10k"];
@@ -216,7 +218,8 @@ async function main() {
   const sol = plan.markets.findIndex((m) => m.asset.tag === "Other" && m.asset.values[0] === "SOL");
   await venue.openMarket(planAccount, { market: sol, side: Side.Long, notional: toUnits("5000") });
   let planFills = 0;
-  for (let i = 0; i < 60 && planFills === 0; i++) {
+  // Its prices are final six minutes after their time, here too.
+  for (let i = 0; i < 120 && planFills === 0; i++) {
     await sleep(4_000);
     planFills = (await bringUpToDate(network, deployment, signer, planAccount)).fills;
   }

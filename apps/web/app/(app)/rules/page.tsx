@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Head } from "@/components/app/ui";
 import { Doc, Part } from "@/components/app/Doc";
-import { assetName, claimGap, leverageGroups, percent } from "@/lib/catalog";
+import { assetName, claimGap, fillRange, leverageGroups, percent } from "@/lib/catalog";
 import { readPlans } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { duration, tokens } from "@/lib/format";
@@ -48,8 +48,16 @@ export default async function RulesPage() {
           </p>
           <p>
             The target counts your balance, not open profit. Close every position, cancel every order, then sign once to move on. The account you
-            leave no longer counts for the challenge. There is no time limit and no minimum number of days.
+            leave no longer counts for the challenge. There is no deadline for a target and no minimum number of days.
           </p>
+        </Part>
+        <Part title="Accounts nobody uses">
+          <p>
+            An account ends once you have placed or cancelled no order on it for <b>{duration(l.idle_secs)}</b>. Any order starts that time again, and
+            your account’s page says when it is running out. What is open then closes at the price of that time, the challenge is over, and its
+            reserve goes back to the vault.
+          </p>
+          <p>On a funded account whose payouts are open, the reward it had earned by then stays yours, and you can claim it later.</p>
         </Part>
         <Part title="Max loss">
           <p>
@@ -88,8 +96,10 @@ export default async function RulesPage() {
         </Part>
         <Part title="Orders and prices">
           <p>
-            Prices come from Reflector, one every {duration(300)}, and count once they are final, {duration(example.product.finality_lag)} later. An
-            order can only fill at a price timed after it, so nobody can trade on a price that is already out.
+            Prices come from Reflector, one every {duration(300)}. Each is the average of the trades in the {duration(300)} from its time on, and counts
+            once it is final, {duration(example.product.finality_lag)} after that time. An order can only fill at a price timed after it, so no trade
+            that was made before your order is in its price. You know your fill {duration(example.product.finality_lag)} after the next price begins:{" "}
+            {fillRange(example.product)} after you order. A stop loss sent with the order already counts at the price it fills at.
           </p>
           <ul>
             <li>A market order fills at the next price.</li>
@@ -97,7 +107,9 @@ export default async function RulesPage() {
             <li>A stop order and a stop loss fill at the first price past theirs, which can be worse than the one you set.</li>
             <li>A price timed before your cancel can still fill the order, even if it arrives after it.</li>
             <li>
-              If a price is missing, orders in that market wait. A market order is cancelled after {l.max_fill_delay_ticks} more prices without one.
+              If a price is missing, orders in that market wait, and an open position counts at the last price there was. A market order is cancelled
+              after {l.max_fill_delay_ticks} more prices without one. Once a market has had no price for a day, you can close a position there at the
+              last one.
             </li>
           </ul>
         </Part>
@@ -154,6 +166,9 @@ export default async function RulesPage() {
                   <th scope="col" className="num">
                     Between payouts
                   </th>
+                  <th scope="col" className="num">
+                    Ends unused after
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -171,6 +186,7 @@ export default async function RulesPage() {
                       <td className="num">{percent(limits.trail_bps)}</td>
                       <td className="num">{tokens(p.cap)}</td>
                       <td className="num">{claimGap(p.product)}</td>
+                      <td className="num">{duration(limits.idle_secs)}</td>
                     </tr>
                   );
                 })}

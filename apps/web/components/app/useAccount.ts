@@ -53,8 +53,8 @@ export interface AccountLive {
   stored: AccountState;
   /** The account's delegate while it may act. */
   delegate?: Delegate;
-  /** Price per market with a position, at the view's cursor tick. */
-  marks: Map<number, bigint | undefined>;
+  /** The last price of each market with a position: what its equity counts it at. */
+  marks: ReadonlyMap<number, bigint>;
   challenge: Challenge;
   evaluation: Evaluation;
 }
@@ -140,9 +140,6 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
     ]);
     // The challenge moved to a new account between these reads: read again next time.
     if (evaluation.account !== id) return;
-    const oracle = new Oracle(network, s.info.oracle);
-    const held = [...new Set(view.state.positions.map((p) => p.market))];
-    const prices = await Promise.all(held.map((m) => oracle.priceAt(s.info.markets[m]!.asset, view.state.cursor)));
     // Another reading may have moved on to the next account in the meantime.
     if (before.current && id < before.current.account) return;
     const old = before.current?.account === id ? before.current.state : undefined;
@@ -152,7 +149,7 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
     // A reading is at least as old as it took: the freshest one tells the chain's clock best.
     const ahead = Number(view.as_of) - Date.now() / 1000;
     if (offset.current === undefined || ahead > offset.current) offset.current = ahead;
-    setLive({ view, stored, delegate, evaluation, challenge, marks: new Map(held.map((m, i) => [m, prices[i]])) });
+    setLive({ view, stored, delegate, evaluation, challenge, marks: new Map(view.state.positions.map((p) => [p.market, p.mark])) });
   }, [program, reader, network, challengeId]);
 
   // ---------- acting ----------

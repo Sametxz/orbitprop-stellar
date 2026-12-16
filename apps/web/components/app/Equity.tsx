@@ -23,8 +23,9 @@ export function Equity({ setup, live, s, history }: { setup: AccountSetup; live:
   const { h, current } = history;
   const res = info.resolution;
   const { balance, positions } = live.view.state;
-  // Nothing happens to an account after its halt.
-  const cursor = h?.halt?.tick ?? live.view.state.cursor;
+  // Nothing happens to an account after its end.
+  const ended = h?.halt ?? h?.expired;
+  const cursor = ended?.tick ?? live.view.state.cursor;
   const [error, setError] = useState<string>();
   const [marks, setMarks] = useState<ReadonlyMap<number, Marks>>(new Map());
 
@@ -110,13 +111,13 @@ export function Equity({ setup, live, s, history }: { setup: AccountSetup; live:
           <path className="balance" d={line((p) => p.balance)} />
           <path d={line((p) => p.equity)} />
         </svg>
-        <Mark at={y(s.floor)} text={h.halt ? "Floor" : "Floor now"} v={s.floor} />
+        <Mark at={y(s.floor)} text={ended ? "Floor" : "Floor now"} v={s.floor} />
         {Math.abs(y(s.start) - y(s.floor)) > 14 && (s.target === undefined || Math.abs(y(s.start) - y(s.target)) > 14) && <Mark at={y(s.start)} text="Start" v={s.start} />}
         {s.target !== undefined && <Mark at={y(s.target)} text="Target" v={s.target} />}
       </div>
       <figcaption className="small soft">
         <span className="key equity-key">Equity</span> <span className="key balance-key">Balance</span> {dateTime(t0)} to {dateTime(t1)}, lowest {tokens(least)}, highest {tokens(most)}.
-        {!h.halt && least < s.floor && " The floor follows the balance up; it was lower then."}
+        {!ended && least < s.floor && " The floor follows the balance up; it was lower then."}
         {from !== undefined && from > first - res && " Earlier prices are left out."}
         {!h.complete && " The public RPC keeps about a week of events, so the curve starts with the first trade it still has."}
         {history.error && ` The newest trades could not be read: ${history.error}`}

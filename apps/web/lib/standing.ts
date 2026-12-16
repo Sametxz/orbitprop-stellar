@@ -1,24 +1,25 @@
-import { Stage, dailyFloor, type AccountSummary, type Product } from "@orbitprop/sdk";
+import { Stage, Status, dailyFloor, type AccountState, type AccountSummary, type Product } from "@orbitprop/sdk";
 
 export const STAGES: Record<Stage, string> = {
   [Stage.Phase1]: "Phase 1",
   [Stage.Phase2]: "Phase 2",
   [Stage.Funded]: "Funded",
   [Stage.Failed]: "Failed",
+  [Stage.Expired]: "Expired",
 };
 
 /** Where an account stands between its loss floors and what its stage asks for. */
 export interface Standing {
   start: bigint;
   balance: bigint;
-  /** The balance when a price needed for the equity is missing. */
+  /** What the open positions would leave at the last price of each market. */
   equity: bigint;
   /** The max-loss floor, and today's floor from the daily limit. */
   maxLoss: bigint;
   daily: bigint;
   /** The nearer of the two: falling below it ends the challenge. */
   floor: bigint;
-  /** Balance to reach next; none once failed, or when payouts are open. */
+  /** Balance to reach next; none once it has ended, or when payouts are open. */
   target?: bigint;
   targetName?: string;
 }
@@ -39,13 +40,20 @@ export function standing(product: Product, stage: Stage, s: Pick<AccountSummary,
   return {
     start,
     balance: s.balance,
-    equity: s.equity ?? s.balance,
+    equity: s.equity,
     maxLoss: s.floor,
     daily,
     floor: s.floor > daily ? s.floor : daily,
     ...goal,
   };
 }
+
+/** When an account ends unless its trader places or cancels an order before; none if it never does, or has ended. */
+export const endsUnused = (idleSecs: bigint, s: Pick<AccountState, "status" | "touched_at">): bigint | undefined =>
+  s.status === Status.Active && idleSecs > 0n ? s.touched_at + idleSecs : undefined;
+
+/** Little enough of that time is left to say so: a quarter of it. */
+export const endsSoon = (at: bigint | undefined, idleSecs: bigint, now: number): at is bigint => at !== undefined && Number(at) - now < Number(idleSecs) / 4;
 
 /** Position of `v` between `lo` and `hi`, in %, kept inside. */
 export function along(v: bigint, lo: bigint, hi: bigint): number {

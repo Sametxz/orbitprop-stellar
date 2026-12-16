@@ -24,8 +24,12 @@ export default function RiskPage() {
         </Part>
         <Part title="Prices come in steps">
           <p>
-            A price arrives every five minutes, or every 10 seconds on Sprint. Between two of them the market can move past your stop loss, and the stop fills at the next price, not
-            at yours. Such a step can also take the account below its loss limit before you can react.
+            A price comes every five minutes, or every 10 seconds on Sprint. Between two of them the market can move past your stop loss, and the stop
+            fills at the next price, not at yours. Such a step can also take the account below its loss limit before you can react.
+          </p>
+          <p>
+            On the 10K to 100K plans you also learn a price only some minutes later, and so whether and where an order filled. Until then you can cancel
+            nothing that has already filled and close no position you do not know of, so set a stop loss together with the order.
           </p>
         </Part>
         <Part title="Leverage">
@@ -37,7 +41,7 @@ export default function RiskPage() {
         <Part title="The technology">
           <ul>
             <li>The contracts have not been audited by an outside firm, and a bug could lose a reserve or an account.</li>
-            <li>The price oracle can publish a wrong price, and the contracts would use it.</li>
+            <li>The price oracle can publish a wrong price, and the contracts would use it. It can also stop: then your challenge cannot go on, and no fee is returned.</li>
             <li>The network or our servers can be slow or down, and a transaction can fail after you sign it.</li>
             <li>The test network can be reset.</li>
           </ul>

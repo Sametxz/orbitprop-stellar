@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Breach, Side, Stage, U64_MAX, challengeAccounts, positionPnl, type AccountHistory, type Product } from "@orbitprop/sdk";
+import { Breach, Side, Stage, Status, U64_MAX, challengeAccounts, isOver, positionPnl, type AccountHistory, type Product } from "@orbitprop/sdk";
 import { span, suggestExits } from "@/lib/candles";
 import { assetName, displayName, percent } from "@/lib/catalog";
-import { clock, dateTime, day, signed, tokens, typed } from "@/lib/format";
+import { clock, dateTime, day, duration, signed, tokens, typed } from "@/lib/format";
 import { EMPTY, floorPrice, readNumber, type Draft } from "@/lib/order";
-import { STAGES, standing } from "@/lib/standing";
+import { STAGES, endsSoon, endsUnused, standing } from "@/lib/standing";
 import { Access } from "./Access";
 import { Equity } from "./Equity";
 import { History } from "./History";
@@ -63,8 +63,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
   const recent = useMemo(() => (setup ? span(ticks, windowOf(setup.info.resolution)) : undefined), [ticks, setup]);
   const suggest = useCallback((side: Side, at: bigint) => suggestExits(side === Side.Long, at, recent), [recent]);
 
-  const failed = live?.evaluation.stage === Stage.Failed;
-  const may = a.mine && !failed;
+  const may = a.mine && live?.view.state.status === Status.Active;
   const s = live && standing(product, live.evaluation.stage, { ...live.view.state, equity: live.view.equity });
   const floor = s?.floor;
   const levels = useMemo(
@@ -123,6 +122,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
           <div className="wrap">
             <div className="desk-bars">
               <Progress a={a} live={live} product={product} />
+              <Unused a={a} setup={setup} live={live} />
               <Freshness a={a} />
               {a.loadError && (
                 <p className="note bad" role="status">
@@ -214,8 +214,10 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
       <section className="block on-dark desk-foot">
         <div className="wrap">
           <p className="soft small fine">
-            Prices come from {setup.info.oracle !== deployment.contracts.demo_oracle?.id ? "Reflector through the price adapter" : "a demo replay that is public in advance"}, one every{" "}
-            {setup.info.resolution.toString()} seconds{setup.info.finality_lag > 0n && `, each final ${setup.info.finality_lag.toString()} seconds later`}. Candles are
+            {setup.info.oracle === deployment.contracts.demo_oracle?.id
+              ? `Prices come from a demo replay that is public in advance, one every ${duration(setup.info.resolution)}.`
+              : `Prices come from Reflector through the price adapter. Each is the average of the trades in the ${duration(setup.info.resolution)} from its time on, and final ${duration(setup.info.finality_lag)} after it, so the price an order will get is in no trade made before it.`}{" "}
+            Candles are
             drawn from these prices alone, the same ones that orders and loss limits are checked against, so a high or low on the chart is never a price
             the rules did not see. Times are in UTC.
             {prices.own !== undefined && ` Candles before ${dateTime(prices.own)} come from the price adapter this one replaced, which archived the same feed.`}{" "}
@@ -320,9 +322,8 @@ function levelsOf(o: {
 
   for (const p of state.positions) {
     if (p.market !== market) continue;
-    const mark = o.live.marks.get(market);
-    const pnl = mark === undefined ? "" : ` ${signed(positionPnl(p.side, p.notional, p.entry, mark))}`;
-    out.push({ id: `in:${p.id}`, price: p.entry, title: `${p.side === Side.Long ? "Long" : "Short"}${pnl}`, color: INK.line, dashed: false });
+    const pnl = signed(positionPnl(p.side, p.notional, p.entry, p.mark));
+    out.push({ id: `in:${p.id}`, price: p.entry, title: `${p.side === Side.Long ? "Long" : "Short"} ${pnl}`, color: INK.line, dashed: false });
     const mine = edit?.position === p.id ? edit : undefined;
     const now = exitsOf(state.orders, p.id, decimals, mine);
     for (const { key, title, color } of EXITS) {
@@ -351,8 +352,7 @@ function levelsOf(o: {
     }
     out.push({ id: `order:${w.id}`, price: r.price, title: `${r.side === Side.Long ? "Buy" : "Sell"} ${w.req.tag.toLowerCase()}`, color: INK.text, dashed: true });
   }
-  // Without every price the equity is not known, and no line is better than a wrong one.
-  const end = equity === null ? undefined : floorPrice(market, state.positions, o.live.marks.get(market), equity, o.floor);
+  const end = floorPrice(market, state.positions, o.live.marks.get(market), equity, o.floor);
   if (end !== undefined) out.push({ id: "end", price: end, title: "Challenge ends", color: INK.floor, dashed: false });
 
   if (draft) {
@@ -392,15 +392,17 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
   const busyAccount = view.state.positions.length + view.state.orders.length > 0;
   const program = a.program;
 
-  if (stage === Stage.Failed) {
-    const halt = a.history.h?.halt;
+  if (isOver(stage)) {
+    const { halt, expired } = a.history.h ?? {};
     return (
       <div className="stage-note">
         <h2>This challenge has ended.</h2>
         <p>
-          {halt
-            ? `On ${day(halt.tick)} at ${clock(halt.tick)} the account’s equity, ${tokens(halt.equity)}, was below ${halt.breach === Breach.Daily ? "that day’s loss limit" : "its max-loss floor"}, and it was halted.`
-            : "The account’s equity fell below a loss limit, and it was halted."}
+          {stage === Stage.Expired
+            ? `${unused(product)}, so the account ended${expired ? ` on ${day(expired.tick)} at ${clock(expired.tick)}` : ""}.`
+            : halt
+              ? `On ${day(halt.tick)} at ${clock(halt.tick)} the account’s equity, ${tokens(halt.equity)}, was below ${halt.breach === Breach.Daily ? "that day’s loss limit" : "its max-loss floor"}, and it was halted.`
+              : "The account’s equity fell below a loss limit, and it was halted."}
           {c.paid > 0n && ` It had paid ${tokens(c.paid)} ${asset} before.`}
         </p>
         <div className="row">
@@ -415,8 +417,8 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
               off={a.locked}
               onClick={() =>
                 a.act("Record the result", async () => {
-                  await program.release(a.id);
-                  return "Recorded. The reserve went back to the vault.";
+                  const now = await program.release(a.id);
+                  return now === undefined ? "Somebody had recorded it already." : "Recorded. The reserve went back to the vault.";
                 })
               }
             >
@@ -438,6 +440,11 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
     if (busyAccount) waits.push("every position and order is closed");
     return (
       <div className="stage-note funded">
+        {view.state.status === Status.Expired && (
+          <p>
+            {unused(product)}, so the account ended. {a.mine ? "Your" : "The trader’s"} last reward can still be claimed.
+          </p>
+        )}
         <p>
           Ready to claim <b>{tokens(owed)}</b>, reserved <b>{tokens(c.reserved)}</b>, paid so far <b>{tokens(c.paid)}</b> {asset}
         </p>
@@ -489,7 +496,7 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
             onClick={() =>
               a.act("Next stage", async () => {
                 const next = await program.progress(a.id);
-                if (next === Stage.Failed) return "The account had been halted before this, so the challenge has ended.";
+                if (isOver(next)) return "The account had ended before this, and the challenge with it.";
                 const now = next === Stage.Funded ? "You are funded." : "You are in phase 2.";
                 return `${now} This is your new account, back at the start. One-click trading and an agent’s access stayed with the old one.`;
               })
@@ -506,6 +513,23 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
         </p>
       )}
     </div>
+  );
+}
+
+/** Why an account expired. */
+const unused = (product: Product) => `No order was placed or cancelled for ${duration(product.limits.idle_secs)}`;
+
+/** Said while there is still time: an account nobody uses ends. */
+function Unused({ a, setup, live }: { a: Account; setup: AccountSetup; live: AccountLive }) {
+  const { idle_secs: idle } = setup.info.limits;
+  const { state } = live.view;
+  const at = endsUnused(idle, state);
+  if (!endsSoon(at, idle, a.now())) return null;
+  return (
+    <p className="note" role="status">
+      The last order here was placed or cancelled on {day(state.touched_at)}. Without another one the account ends on {dateTime(at)}, and what is open then
+      closes at the price of that time.
+    </p>
   );
 }
 

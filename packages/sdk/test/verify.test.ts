@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, checkFill, engineFill, fillFee, firstTrigger, type Fill, type FillContext, type OrderReq } from "../src/index.js";
+import { STALE_SECS, Side, checkFill, engineFill, fillFee, firstTrigger, lastMark, type Fill, type FillContext, type OrderReq } from "../src/index.js";
 
 const RES = 10n;
 const N = 1_000_0000000n; // 1,000 tokens
@@ -22,6 +22,7 @@ const limit = (price: bigint, side = Side.Long): OrderReq =>
   ({ tag: "Limit", values: [{ market: 0, side, notional: N, price }] }) as unknown as OrderReq;
 const stop = (price: bigint, side = Side.Long): OrderReq =>
   ({ tag: "Stop", values: [{ market: 0, side, notional: N, price }] }) as unknown as OrderReq;
+const close = { tag: "Close", values: [1] } as unknown as OrderReq;
 const brackets = (sl?: bigint, tp?: bigint): OrderReq =>
   ({ tag: "Brackets", values: [{ position: 1, stop_loss: sl, take_profit: tp }] }) as unknown as OrderReq;
 /** Prices for ticks 30, 40, 50, ... */
@@ -42,18 +43,56 @@ test("fee is rounded up, as the core charges it", () => {
 });
 
 test("engineFill follows the engine's rules per order kind", () => {
-  assert.equal(engineFill(open(), Side.Long, 100n), 100n);
-  assert.equal(engineFill(limit(101n), Side.Long, 100n), 101n);
-  assert.equal(engineFill(limit(99n), Side.Long, 100n), undefined);
-  assert.equal(engineFill(limit(99n, Side.Short), Side.Short, 100n), 99n);
-  assert.equal(engineFill(stop(99n), Side.Long, 100n), 100n);
-  assert.equal(engineFill(stop(101n), Side.Long, 100n), undefined);
+  const at = (req: OrderReq | "end", side: Side, price: bigint) => engineFill(req, side, 50n, { price, at: 50n });
+  assert.equal(at(open(), Side.Long, 100n), 100n);
+  assert.equal(at(limit(101n), Side.Long, 100n), 101n);
+  assert.equal(at(limit(99n), Side.Long, 100n), undefined);
+  assert.equal(at(limit(99n, Side.Short), Side.Short, 100n), 99n);
+  assert.equal(at(stop(99n), Side.Long, 100n), 100n);
+  assert.equal(at(stop(101n), Side.Long, 100n), undefined);
   // Crossed brackets: the stop loss goes first, at the tick price.
-  assert.equal(engineFill(brackets(105n, 95n), Side.Long, 100n), 100n);
-  assert.equal(engineFill(brackets(90n, 95n), Side.Long, 100n), 95n);
-  assert.equal(engineFill(brackets(110n, 95n), Side.Short, 94n), 95n);
-  assert.equal(engineFill(brackets(110n, 95n), Side.Short, 100n), undefined);
-  assert.equal(engineFill("halt", Side.Long, 77n), 77n);
+  assert.equal(at(brackets(105n, 95n), Side.Long, 100n), 100n);
+  assert.equal(at(brackets(90n, 95n), Side.Long, 100n), 95n);
+  assert.equal(at(brackets(110n, 95n), Side.Short, 94n), 95n);
+  assert.equal(at(brackets(110n, 95n), Side.Short, 100n), undefined);
+  assert.equal(at("end", Side.Long, 77n), 77n);
+});
+
+test("without a price nothing fills but the end, and after a day a close", () => {
+  const last = { price: 100n, at: 50n };
+  const day = 50n + STALE_SECS;
+  for (const req of [open(), limit(101n), stop(99n), brackets(105n, 95n)]) assert.equal(engineFill(req, Side.Long, day, last), undefined);
+  assert.equal(engineFill(close, Side.Long, day - 1n, last), undefined);
+  assert.equal(engineFill(close, Side.Long, day, last), 100n);
+  assert.equal(engineFill("end", Side.Long, 60n, last), 100n);
+});
+
+test("the last price is found across gaps, and only among the ticks read", () => {
+  const m = marks(undefined, 98n, undefined, undefined);
+  assert.equal(lastMark(m, 30n), undefined);
+  assert.deepEqual(lastMark(m, 60n), { price: 98n, at: 40n });
+  assert.equal(lastMark(m, 70n), undefined, "not read");
+  assert.equal(lastMark(m, 45n), undefined, "not a tick");
+});
+
+test("a close in a market without prices for a day fills at the last one, at the first tick it may", () => {
+  // Half a day between ticks: the last price is from tick 0, so a close fills at 86,400.
+  const half = STALE_SECS / 2n;
+  const m = { from: 0n, resolution: half, marks: [100n, undefined, undefined, undefined] };
+  const opening = fill({ tick: 0n });
+  const c: FillContext = { feePpm: 450, marks: m, placed: { req: close, activeFrom: half }, opening, maxFillDelayTicks: 3 };
+  const at = (tick: bigint, price = 100n) => checkFill(fill({ order: 2, closing: true, tick, price }), c);
+  ok(at(2n * half));
+  bad(at(half), /would not fill at tick 43200 \(no oracle price; the last was 100 at tick 0\)/);
+  bad(at(3n * half), /already have filled at tick 86400/);
+  bad(at(2n * half, 101n), /expected 100/);
+});
+
+test("nothing but the end fills once the account's time has run out", () => {
+  ok(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n), 30n, { expiry: 60n })));
+  bad(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n), 30n, { expiry: 50n })), /time had run out at tick 50/);
+  const end = fill({ order: 0, closing: true, price: 98n, realized: -20_0000000n });
+  ok(checkFill(end, { feePpm: 450, marks: marks(100n, 98n, undefined), opening: fill({ tick: 30n }), expiry: 50n }));
 });
 
 test("a market fill at its first priced tick passes; a later one does not", () => {
@@ -82,11 +121,10 @@ test("a fill must match its order or the position it closes", () => {
   bad(checkFill(fill({ side: Side.Short }), ctx(open(), marks(undefined, undefined, 100n))), /does not match its order/);
   bad(checkFill(fill({ position: 2 }), ctx(open(), marks(undefined, undefined, 100n))), /opened position 2/);
   const opening = fill({ tick: 30n });
-  const close = fill({ order: 3, closing: true, price: 110n, realized: 100_0000000n, tick: 50n });
-  const closeReq = { tag: "Close", values: [1] } as unknown as OrderReq;
-  ok(checkFill(close, ctx(closeReq, marks(undefined, undefined, 110n), 50n, { opening })));
-  bad(checkFill({ ...close, realized: 101_0000000n }, ctx(closeReq, marks(undefined, undefined, 110n), 50n, { opening })), /realized/);
-  bad(checkFill({ ...close, side: Side.Short }, ctx(closeReq, marks(undefined, undefined, 110n), 50n, { opening })), /position it closes/);
+  const closing = fill({ order: 3, closing: true, price: 110n, realized: 100_0000000n, tick: 50n });
+  ok(checkFill(closing, ctx(close, marks(undefined, undefined, 110n), 50n, { opening })));
+  bad(checkFill({ ...closing, realized: 101_0000000n }, ctx(close, marks(undefined, undefined, 110n), 50n, { opening })), /realized/);
+  bad(checkFill({ ...closing, side: Side.Short }, ctx(close, marks(undefined, undefined, 110n), 50n, { opening })), /position it closes/);
   bad(checkFill(fill({ fee: 1n }), ctx(open(), marks(undefined, undefined, 100n))), /fee/);
 });
 
@@ -108,23 +146,12 @@ test("missing data is reported as unverified, not as a broken rule", () => {
   const v = checkFill(fill(), { feePpm: 450, placed: { req: open(), activeFrom: 30n } });
   assert.deepEqual(v.problems, []);
   assert.match(v.unverified[0]!, /no oracle price/);
-  const close = checkFill(fill({ closing: true, order: 0, realized: 0n }), { feePpm: 450, marks: marks(undefined, undefined, 100n) });
-  assert.deepEqual(close.problems, []);
-  assert.match(close.unverified[0]!, /opened this position/);
+  const ended = checkFill(fill({ closing: true, order: 0, realized: 0n }), { feePpm: 450, marks: marks(undefined, undefined, 100n) });
+  assert.deepEqual(ended.problems, []);
+  assert.match(ended.unverified[0]!, /opened this position/);
   const orphan = checkFill(fill(), { feePpm: 450, marks: marks(undefined, undefined, 100n) });
   assert.deepEqual(orphan.problems, []);
   assert.match(orphan.unverified[0]!, /placed before the events read/);
-});
-
-test("an entry may wait while another open position has no price", () => {
-  // Its own market traded through at tick 40, but another market was unpriced then.
-  const waited = ctx(open(), marks(undefined, 98n, 100n), 30n, { othersPriced: (t) => t !== 40n });
-  ok(checkFill(fill(), waited));
-  // Priced at 40: a late fill.
-  bad(checkFill(fill(), ctx(open(), marks(undefined, 98n, 100n), 30n, { othersPriced: () => true })), /already have filled at tick 40/);
-  // Later early ticks are still found after a waited one.
-  const limitWait = ctx(limit(101n), marks(100n, 100n, 100n), 30n, { othersPriced: (t) => t !== 30n });
-  bad(checkFill(fill({ price: 101n }), limitWait), /already have filled at tick 40/);
 });
 
 test("a market order fills within its wait, and never after a cancel", () => {

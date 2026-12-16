@@ -4,13 +4,14 @@ import {
   MAX_BATCH,
   PriceArchive,
   PropChallenge,
-  Stage,
+  Status,
   Venue,
   challengePrograms,
   cursorLost,
   formatUnits,
   holdings,
   isLastPage,
+  isOver,
   ledgerOf,
   reflectorAdapters,
   type Deployment,
@@ -19,6 +20,7 @@ import {
 } from "@orbitprop/sdk";
 import {
   LOOKUP_RETRY_SECS,
+  acted,
   advanced,
   apply,
   batches,
@@ -27,6 +29,7 @@ import {
   needsChallenge,
   needsInfo,
   releasable,
+  runOut,
   seed,
   seedChallenge,
   terms,
@@ -66,8 +69,12 @@ export class Keeper {
   private readonly ledger: LedgerReader;
   private readonly venue: Venue;
   private cursor?: string;
-  /** The challenges still to read from storage: venue accounts `next` up to, not including, `end`. */
-  private unread?: { next: bigint; end?: bigint };
+  /**
+   * The challenges still to read from storage: of each program, the venue
+   * accounts `next` up to, not including, `end`. `rows` is missing until
+   * their numbers have been read.
+   */
+  private unread?: { accounts: number; rows?: Array<{ program: string; next: bigint; end: bigint }> };
   /** Chain time of the last events read, unix seconds; the clock's until then. */
   private now = Math.floor(Date.now() / 1000);
   private readonly log: (entry: Record<string, unknown>) => void;
@@ -139,7 +146,7 @@ export class Keeper {
         }
         throw e;
       }
-      if (this.cursor === undefined) this.unread = { next: 1n };
+      if (this.cursor === undefined) this.unread = { accounts: 0 };
       this.beat();
       for (const e of page.events) apply(this.tracks, e, this.programs);
       applied += page.events.length;
@@ -164,30 +171,32 @@ export class Keeper {
       if (ledger < events) throw new Error(`storage read as of ledger ${ledger}, but events as of ${events}`);
       this.beat();
     };
-    if (this.unread.end === undefined) {
-      const { ledger, next } = await this.ledger.nextAccount();
+    if (this.unread.rows === undefined) {
+      const { ledger, found } = await this.ledger.opened([...this.programs.keys()]);
       check(ledger);
-      this.unread.end = next;
+      this.unread.rows = found.map((r) => ({ program: r.program, next: r.first, end: r.first + r.count }));
+      this.unread.accounts = found.reduce((n, r) => n + Number(r.count), 0);
     }
-    const { end } = this.unread;
-    for (let i = 0; i < CHUNKS_PER_PASS && this.unread.next < end; i++) {
-      const { next } = this.unread;
-      const ids = Array.from({ length: Math.min(CHUNK, Number(end - next)) }, (_, k) => next + BigInt(k));
-      const challenges = await this.ledger.challenges([...this.programs.keys()], ids);
+    const { rows, accounts: total } = this.unread;
+    for (let i = 0; i < CHUNKS_PER_PASS && rows.length > 0; i++) {
+      const row = rows[0]!;
+      const ids = Array.from({ length: Math.min(CHUNK, Number(row.end - row.next)) }, (_, k) => row.next + BigInt(k));
+      const challenges = await this.ledger.challenges([row.program], ids);
       check(challenges.ledger);
-      const current = challenges.found.filter((f) => f.challenge.stage !== Stage.Failed).map((f) => f.challenge.account);
+      const current = challenges.found.filter((f) => !isOver(f.challenge.stage)).map((f) => f.challenge.account);
       const accounts = await this.ledger.accounts(current);
       check(accounts.ledger);
       for (const { challenge } of challenges.found) seedChallenge(this.tracks, challenge.id, challenge);
       for (const { id, info, state } of accounts.found) if (this.tracks.has(id)) seed(this.tracks, id, state, info, this.now);
-      this.unread.next += BigInt(ids.length);
+      row.next += BigInt(ids.length);
+      if (row.next >= row.end) rows.shift();
     }
-    if (this.unread.next < end) return;
+    if (rows.length > 0) return;
     this.unread = undefined;
-    this.log({ at: this.now, accounts: Number(end - 1n), followed: this.tracks.size });
+    this.log({ at: this.now, accounts: total, followed: this.tracks.size });
   }
 
-  /** Read the terms of accounts opened since the start that have work now. */
+  /** Read the terms of accounts opened since the start. */
   private async readTerms(): Promise<void> {
     const accounts = needsInfo(this.tracks).slice(0, CHUNK);
     if (accounts.length === 0) return;
@@ -197,8 +206,8 @@ export class Keeper {
 
   /**
    * One pass: archive new prices, catch up with events, advance what is due,
-   * free failed reserves. Fails if a read of the RPC did, but only after doing
-   * all that did not depend on it.
+   * free the reserves of challenges that have ended. Fails if a read of the
+   * RPC did, but only after doing all that did not depend on it.
    */
   async tick(): Promise<{ events: number; advanced: number }> {
     // First of all, since prices are the one thing that can be lost; and the
@@ -211,7 +220,7 @@ export class Keeper {
     for (const read of [() => this.readStored(), () => this.readTerms()]) await read().catch((e: unknown) => errors.push(e));
     await this.lookUpChallenges();
     const count = await this.advanceDue(backoff);
-    await this.releaseFailed(backoff);
+    await this.releaseEnded(backoff);
     if (errors.length > 0) throw errors[0];
     return { events, advanced: count };
   }
@@ -272,16 +281,21 @@ export class Keeper {
     }
   }
 
-  /** Record halted challenges as failed so their reserve returns to the vault. */
-  private async releaseFailed(backoff: number): Promise<void> {
-    for (const { account, challenge } of releasable(this.tracks, this.now)) {
+  /** Record the challenges whose account has halted or expired, so that their reserve returns to the vault. */
+  private async releaseEnded(backoff: number): Promise<void> {
+    for (const { account, challenge } of releasable(this.tracks, this.now).slice(0, RELEASES_PER_PASS)) {
       const t = this.tracks.get(account)!;
       try {
-        const released = (await this.programOf(t).release(challenge)) === Stage.Failed;
-        if (released) this.tracks.delete(account);
-        // Not failed although the account halted: unexpected, so back off.
-        else failed(t, this.now, backoff);
-        this.log({ at: this.now, account, challenge, released });
+        const stage = await this.programOf(t).release(challenge);
+        // Recorded, now or by somebody else before: nothing is left to do for it.
+        const ended = stage !== undefined || (await this.venue.summary(account)).status !== Status.Active;
+        if (ended) this.tracks.delete(account);
+        else {
+          // Its trader did something that no event told us of, or the tick it ends at is not there yet.
+          for (const { state } of (await this.ledger.accounts([account])).found) acted(t, Number(state.touched_at));
+          if (t.over || runOut(t, this.now)) failed(t, this.now, backoff);
+        }
+        this.log({ at: this.now, account, challenge, released: stage !== undefined, ended });
       } catch (e) {
         failed(t, this.now, backoff);
         this.log({ at: this.now, account, challenge, step: "release", error: message(e), retryAt: t.retryAt });
@@ -375,6 +389,8 @@ export const CHUNK = 200;
 export const CHUNKS_PER_PASS = 10;
 /** Most accounts whose challenge is looked up per pass. */
 const LOOKUPS_PER_PASS = 20;
+/** Most ended challenges recorded per pass: the prices and due orders come first in the next one. */
+export const RELEASES_PER_PASS = 20;
 /** Longest time spent on advancing accounts in one pass, ms. */
 const ADVANCE_MS_PER_PASS = 60_000;
 /** Seconds the archive's head may trail the clock before the keeper warns (feed stalled or archive not kept up). */

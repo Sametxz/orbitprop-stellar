@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Keypair, keypairSigner, Stage, Status, type Deployment, type Network } from "@orbitprop/sdk";
-import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, CHUNK, CHUNKS_PER_PASS, Keeper, LOW_BALANCE, PAGES_PER_PASS } from "../src/keeper.js";
+import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, CHUNK, CHUNKS_PER_PASS, Keeper, LOW_BALANCE, PAGES_PER_PASS, RELEASES_PER_PASS } from "../src/keeper.js";
 
 // No RPC is reached: what the keeper reads is replaced.
 const network: Network = {
@@ -100,10 +100,13 @@ test("an archive within the alert window raises nothing", async () => {
   assert.equal(logs.filter((l) => l.alert).length, 0);
 });
 
-/** A chain as the keeper reads it: accounts 1.., some of them opened by our program, and a page of events per read. */
-function chain(accounts: number, ours: bigint[]) {
+/**
+ * A chain as the keeper reads it: the accounts 1.. of our program, `open` of
+ * them with a challenge that goes on, and a page of events per read.
+ */
+function chain(accounts: number, open: bigint[]) {
   const asked: string[] = [];
-  const state = { ledger: 1_000, events: [] as unknown[], failReads: false, failEvents: undefined as Error | undefined };
+  const state = { ledger: 1_000, events: [] as unknown[], failReads: false, failEvents: undefined as Error | undefined, time: 5_000, touchedAt: 5_000n };
   const { k, logs } = keeper({ head: 1n, newTicks: 0, gapsFail: false });
   const program = cid(1);
   const fakes = {
@@ -114,16 +117,16 @@ function chain(accounts: number, ours: bigint[]) {
         asked.push(from.cursor === undefined ? `events from ${from.startLedger}` : "events");
         if (state.failEvents) throw state.failEvents;
         const events = state.events.splice(0);
-        return { events, raw: events.length, cursor: `${1_000n << 32n}-0`, latestLedger: 1_000, latestTime: 5_000, oldestLedger: 1 };
+        return { events, raw: events.length, cursor: `${1_000n << 32n}-0`, latestLedger: 1_000, latestTime: state.time, oldestLedger: 1 };
       },
     },
     ledger: {
-      nextAccount: async () => ({ ledger: state.ledger, next: BigInt(accounts + 1) }),
+      opened: async (programs: string[]) => ({ ledger: state.ledger, found: programs.map((p) => ({ program: p, first: 1n, count: BigInt(accounts) })) }),
       challenges: async (programs: string[], ids: bigint[]) => {
         asked.push(`challenges ${ids[0]}-${ids.at(-1)}`);
         if (state.failReads) throw new Error("rpc timeout");
         assert.deepEqual(programs, [program]);
-        return { ledger: state.ledger, found: ids.filter((id) => ours.includes(id)).map((id) => ({ program, challenge: { id, account: id, phase2: 0n, stage: Stage.Phase1 } })) };
+        return { ledger: state.ledger, found: ids.filter((id) => open.includes(id)).map((id) => ({ program, challenge: { id, account: id, phase2: 0n, stage: Stage.Phase1 } })) };
       },
       accounts: async (ids: bigint[]) => {
         asked.push(`accounts ${ids.join(" ")}`);
@@ -131,8 +134,8 @@ function chain(accounts: number, ours: bigint[]) {
           ledger: state.ledger,
           found: ids.map((id) => ({
             id,
-            info: { finality_lag: 0n, oracle: "O", manager: program, owner: "G" },
-            state: { status: Status.Active, orders: [], positions: [], intents: [] },
+            info: { finality_lag: 0n, resolution: 10n, limits: { idle_secs: 86_400n }, oracle: "O", manager: program, owner: "G" },
+            state: { status: Status.Active, orders: [], positions: [], intents: [], touched_at: state.touchedAt },
           })),
         };
       },
@@ -169,7 +172,7 @@ test("what is stored is read once, in steps, and a failed read goes on where it 
   assert.deepEqual([...k.tracks.keys()], [7n]);
   await k.tick();
   assert.equal(k.ready, true);
-  // Strangers' accounts (447 of them) cost a key each and are never read.
+  // The accounts of challenges that are over or have moved on (447 of them) cost a key each and are never read.
   assert.deepEqual(
     asked.filter((a) => !a.startsWith("events")),
     ["challenges 1-200", "accounts 7", "challenges 201-400", "challenges 201-400", "accounts 250", "challenges 401-450", "accounts 449"],
@@ -250,4 +253,82 @@ test("stored entries read and transactions signed count as progress", async () =
   // The signer the keeper gave its clients marks progress even when signing fails.
   await venue.signer.signTransaction("not a transaction").catch(() => undefined);
   assert.ok(k.lastProgress > 0);
+});
+
+test("each program's accounts are read from its own row, and one that sold nothing has none", async () => {
+  const { k, asked } = chain(0, []);
+  const before = cid(4);
+  const rows = { [cid(1)]: { first: 1n, count: 2n }, [before]: { first: 1_000_000_001n, count: 201n } };
+  const internals = k as unknown as { programs: Map<string, unknown>; ledger: Record<string, unknown> };
+  internals.programs.set(before, {}).set("unused", {});
+  internals.ledger.opened = async (programs: string[]) => {
+    assert.deepEqual(programs, [cid(1), before, "unused"]);
+    return { ledger: 1_000, found: Object.entries(rows).map(([program, r]) => ({ program, ...r })) };
+  };
+  internals.ledger.challenges = async ([program]: string[], ids: bigint[]) => {
+    asked.push(`${program === before ? "before" : "current"} ${ids[0]}-${ids.at(-1)}`);
+    return { ledger: 1_000, found: [] };
+  };
+  await k.tick();
+  assert.deepEqual(asked.filter((a) => /^(before|current)/.test(a)), ["current 1-2", "before 1000000001-1000000200", "before 1000000201-1000000201"]);
+  assert.equal(k.ready, true);
+});
+
+/** `chain` with our program's answers to a release, and a day and more gone by since anybody used the accounts. */
+function abandoned(n: number, answer: (id: bigint) => { stage?: Stage; status?: Status; touchedAt?: bigint } | Error) {
+  const open = Array.from({ length: n }, (_, i) => BigInt(i + 1));
+  const c = chain(n, open);
+  const released: bigint[] = [];
+  const internals = c.k as unknown as { programs: Map<string, unknown>; venue: object };
+  internals.programs.set(cid(1), {
+    release: async (id: bigint) => {
+      released.push(id);
+      const a = answer(id);
+      if (a instanceof Error) throw a;
+      if (a.touchedAt !== undefined) c.state.touchedAt = a.touchedAt;
+      return a.stage;
+    },
+  });
+  internals.venue = { summary: async (id: bigint) => ({ status: (answer(id) as { status?: Status }).status ?? Status.Active }) };
+  c.state.time = 5_000 + 86_400 + 10;
+  return { ...c, released };
+}
+
+test("the end of a challenge nobody uses is recorded, a bounded number a pass", async () => {
+  const { k, logs, released } = abandoned(RELEASES_PER_PASS + 5, () => ({ stage: Stage.Expired }));
+  await k.tick();
+  assert.equal(released.length, RELEASES_PER_PASS);
+  assert.equal(k.tracks.size, 5);
+  await k.tick();
+  assert.equal(k.tracks.size, 0);
+  assert.equal(new Set(released).size, RELEASES_PER_PASS + 5);
+  assert.ok(logs.filter((l) => l.challenge).every((l) => l.released === true && l.ended === true));
+});
+
+test("an account that was used after all, without an event that says so, gets its time again", async () => {
+  const { k, released, state } = abandoned(1, () => ({ touchedAt: 90_000n }));
+  await k.tick();
+  assert.deepEqual([released, k.tracks.get(1n)!.activeAt, k.tracks.get(1n)!.failures], [[1n], 90_000, 0]);
+  await k.tick();
+  assert.equal(released.length, 1, "not asked again before that time is up");
+  state.time = 90_000 + 86_400 + 10;
+  await k.tick();
+  assert.equal(released.length, 2);
+});
+
+test("one that ended and leaves nothing to record is forgotten; one that cannot end yet is asked again later", async () => {
+  const done = abandoned(1, () => ({ status: Status.Expired }));
+  await done.k.tick();
+  assert.equal(done.k.tracks.size, 0);
+  // The tick it ends at has no prices yet, or the call failed.
+  for (const answer of [{}, new Error("rpc timeout")]) {
+    const { k, released, state } = abandoned(1, () => answer);
+    await k.tick();
+    await k.tick();
+    assert.equal(released.length, 1);
+    assert.equal(k.tracks.get(1n)!.failures, 1);
+    state.time += 4;
+    await k.tick();
+    assert.equal(released.length, 2);
+  }
 });

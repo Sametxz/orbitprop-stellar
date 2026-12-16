@@ -5,7 +5,7 @@
 import { reflectorAdapters, type Deployment, type Network } from "./net.js";
 import { PriceArchive } from "./oracle.js";
 import type { Signer } from "./signers.js";
-import { Venue } from "./venue.js";
+import { Status, Venue } from "./venue.js";
 
 export interface UpToDate {
   /** Feed ticks archived first. */
@@ -13,7 +13,8 @@ export interface UpToDate {
   /** Account ticks written on chain. */
   ticks: number;
   fills: number;
-  halted: boolean;
+  /** The account's status after that. */
+  status?: Status;
   /** Still behind after `calls` advance calls. */
   more: boolean;
 }
@@ -32,13 +33,13 @@ export async function bringUpToDate(
     const { oracle } = await venue.info(account);
     if (adapters.includes(oracle)) archived = await new PriceArchive(network, oracle, signer).catchUp(calls);
   }
-  const out: UpToDate = { archived, ticks: 0, fills: 0, halted: false, more: false };
+  const out: UpToDate = { archived, ticks: 0, fills: 0, more: false };
   for (let i = 0; i < calls; i++) {
     const r = await venue.advance(account);
     if (!r) return { ...out, more: false };
     out.ticks += r.ticks;
     out.fills += r.fills;
-    out.halted ||= r.halted;
+    out.status = r.status;
     out.more = r.more;
     if (!r.more) break;
   }

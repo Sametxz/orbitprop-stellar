@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Deployment, ProductEntry } from "@orbitprop/sdk";
-import { claimGap, leverageGroups, plansOf } from "../lib/catalog.ts";
+import { claimGap, fillRange, leverageGroups, plansOf } from "../lib/catalog.ts";
 import { dateTime, duration } from "../lib/format.ts";
 
 const ONE = 10_000_000n;
@@ -56,6 +56,8 @@ test("terms are put in words", () => {
   const { product } = entry("10K", 10_000n, "REAL");
   assert.deepEqual(leverageGroups(product), ["BTC, ETH 1:5", "SOL 1:2"]);
   assert.equal(claimGap(product), "7 days");
+  // Ordered just before a price begins, or just after one did.
+  assert.equal(fillRange({ finality_lag: 360n }), "6 to 11 minutes");
   assert.equal(duration(300), "5 minutes");
   assert.equal(duration(86_400n), "1 day");
   assert.equal(duration(90), "90 seconds");

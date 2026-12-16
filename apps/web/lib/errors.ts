@@ -11,7 +11,8 @@ const TEXT: Record<string, string> = {
   "prop_challenge:ClaimTooEarly": "The time between two payouts has not passed yet.",
   "prop_challenge:NothingToClaim": "There is nothing to claim right now.",
   "prop_challenge:NotTrader": "This challenge belongs to another address.",
-  "venue:NotActive": "This account has been halted and takes no more orders.",
+  "venue:NotActive": "This account has ended and takes no more orders.",
+  "venue:Expired": "This account has ended: too long without an order. It takes no more.",
   "venue:InvalidAmount": "The size is not one the venue accepts.",
   "venue:TooManyOrders": "The account already has 12 orders, the most it can hold.",
   "venue:SlotsFull": "The account already holds as many positions as its plan allows.",
@@ -28,7 +29,7 @@ const TEXT: Record<string, string> = {
   "payment:PriceMoved": "The price moved past your limit, so nothing was spent. Try again at the new price.",
   "payment:NotEnoughXlm": "Not enough XLM for this purchase.",
   "payment:Unfunded": "This address has no XLM yet.",
-  "payment:Expired": "It did not reach the network in time, so nothing was spent. Try again.",
+  "payment:TxExpired": "It did not reach the network in time, so nothing was spent. Try again.",
   "payment:StaleAccount": "Another transaction from your address went first. Try again.",
   "wallet:WrongSignature": "The wallet signed with another account or for another network. Check both in the wallet and try again.",
 };
@@ -52,7 +53,7 @@ export function errorText(e: unknown, sending = false): string {
   if (e instanceof OrbitError) {
     const known = TEXT[`${e.contract}:${e.code}`];
     if (known) return known;
-    if (e.code === "Expired") return "It did not reach the network in time, so nothing changed. Try again.";
+    if (e.code === "TxExpired") return "It did not reach the network in time, so nothing changed. Try again.";
     if (e.code === "SendFailed" && /insufficient_balance/.test(e.detail ?? "")) return "Not enough XLM for the network fee.";
     if (e.code === "SendFailed" && /insufficient_fee/.test(e.detail ?? "")) return "The network is busy and asks for a higher fee than was offered, so nothing changed. Try again in a moment.";
     if (e.code === "SendFailed" || e.code === "TxFailed") return "The network did not accept the transaction, and nothing changed. Try again.";

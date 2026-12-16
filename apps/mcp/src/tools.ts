@@ -13,12 +13,14 @@
 // read, so nothing a stranger wrote reaches the model.
 
 import {
+  Breach,
   OrbitError,
   Oracle,
   PropChallenge,
   TxPendingError,
   Side,
   Stage,
+  Status,
   Venue,
   bringUpToDate,
   challengeAccounts,
@@ -26,6 +28,7 @@ import {
   dailyFloor,
   formatUnits,
   freshness,
+  isOver,
   toUnits,
   verifyAccount,
   verifyContracts,
@@ -108,6 +111,8 @@ export function sideOf(v: string): Side {
 }
 
 const sideName = (s: Side) => (s === Side.Long ? "long" : "short");
+
+const STATUS: Record<Status, string> = { [Status.Active]: "active", [Status.Halted]: "halted", [Status.Expired]: "expired" };
 
 function describeOrder(req: OrderReq, info: AccountInfo, priceDecimals: number) {
   const px = (v: bigint | null | undefined) => (v == null ? undefined : formatUnits(v, priceDecimals));
@@ -207,6 +212,8 @@ export class OrbitTools {
       markets: p.product.markets.map((m) => ({ symbol: assetSymbol(m.asset), leverage: m.leverage })),
       oracle: p.product.oracle,
       finality_lag_secs: Number(p.product.finality_lag),
+      // An account whose trader does nothing for this long ends.
+      ends_after_idle_days: Number(p.product.limits.idle_secs) / 86_400,
     }));
   }
 
@@ -224,7 +231,7 @@ export class OrbitTools {
         return {
           challenge: id.toString(),
           stage: Stage[run.stage],
-          counts: c.account === account && c.stage !== Stage.Failed,
+          counts: c.account === account && !isOver(c.stage),
           current_account: c.account.toString(),
         };
       }
@@ -250,24 +257,29 @@ export class OrbitTools {
       owner: info.owner,
       // `counts` is false once the challenge has moved to a new account: trades here no longer matter to it.
       challenge,
-      status: s.status === 0 ? "active" : "halted",
+      status: STATUS[s.status],
       as_of_tick: new Date(Number(s.cursor) * 1000).toISOString(),
       // The view above is computed as of now; this is how far the chain has it.
       on_chain_tick: new Date(Number(stored.cursor) * 1000).toISOString(),
       on_chain_positions: stored.positions.map((p) => p.id),
-      equity: view.equity == null ? null : tokens(view.equity),
+      equity: tokens(view.equity),
       balance: tokens(s.balance),
-      // Equity at or below the higher of the two floors halts the account.
+      // Equity below the higher of the two floors halts the account.
       halt_floor: tokens(s.floor > daily ? s.floor : daily),
       trailing_floor: tokens(s.floor),
       daily_floor: tokens(daily),
       start: tokens(info.limits.start),
+      // It ends then unless its trader places or cancels an order before.
+      expires_at: s.status === Status.Active && info.limits.idle_secs > 0n ? new Date(Number(s.touched_at + info.limits.idle_secs) * 1000).toISOString() : null,
       positions: s.positions.map((p) => ({
         position: p.id,
         market: assetSymbol(info.markets[p.market]!.asset),
         side: sideName(p.side),
         notional: tokens(p.notional),
         entry: px(p.entry),
+        // The last price its market had, which equity counts it at.
+        mark: px(p.mark),
+        mark_tick: new Date(Number(p.marked_at) * 1000).toISOString(),
       })),
       orders: s.orders.map((o) => ({
         order: o.id,
@@ -323,6 +335,11 @@ export class OrbitTools {
       })),
       balance_on_chain: tokens(a.balance),
       balance_from_fills: a.expectedBalance === undefined ? null : tokens(a.expectedBalance),
+      /** Judged again at every tick, with the same result as on chain. */
+      loss_limits_replayed: a.limitsReplayed,
+      ended: a.ending
+        ? { tick: new Date(Number(a.ending.tick) * 1000).toISOString(), equity: tokens(a.ending.equity), why: a.ending.breach === undefined ? "expired" : Breach[a.ending.breach] }
+        : null,
       problems: a.problems,
       unverified: a.unverified,
     };
@@ -446,7 +463,8 @@ export class OrbitTools {
   async advance(account: bigint) {
     if (!this.opts.signer) throw new Error("advance needs a key to pay the fee: set ORBIT_AGENT_SECRET_FILE");
     await this.info(account);
-    const r = await bringUpToDate(this.network, this.deployment, this.opts.signer, account);
-    return r.ticks === 0 && r.archived === 0 ? { ...r, note: "nothing final to process yet" } : r;
+    const { status, ...r } = await bringUpToDate(this.network, this.deployment, this.opts.signer, account);
+    const out = { ...r, ...(status === undefined ? {} : { status: STATUS[status] }) };
+    return r.ticks === 0 && r.archived === 0 ? { ...out, note: "nothing final to process yet" } : out;
   }
 }

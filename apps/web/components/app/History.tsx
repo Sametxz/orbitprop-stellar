@@ -14,6 +14,7 @@ const REASONS: Record<Trade["reason"], string> = {
   "stop-loss": "stop loss",
   "take-profit": "take profit",
   halt: "closed by the halt",
+  expired: "closed as the account expired",
 };
 
 /** Closed trades and their statistics. */

@@ -60,6 +60,9 @@ export function leverageGroups(product: Product): string[] {
 export const percent = (bps: number) => `${bps / 100}%`;
 export const claimGap = (product: Product) => duration(product.rules.claim_gap_secs);
 
+/** How long it takes to know the fill of a market order on market prices: "6 to 11 minutes". Prices come every five minutes. */
+export const fillRange = ({ finality_lag: lag }: Pick<Product, "finality_lag">) => `${Number(lag) / 60} to ${Number(lag) / 60 + 5} minutes`;
+
 /** "test USDC" on networks whose coins are free. */
 export const assetName = (deployment: Deployment) => `test ${paymentAsset(deployment).code}`;
 

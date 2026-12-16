@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  Breach,
   PropChallenge,
   Side,
   rpcServer,
@@ -19,7 +20,7 @@ import {
 import { displayName } from "@/lib/catalog";
 import { errorText } from "@/lib/errors";
 import { explorer } from "@/lib/explorer";
-import { clock, price, signed, tokens } from "@/lib/format";
+import { clock, dateTime, price, signed, tokens } from "@/lib/format";
 import { Section, TxLink } from "./app/ui";
 
 /** What each contract may do, in plain words; the function lists below back it up. */
@@ -30,7 +31,7 @@ const ROLES: Record<string, { name: string; role: string }> = {
   },
   prop_challenge: {
     name: "Challenge program",
-    role: "No upgrade function. Its admin adds plans and may change one (including its oracle) until the first is sold, switches plans on or off, and withdraws free vault funds only. Funds set aside for rewards cannot be withdrawn. Anyone may fund the vault.",
+    role: "No upgrade function. Its admin adds plans, switches them on or off, and withdraws free vault funds only. Nobody can change a plan. Funds set aside for rewards cannot be withdrawn. Anyone may fund the vault.",
   },
   demo_oracle: {
     name: "Demo prices",
@@ -38,7 +39,7 @@ const ROLES: Record<string, { name: string; role: string }> = {
   },
   reflector_adapter: {
     name: "Price adapter",
-    role: "Serves Reflector’s public prices from its own archive, which only grows. Anyone may add prices Reflector has published. An archived price never changes, and one Reflector never published is a gap for everyone. The venue uses no price that is not archived.",
+    role: "Serves Reflector’s public prices from its own archive, which only grows, each under the time its five minutes began. Anyone may add prices Reflector has published. An archived price never changes, and one Reflector never published is a gap for everyone. The venue uses no price that is not archived.",
   },
 };
 
@@ -161,7 +162,7 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
                     <td className="result">Read</td>
                     <th scope="row">
                       {displayName(p.product.name)} uses {oracleName(p.product.oracle)}
-                      <span>a price counts {p.product.finality_lag.toString()} seconds after its time</span>
+                      <span>a price counts once it is final, {p.product.finality_lag.toString()} seconds after its time</span>
                     </th>
                   </tr>
                 ))}
@@ -282,10 +283,22 @@ function CheckAccount({ network, deployment }: { network: Network; deployment: D
           filled after a cancel, and no waiting order was skipped. Fees match the plan, a close realizes exactly the profit from its entry, and the
           balance on chain equals the start plus profits minus fees.
         </p>
-        <p>It does not check margin or the loss limits again. Checks it could not make are listed.</p>
+        <p>
+          If the account was opened within the last week, its equity is worked out again at every price and held against both loss limits: it has to end
+          at the first price that breaks one, with the equity the contract says, and not before. One that nobody used has to end on time, too.
+        </p>
+        <p>It does not check margin again. Checks it could not make are listed.</p>
       </details>
     </>
   );
+}
+
+/** What the loss limits, worked out again at every price, say of how the account ended, or that it goes on. */
+function verdict({ ending: end }: AccountAudit): string {
+  if (!end) return "At no price was its equity below a loss limit, and it is still open.";
+  const at = dateTime(end.tick);
+  if (end.breach === undefined) return `It ended on ${at}, as nobody had used it for too long. At no price was its equity below a loss limit.`;
+  return `It ended on ${at}, at the first price that took its equity, ${tokens(end.equity)}, below ${end.breach === Breach.Daily ? "that day’s loss limit" : "its max-loss floor"}.`;
 }
 
 function AuditView({ audit }: { audit: AccountAudit }) {
@@ -316,6 +329,7 @@ function AuditView({ audit }: { audit: AccountAudit }) {
       {audit.complete && audit.expectedBalance !== undefined && audit.expectedBalance === audit.balance && (
         <p>Its balance of {tokens(audit.balance)} is the start plus its profits minus its fees.</p>
       )}
+      {audit.limitsReplayed && <p>{verdict(audit)}</p>}
       {!ok && (
         <ul className="note bad">
           {audit.problems.map((p) => (

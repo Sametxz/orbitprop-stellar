@@ -54,16 +54,15 @@ export function Ticket(props: {
 
   const spec = info.markets[market]!;
   const name = assetLabel(spec.asset);
-  // Without every price the equity is not known: nothing is made up for it.
   const { equity, used_margin: inUse } = live.view;
-  const { free, most } = roomFor(market, info, s, equity ?? 0n, inUse);
-  const c = checkOrder(draft, { decimals, leverage: spec.leverage, feePpm: info.limits.fee_ppm, last, free: equity === null ? undefined : free });
+  const { free, most } = roomFor(market, info, s, equity, inUse);
+  const c = checkOrder(draft, { decimals, leverage: spec.leverage, feePpm: info.limits.fee_ppm, last, free });
   // An entry that waits holds its place already.
   const waiting = s.orders.filter((o) => entryOf(o.req)).length;
   const full = s.positions.length + waiting >= info.limits.max_positions;
   const tight = !c.problems.size && c.notional !== undefined && c.notional > most;
   const floor = floors.daily > floors.maxLoss ? floors.daily : floors.maxLoss;
-  const room = equity === null ? undefined : equity - floor;
+  const room = equity > floor ? equity - floor : 0n;
   const at = kind === "market" ? last : c.level;
   const exits = at === undefined ? undefined : props.suggest(side, at);
   const px = (v: bigint) => price(v, decimals);
@@ -72,13 +71,14 @@ export function Ticket(props: {
   const sized = c.notional !== undefined && !c.problems.size;
   const order = sized ? { market, side, notional: c.notional!, fee: c.fee } : undefined;
   const mark = live.marks.get(market) ?? last;
-  const ends: ReturnType<typeof breachesWith> =
-    equity === null ? {} : order ? breachesWith(order, at, s.positions, mark, equity, floors) : breaches(market, s.positions, mark, equity, floors);
+  const ends: ReturnType<typeof breachesWith> = order
+    ? breachesWith(order, at, s.positions, mark, equity, floors)
+    : breaches(market, s.positions, mark, equity, floors);
   // A waiting order may still find the account in a better state.
   const doomed = !!ends.fatal && kind === "market";
   const limit = (key: "daily" | "maxLoss") => {
     const v = ends[key];
-    if (mark === undefined || equity === null || (!order && !s.positions.some((p) => p.market === market))) return "–";
+    if (mark === undefined || (!order && !s.positions.some((p) => p.market === market))) return "–";
     if (v === undefined) return "out of reach";
     if (order && v === at) return <b className="down">its own fill</b>;
     return (
@@ -207,7 +207,7 @@ export function Ticket(props: {
           </button>
         ))}
         <p className="soft">
-          of the largest order that fits{equity !== null && `, ${tokens(most, 0)} USD`} at 1:{spec.leverage}
+          of the largest order that fits, {tokens(most, 0)} USD at 1:{spec.leverage}
         </p>
       </div>
       <div className="pair-fields">
@@ -223,7 +223,7 @@ export function Ticket(props: {
         <div>
           <dt>Margin used</dt>
           <dd>
-            {tokens(inUse + c.margin)} <span>/ available {equity === null ? "–" : tokens(free > c.margin ? free - c.margin : 0n)}</span>
+            {tokens(inUse + c.margin)} <span>/ available {tokens(free > c.margin ? free - c.margin : 0n)}</span>
           </dd>
         </div>
         <div>
@@ -253,16 +253,15 @@ export function Ticket(props: {
           {ends.fatal === "daily" ? "today’s loss limit" : "the max-loss floor"}.
         </p>
       ) : (
-        room !== undefined &&
         order &&
         c.risk !== undefined &&
-        endsBeforeStop(c.stopLoss!, order, at, s.positions, mark, equity!, floors) && (
-          <p className="problem">The challenge would end before this stop loss: only {tokens(room > 0n ? room : 0n)} USD is left above the loss floor.</p>
+        endsBeforeStop(c.stopLoss!, order, at, s.positions, mark, equity, floors) && (
+          <p className="problem">The challenge would end before this stop loss: only {tokens(room)} USD is left above the loss floor.</p>
         )
       )}
       {/* Stays in view with what it brings about, however little of the form does. */}
       <div className="send">
-        <Button type="submit" className={side === Side.Long ? "btn buy" : "btn sell"} off={a.locked || full || equity === null || !c.ok || doomed} aria-busy={sending || undefined}>
+        <Button type="submit" className={side === Side.Long ? "btn buy" : "btn sell"} off={a.locked || full || !c.ok || doomed} aria-busy={sending || undefined}>
           {sending ? (
             <>
               <Spinner /> Submitting…
@@ -275,19 +274,17 @@ export function Ticket(props: {
           )}
         </Button>
         {shown && <Inline f={shown} a={a} />}
-        {(!shown || equity === null || full) && (
+        {(!shown || full) && (
           <p className="small soft">
-            {equity === null
-              ? "A price is missing, so the account’s equity is not known. You can order again once it is there."
-              : full
-                ? waiting
-                  ? `Open positions and orders waiting to open one come to ${info.limits.max_positions}, the most this plan allows.`
-                  : `All ${info.limits.max_positions} positions are in use.`
-                : kind === "market"
-                  ? "Fills at the next price, not at the one on screen."
-                  : kind === "limit"
-                    ? "Fills at exactly your price, once the market reaches it."
-                    : "Fills at the first price at or past yours."}
+            {full
+              ? waiting
+                ? `Open positions and orders waiting to open one come to ${info.limits.max_positions}, the most this plan allows.`
+                : `All ${info.limits.max_positions} positions are in use.`
+              : kind === "market"
+                ? "Fills at the next price, not at the one on screen."
+                : kind === "limit"
+                  ? "Fills at exactly your price, once the market reaches it."
+                  : "Fills at the first price at or past yours."}
           </p>
         )}
       </div>

@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Stage, traderChallenges, type TraderChallenge } from "@orbitprop/sdk";
+import { Stage, Status, isOver, traderChallenges, type TraderChallenge } from "@orbitprop/sdk";
 import { assetName, displayName } from "@/lib/catalog";
 import { errorText } from "@/lib/errors";
-import { day, short, signed, tokens } from "@/lib/format";
-import { STAGES, standing } from "@/lib/standing";
+import { dateTime, day, short, signed, tokens } from "@/lib/format";
+import { STAGES, endsSoon, standing } from "@/lib/standing";
 import { HeldText, useHoldings, useSession } from "./Session";
 import { Track } from "./Track";
 import { Figure, Head } from "./ui";
@@ -68,8 +68,8 @@ export function Dashboard() {
     );
   }
 
-  const open = rows?.filter((r) => r.evaluation.stage !== Stage.Failed) ?? [];
-  const ended = rows?.filter((r) => r.evaluation.stage === Stage.Failed) ?? [];
+  const open = rows?.filter((r) => !isOver(r.evaluation.stage)) ?? [];
+  const ended = rows?.filter((r) => isOver(r.evaluation.stage)) ?? [];
   const paid = rows?.reduce((a, r) => a + r.challenge.paid, 0n) ?? 0n;
   const reserved = open.reduce((a, r) => a + r.challenge.reserved, 0n);
   return (
@@ -136,7 +136,7 @@ export function Dashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {ended.map(({ challenge: c, product, summary }) => (
+                    {ended.map(({ challenge: c, product, evaluation, summary }) => (
                       <tr key={c.id.toString()}>
                         <th scope="row">
                           <Link href={`/account/${c.id}`}>
@@ -144,7 +144,9 @@ export function Dashboard() {
                           </Link>
                         </th>
                         <td>{day(c.joined_at)}</td>
-                        <td>{c.funded_at > 0n ? "Funded stage" : "Evaluation"}</td>
+                        <td>
+                          {c.funded_at > 0n ? "Funded stage" : "Evaluation"}, {evaluation.stage === Stage.Expired ? "unused" : "below a loss limit"}
+                        </td>
                         <td className="num">{tokens(summary.balance)}</td>
                         <td className="num">{tokens(c.paid)}</td>
                       </tr>
@@ -176,6 +178,8 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
   const claimable = evaluation.metrics.find((m) => m.label === "claimable")?.value ?? 0n;
   const today = s.equity - summary.sod;
   const room = s.equity > s.floor ? s.equity - s.floor : 0n;
+  const active = summary.status === Status.Active;
+  const ends = active ? summary.expires_at : undefined;
   const next = evaluation.actions.includes("claim")
     ? `Claim ${tokens(claimable)}`
     : evaluation.actions.includes("progress")
@@ -212,7 +216,7 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
       </dl>
       <div className="go">
         <Link className={next ? "btn" : "btn quiet"} href={`/account/${c.id}`}>
-          {next ?? "Trade"}
+          {next ?? (active ? "Trade" : "See the account")}
         </Link>
         {c.funded_at > 0n && (
           <Link className="link" href={`/certificate/${c.id}`}>
@@ -225,6 +229,9 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
         <p className="soft small wide">
           {tokens(claimable)} {asset} earned so far; open it to see when you can claim.
         </p>
+      )}
+      {endsSoon(ends, product.product.limits.idle_secs, Date.now() / 1000) && (
+        <p className="small wide">Ends on {dateTime(ends)} unless you place or cancel an order before.</p>
       )}
     </li>
   );

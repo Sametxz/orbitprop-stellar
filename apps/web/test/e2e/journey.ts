@@ -328,7 +328,8 @@ async function journey() {
     await page.getByRole("link", { name: "Verify this account yourself" }).click();
     await page.getByRole("button", { name: "Replay it" }).click();
     await page.getByText(/^Account \d+ follows the rules in all 2 fills\.$/).waitFor();
-    log("the replay on /verify agrees with both fills");
+    await page.getByText("At no price was its equity below a loss limit, and it is still open.").waitFor();
+    log("the replay on /verify agrees with both fills and the loss limits");
 
     await page.goto(`${SITE}${account}`);
     await rest(page);

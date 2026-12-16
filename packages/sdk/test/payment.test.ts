@@ -101,6 +101,6 @@ test("purchase failures say what happened", () => {
   const code = (s: string) => purchaseFailure(s).code;
   assert.equal(code('{"result":{"tx_failed":[{"op_inner":{"path_payment_strict_receive":"over_sendmax"}}]}}'), "PriceMoved");
   assert.equal(code('{"result":"tx_bad_auth"}'), "NotSigned");
-  assert.equal(code('{"result":"tx_too_late"}'), "Expired");
+  assert.equal(code('{"result":"tx_too_late"}'), "TxExpired");
   assert.equal(code('{"result":"tx_internal_error"}'), "TxFailed");
 });

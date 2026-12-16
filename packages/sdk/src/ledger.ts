@@ -2,7 +2,7 @@
 // and no contract runs. An account is read the same way whoever opened it, so
 // what a stranger's contract would do when asked does not matter here.
 
-import { Address, Contract, nativeToScVal, scValToNative, xdr, type rpc } from "@stellar/stellar-sdk";
+import { Address, nativeToScVal, scValToNative, xdr, type rpc } from "@stellar/stellar-sdk";
 import type { Challenge } from "@orbitprop/contracts/prop-challenge";
 import * as venueGen from "@orbitprop/contracts/venue";
 import { clientOptions, rpcServer, type Network } from "./net.js";
@@ -22,6 +22,13 @@ export interface Read<T> {
 export interface StoredChallenge {
   program: string;
   challenge: Challenge;
+}
+
+/** A row of venue accounts that one program opened: `count` of them, from `first` on. */
+export interface Row {
+  program: string;
+  first: bigint;
+  count: bigint;
 }
 
 export interface StoredAccount {
@@ -62,18 +69,17 @@ export class LedgerReader {
     this.client = new venueGen.Client({ ...clientOptions(network), contractId: venue });
   }
 
-  /** The number the venue gives its next account; they start at 1. */
-  async nextAccount(): Promise<{ ledger: number; next: bigint }> {
-    const { entries, latestLedger } = await this.server.getLedgerEntries(new Contract(this.venue).getFootprint());
-    const data = entries[0]?.val;
-    if (data?.type !== "contractData" || data.contractData.val.type !== "scvContractInstance") {
-      throw new Error(`the venue ${this.venue} was not found`);
-    }
-    for (const { key, val } of data.contractData.val.instance.storage ?? []) {
-      const name = scValToNative(key) as unknown;
-      if (Array.isArray(name) && name[0] === "NextAccount") return { ledger: latestLedger, next: scValToNative(val) as bigint };
-    }
-    return { ledger: latestLedger, next: 1n };
+  /** The venue accounts each of `programs` has opened; one that has opened none is left out. */
+  async opened(programs: readonly string[]): Promise<Read<Row>> {
+    const { ledger, found } = await this.entries(programs.map((p) => entryKey(this.venue, "Manager", p)));
+    return {
+      ledger,
+      found: found.map(({ key, val }) => {
+        const [, program] = scValToNative(key) as [string, string];
+        const { first, count } = scValToNative(val) as { first: bigint; count: bigint };
+        return { program, first, count };
+      }),
+    };
   }
 
   /**

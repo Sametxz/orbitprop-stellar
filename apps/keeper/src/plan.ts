@@ -7,7 +7,7 @@
 // Every update is idempotent (sets, not counters), so seeding from contract
 // state and then replaying events that the state already reflects is safe.
 
-import { Stage, Status, type AccountInfo, type AccountState, type OrbitEvent, type OrderReq } from "@orbitprop/sdk";
+import { Status, isOver, type AccountInfo, type AccountState, type OrbitEvent, type OrderReq, type Stage } from "@orbitprop/sdk";
 
 export interface Track {
   /** Market orders (opens, closes): order id -> active_from (unix seconds). */
@@ -19,11 +19,15 @@ export interface Track {
   resting: Set<number>;
   /** Ids of open positions. */
   positions: Set<number>;
-  halted: boolean;
+  /** It has halted or expired, for good. */
+  over: boolean;
   /** Intents are queued or the last advance did not catch up: advance again without waiting for a sweep. */
   behind: boolean;
   /** Seconds after a tick before it is final; unknown until its terms are read. */
   finalityLag?: bigint;
+  /** Seconds after its trader's last order at which it expires, and the length of a tick, read with the lag. */
+  idleSecs?: number;
+  resolution?: number;
   /** The account's oracle, read with the lag. */
   oracle?: string;
   /** The program that opened it; one known only from our current program's events belongs to that one. */
@@ -36,6 +40,8 @@ export interface Track {
   lookUpAt: number;
   /** When its trader last gave an order, or when we first saw it, if that was later (unix seconds). */
   touched: number;
+  /** When its trader last did something, as far as we know: a cancel writes no event (unix seconds). */
+  activeAt?: number;
   /** Chain time of the last advance we sent (unix seconds). */
   lastAdvance: number;
   /** Consecutive failed calls for this account, and when to try again. */
@@ -55,7 +61,7 @@ export function track(tracks: Tracks, account: bigint): Track {
       pending: new Map(),
       resting: new Set(),
       positions: new Set(),
-      halted: false,
+      over: false,
       behind: false,
       lookUpAt: 0,
       touched: 0,
@@ -75,7 +81,7 @@ function conditional(req: OrderReq | undefined): boolean {
 
 /**
  * Apply one decoded event. Of the program's events, only those that tie a
- * challenge to an account or record a failure matter. A challenge's id is
+ * challenge to an account or record its end matter. A challenge's id is
  * the id of the account it joined with. Events of an account that is not
  * known change nothing: it is a stranger's, or one of ours that the seed has
  * not reached yet and will read as it is then.
@@ -87,8 +93,8 @@ export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
       moveTo(tracks, pe.data.account, pe.data.account);
     } else if (pe.name === "PhaseAdvanced" && pe.data.account !== undefined) {
       moveTo(tracks, pe.data.challenge, pe.data.account);
-    } else if (pe.name === "ChallengeFailed") {
-      // Its reserve is back in the vault: nothing is left to do for it.
+    } else if (pe.name === "ChallengeFailed" || pe.name === "ChallengeExpired") {
+      // Its reserve is back in the vault, but for a payout its trader can claim: nothing is left to do for it.
       for (const [id, t] of tracks) if (t.challenge === pe.data.challenge) tracks.delete(id);
     }
     return;
@@ -100,6 +106,7 @@ export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
     const t = track(tracks, ev.data.account);
     t.manager = ev.data.manager;
     t.owner = ev.data.owner;
+    acted(t, e.meta.closedAt);
     return;
   }
   const t = tracks.get(ev.data.account);
@@ -107,12 +114,15 @@ export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
   switch (ev.name) {
     case "OrderPlaced":
       t.touched = Math.max(t.touched, e.meta.closedAt);
+      // One that was queued counts from then, which IntentQueued told us.
+      if (ev.data.active_from !== undefined && e.meta.closedAt < Number(ev.data.active_from)) acted(t, e.meta.closedAt);
       if (ev.data.order === undefined || ev.data.active_from === undefined) break;
       if (conditional(ev.data.req)) t.resting.add(ev.data.order);
       else t.pending.set(ev.data.order, ev.data.active_from);
       break;
     case "IntentQueued":
       t.touched = Math.max(t.touched, e.meta.closedAt);
+      acted(t, e.meta.closedAt);
       t.behind = true;
       break;
     case "OrderFilled":
@@ -131,7 +141,8 @@ export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
       }
       break;
     case "AccountHalted":
-      t.halted = true;
+    case "AccountExpired":
+      t.over = true;
       t.behind = false;
       t.pending.clear();
       t.resting.clear();
@@ -142,9 +153,16 @@ export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
   }
 }
 
+/** Its trader did something at `at`. */
+export function acted(t: Track, at: number): void {
+  t.activeAt = Math.max(t.activeAt ?? 0, at);
+}
+
 /** The terms an account was opened with; they never change. */
 export function terms(t: Track, info: AccountInfo): void {
   t.finalityLag = info.finality_lag;
+  t.idleSecs = Number(info.limits.idle_secs);
+  t.resolution = Number(info.resolution);
   t.oracle = info.oracle;
   t.manager = info.manager;
   t.owner = info.owner;
@@ -156,9 +174,10 @@ export function seed(tracks: Tracks, account: bigint, s: AccountState, info?: Ac
   t.pending = new Map(s.orders.filter((o) => !conditional(o.req)).map((o) => [o.id, o.active_from]));
   t.resting = new Set(s.orders.filter((o) => conditional(o.req)).map((o) => o.id));
   t.positions = new Set(s.positions.map((p) => p.id));
-  t.halted = s.status === Status.Halted;
-  t.behind = !t.halted && s.intents.length > 0;
+  t.over = s.status !== Status.Active;
+  t.behind = !t.over && s.intents.length > 0;
   t.touched = Math.max(t.touched, now);
+  acted(t, Number(s.touched_at));
   if (info) terms(t, info);
 }
 
@@ -182,12 +201,12 @@ function moveTo(tracks: Tracks, challenge: bigint, account: bigint): void {
 
 /**
  * Tie a challenge to its current account, from stored program state, and
- * forget the accounts it has passed, and all of them once it has failed.
+ * forget the accounts it has passed, and all of them once it is over.
  * (Programs from before every phase had its own account store no `phase2`.)
  */
 export function seedChallenge(tracks: Tracks, challenge: bigint, ch: { account: bigint; phase2?: bigint; stage: Stage }): void {
   for (const past of [challenge, ch.phase2]) if (past !== undefined && past !== ch.account) tracks.delete(past);
-  if (ch.stage === Stage.Failed) tracks.delete(ch.account);
+  if (isOver(ch.stage)) tracks.delete(ch.account);
   else moveTo(tracks, challenge, ch.account);
 }
 
@@ -195,30 +214,41 @@ export function seedChallenge(tracks: Tracks, challenge: bigint, ch: { account: 
 const working = (t: Track) => t.behind || t.pending.size + t.resting.size + t.positions.size > 0;
 
 /**
- * Accounts whose challenge matters now but is unknown, because a program we
- * read no events of opened them: halted ones, to record the failure, and ones
- * with work, to skip those their challenge has left. It is in the program's
- * state.
+ * Whether the account's time should have run out by `now`, at a tick that is
+ * final. One with positions or orders gets there only tick by tick, so the
+ * advance that takes it there says so.
  */
-export function needsChallenge(tracks: Tracks, now: number): bigint[] {
-  return [...tracks].filter(([, t]) => (t.halted || working(t)) && t.challenge === undefined && t.lookUpAt <= now).map(([a]) => a);
+export function runOut(t: Track, now: number): boolean {
+  if (t.over || working(t) || !t.idleSecs || t.activeAt === undefined) return false;
+  return now >= t.activeAt + t.idleSecs + (t.resolution ?? 0) + Number(t.finalityLag ?? 0n);
 }
 
 /**
- * Challenges to record as failed, which frees their reserve: their current
- * account has halted (not while backing off).
+ * Accounts whose challenge matters now but is unknown, because a program we
+ * read no events of opened them: ended ones, to record that, and ones with
+ * work, to skip those their challenge has left. It is in the program's state.
+ */
+export function needsChallenge(tracks: Tracks, now: number): bigint[] {
+  return [...tracks].filter(([, t]) => (t.over || runOut(t, now) || working(t)) && t.challenge === undefined && t.lookUpAt <= now).map(([a]) => a);
+}
+
+/**
+ * Challenges whose end to record, which frees their reserve: their current
+ * account has halted or expired (not while backing off).
  */
 export function releasable(tracks: Tracks, now: number): Array<{ account: bigint; challenge: bigint }> {
-  return [...tracks].flatMap(([account, t]) => (t.halted && t.challenge !== undefined && t.retryAt <= now ? [{ account, challenge: t.challenge }] : []));
+  return [...tracks].flatMap(([account, t]) =>
+    (t.over || runOut(t, now)) && t.challenge !== undefined && t.retryAt <= now ? [{ account, challenge: t.challenge }] : [],
+  );
 }
 
 /** Record the outcome of an advance call (`undefined`: nothing to do). */
-export function advanced(t: Track, now: number, report?: { more: boolean; halted: boolean }): void {
+export function advanced(t: Track, now: number, report?: { more: boolean; status: Status }): void {
   t.lastAdvance = now;
   t.failures = 0;
   t.retryAt = 0;
   t.behind = report?.more ?? false;
-  if (report?.halted) t.halted = true;
+  if (report && report.status !== Status.Active) t.over = true;
 }
 
 /** Longest time between two sweeps of an account whose trader is away. */
@@ -271,7 +301,7 @@ export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; rea
   const urgent: Array<{ account: bigint; reason: Reason; last: number }> = [];
   const sweeps: Array<{ account: bigint; reason: Reason; last: number }> = [];
   for (const [account, t] of tracks) {
-    if (t.halted || t.finalityLag === undefined || t.retryAt > o.now) continue;
+    if (t.over || t.finalityLag === undefined || t.retryAt > o.now) continue;
     const since = Math.min(...[...t.pending.values()].map((from) => Number(from + t.finalityLag!)));
     if (since <= o.now) urgent.push({ account, reason: "order", last: Math.max(since, t.lastAdvance) });
     else if (t.behind) sweeps.push({ account, reason: "behind", last: t.lastAdvance });
@@ -311,7 +341,8 @@ export function batches<T extends { account: bigint }>(list: T[], tracks: Tracks
   return out;
 }
 
-/** Live accounts with work whose terms have not been read yet. */
+/** Live accounts whose terms have not been read yet, those with work first. */
 export function needsInfo(tracks: Tracks): bigint[] {
-  return [...tracks].filter(([, t]) => working(t) && !t.halted && t.finalityLag === undefined).map(([a]) => a);
+  const unread = [...tracks].filter(([, t]) => !t.over && t.finalityLag === undefined);
+  return [...unread.filter(([, t]) => working(t)), ...unread.filter(([, t]) => !working(t))].map(([a]) => a);
 }

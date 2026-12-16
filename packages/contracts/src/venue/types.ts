@@ -63,7 +63,11 @@ export const Error = {
   /**
    * More than `MAX_BATCH` accounts in one `advance_many` call.
    */
-  19 : { message: "BatchTooLarge" }
+  19 : { message: "BatchTooLarge" },
+  /**
+   * The trader did nothing for too long; the account has expired.
+   */
+  20 : { message: "Expired" }
 }
 
 /**
@@ -86,6 +90,11 @@ export enum Breach {
 export interface Limits {
   daily_bps: number;
   fee_ppm: number;
+  /**
+   * Seconds after its trader's last accepted intent at which the account
+   * expires; 0 for never.
+   */
+  idle_secs: bigint;
   max_fill_delay_ticks: number;
   max_positions: number;
   /**
@@ -93,6 +102,15 @@ export interface Limits {
    */
   start: bigint;
   trail_bps: number;
+}
+
+/**
+ * The accounts one manager has opened: `count` of them, numbered from
+ * `first` without gaps.
+ */
+export interface Opened {
+  count: bigint;
+  first: bigint;
 }
 
 /**
@@ -104,9 +122,13 @@ export enum Status {
    */
   Active = 0,
   /**
-   * Enum Case: Halted
+   * A loss limit was broken.
    */
-  Halted = 1
+  Halted = 1,
+  /**
+   * Its trader did nothing for `idle_secs`.
+   */
+  Expired = 2
 }
 
 /**
@@ -262,9 +284,9 @@ export interface AccountInfo {
 export interface AccountView {
   as_of: bigint;
   /**
-   * Equity at the cursor tick; `None` if a needed price is missing.
+   * Equity at the cursor, with every position at its mark.
    */
-  equity: bigint | null;
+  equity: bigint;
   /**
    * Ticks up to this time are final (`as_of - finality_lag`).
    */
@@ -307,7 +329,7 @@ export interface OrderFilledEvent {
   data: {
     account: bigint;
     /**
-     * 0 when a halt closed the position.
+     * 0 when the position closed because the account halted or expired.
      */
     order?: number;
     position?: number;
@@ -336,7 +358,7 @@ export interface OrderPlacedEvent {
 }
 
 /**
- * Mutable account state.
+ * Mutable account state. Positions and orders are in id order.
  */
 export interface AccountState {
   balance: bigint;
@@ -356,6 +378,10 @@ export interface AccountState {
   positions: Array<PositionData>;
   sod: bigint;
   status: Status;
+  /**
+   * Ledger time of the last accepted intent, or of the opening.
+   */
+  touched_at: bigint;
 }
 
 /**
@@ -381,7 +407,11 @@ export enum CancelReason {
   /**
    * The position the order belonged to was closed.
    */
-  PositionGone = 4
+  PositionGone = 4,
+  /**
+   * The account expired.
+   */
+  Expired = 5
 }
 
 /**
@@ -390,6 +420,11 @@ export enum CancelReason {
 export interface PositionData {
   entry: bigint;
   id: number;
+  /**
+   * The last price its market had up to the cursor, and that price's tick.
+   */
+  mark: bigint;
+  marked_at: bigint;
   market: number;
   notional: bigint;
   side: Side;
@@ -417,11 +452,14 @@ export interface IntentQueuedEvent {
 export interface AdvanceReport {
   cursor: bigint;
   fills: number;
-  halted: boolean;
   /**
    * More ticks remain before `until`; call again.
    */
   more: boolean;
+  /**
+   * The account's status after the call.
+   */
+  status: Status;
   ticks: number;
 }
 
@@ -458,9 +496,14 @@ export interface AccountSummary {
   balance: bigint;
   cursor: bigint;
   /**
-   * Equity at the cursor tick; `None` if a needed price is missing.
+   * Equity at the cursor, with every position at its mark.
    */
-  equity: bigint | null;
+  equity: bigint;
+  /**
+   * When the account expires if its trader does nothing until then;
+   * `u64::MAX` if it does not.
+   */
+  expires_at: bigint;
   floor: bigint;
   hwm: bigint;
   /**
@@ -478,6 +521,18 @@ export interface AccountSummary {
    */
   sod: bigint;
   status: Status;
+}
+
+/**
+ * Event: AccountExpired
+ */
+export interface AccountExpiredEvent {
+  name: "AccountExpired";
+  data: {
+    account: bigint;
+    tick?: bigint;
+    equity?: bigint;
+  };
 }
 
 /**
@@ -517,4 +572,4 @@ export interface DelegateRevokedEvent {
     account: bigint;
   };
 }
-    export type ContractEvent = TickGapEvent | DelegateSetEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | IntentRejectedEvent | OrderCancelledEvent | DelegateRevokedEvent;
+    export type ContractEvent = TickGapEvent | DelegateSetEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | AccountExpiredEvent | IntentRejectedEvent | OrderCancelledEvent | DelegateRevokedEvent;
