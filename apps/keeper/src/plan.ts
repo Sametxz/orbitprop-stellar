@@ -7,10 +7,10 @@
 // Every update is idempotent (sets, not counters), so seeding from contract
 // state and then replaying events that the state already reflects is safe.
 
-import { Status, isOver, type AccountInfo, type AccountState, type OrbitEvent, type OrderReq, type Stage } from "@orbitprop/sdk";
+import { Status, isOver, type AccountInfo, type AccountState, type OrbitEvent, type OrderData, type Stage } from "@orbitprop/sdk";
 
 export interface Track {
-  /** Market orders (opens, closes): order id -> active_from (unix seconds). */
+  /** Market orders (opens, closes) and stops that a price has reached: order id -> active_from (unix seconds). */
   pending: Map<number, bigint>;
   /**
    * Conditional orders (limit, stop, brackets): they wait for a price, so
@@ -74,9 +74,9 @@ export function track(tracks: Tracks, account: bigint): Track {
   return t;
 }
 
-/** Orders that wait for a price rather than fill at their first final tick. */
-function conditional(req: OrderReq | undefined): boolean {
-  return req?.tag === "Limit" || req?.tag === "Stop" || req?.tag === "Brackets";
+/** Orders that wait for the market to reach them rather than fill at their first final tick. */
+function conditional({ req, triggered }: Partial<Pick<OrderData, "req" | "triggered">>): boolean {
+  return !triggered && (req?.tag === "Limit" || req?.tag === "Stop" || req?.tag === "Brackets");
 }
 
 /**
@@ -117,13 +117,19 @@ export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
       // One that was queued counts from then, which IntentQueued told us.
       if (ev.data.active_from !== undefined && e.meta.closedAt < Number(ev.data.active_from)) acted(t, e.meta.closedAt);
       if (ev.data.order === undefined || ev.data.active_from === undefined) break;
-      if (conditional(ev.data.req)) t.resting.add(ev.data.order);
+      if (conditional(ev.data)) t.resting.add(ev.data.order);
       else t.pending.set(ev.data.order, ev.data.active_from);
       break;
     case "IntentQueued":
       t.touched = Math.max(t.touched, e.meta.closedAt);
       acted(t, e.meta.closedAt);
       t.behind = true;
+      break;
+    case "OrderTriggered":
+      // It fills at the price after the one that reached it.
+      if (ev.data.order === undefined || ev.data.tick === undefined) break;
+      t.resting.delete(ev.data.order);
+      t.pending.set(ev.data.order, ev.data.tick + BigInt(t.resolution ?? 0));
       break;
     case "OrderFilled":
       if (ev.data.order) {
@@ -171,8 +177,8 @@ export function terms(t: Track, info: AccountInfo): void {
 /** Replace what is known about an account of ours with what is stored, as read at `now`. */
 export function seed(tracks: Tracks, account: bigint, s: AccountState, info?: AccountInfo, now = 0): void {
   const t = track(tracks, account);
-  t.pending = new Map(s.orders.filter((o) => !conditional(o.req)).map((o) => [o.id, o.active_from]));
-  t.resting = new Set(s.orders.filter((o) => conditional(o.req)).map((o) => o.id));
+  t.pending = new Map(s.orders.filter((o) => !conditional(o)).map((o) => [o.id, o.active_from]));
+  t.resting = new Set(s.orders.filter((o) => conditional(o)).map((o) => o.id));
   t.positions = new Set(s.positions.map((p) => p.id));
   t.over = s.status !== Status.Active;
   t.behind = !t.over && s.intents.length > 0;

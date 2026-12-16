@@ -100,6 +100,27 @@ test("conditional orders are swept like positions, not due at once", () => {
   assert.deepEqual([...t.resting], [4]);
 });
 
+test("a stop that a price has reached is due at the next price", () => {
+  const tracks = setup(5n);
+  const t = tracks.get(1n)!;
+  t.resolution = 10;
+  const stop = { tag: "Stop", values: [{ market: 0, side: 0, notional: 1n, price: 1n }] };
+  apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, req: stop, active_from: 100n }));
+  assert.deepEqual([[...t.resting], t.pending.size], [[1], 0]);
+  // Twice, as an event that the seeded state already reflects is replayed.
+  for (let i = 0; i < 2; i++) apply(tracks, venue("OrderTriggered", { account: 1n, order: 1, price: 2n, tick: 150n }));
+  assert.deepEqual([t.resting.size, [...t.pending]], [0, [[1, 160n]]]);
+  assert.deepEqual(due(tracks, { now: 164, sweepSecs: 0 }), []);
+  assert.deepEqual(due(tracks, { now: 165, sweepSecs: 0 }), [{ account: 1n, reason: "order" }]);
+  apply(tracks, venue("OrderFilled", { account: 1n, order: 1, position: 1, closing: false }));
+  assert.equal(t.pending.size, 0);
+  // The stored order says so too.
+  const brackets = { tag: "Brackets", values: [{ position: 1, stop_loss: 1n, take_profit: null }] };
+  const orders = [{ id: 2, active_from: 170n, req: brackets, triggered: true }, { id: 3, active_from: 170n, req: brackets, triggered: false }];
+  seed(tracks, 1n, { status: Status.Active, orders, positions: [], intents: [], touched_at: 0n } as unknown as AccountState);
+  assert.deepEqual([[...t.pending], [...t.resting]], [[[2, 170n]], [3]]);
+});
+
 test("accounts that have halted or expired are left alone", () => {
   for (const end of ["AccountHalted", "AccountExpired"]) {
     const tracks = setup();
