@@ -10,14 +10,16 @@ import {
   isTestNetwork,
   Keypair,
   TESTNET_PASSPHRASE,
-  sessionSigner,
+  dropSession,
+  newSession,
+  savedSession,
   type KeyStore,
   type Network,
 } from "../src/index.js";
 
 const memory = (): KeyStore & { data: Map<string, string> } => {
   const data = new Map<string, string>();
-  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
 };
 
 const local: Network = {
@@ -70,18 +72,34 @@ test("isLocalNetwork", () => {
   assert.equal(isLocalNetwork({ ...local, rpcUrl: "not a url" }), false);
 });
 
-test("a session key is kept per scope and reused", async () => {
+test("two tabs that connect a guest at once end with one key, the saved one", async () => {
   const store = memory();
-  const a = await sessionSigner(local, store, "C1:7", async () => true);
-  const again = await sessionSigner(local, store, "C1:7", async () => true);
-  const other = await sessionSigner(local, store, "C1:8", async () => true);
-  assert.equal(a.address, again.address);
-  assert.notEqual(a.address, other.address);
-  assert.equal(store.data.size, 2);
-  // A missing account is funded first; nothing is saved if that fails.
-  const fresh = memory();
-  await assert.rejects(sessionSigner(local, fresh, "x", async () => false), /has no friendbot/);
-  assert.equal(fresh.data.size, 0);
+  // Both tabs find no key, and wait for the friendbot together.
+  let funded = () => {};
+  const wait = new Promise<boolean>((r) => (funded = () => r(true)));
+  const tabs = [guestWallet(local, store, () => wait).connect(), guestWallet(local, store, () => wait).connect()];
+  funded();
+  const [a, b] = await Promise.all(tabs);
+  assert.equal(a!.address, b!.address);
+  assert.equal(Keypair.fromSecret(store.getItem("orbit:guest:local")!).publicKey(), a!.address);
+});
+
+test("a one-click key is kept per account, new each time it is turned on, and gone when it is off", async () => {
+  const store = memory();
+  const yes = async () => true;
+  const first = await newSession(local, store, "C1:7", yes);
+  assert.equal(savedSession(local, store, "C1:7")?.address, first.address);
+  assert.equal(savedSession(local, store, "C1:8"), undefined);
+  // A copy of the old key is worth nothing once it is turned on again.
+  const second = await newSession(local, store, "C1:7", yes);
+  assert.notEqual(second.address, first.address);
+  assert.equal(savedSession(local, store, "C1:7")?.address, second.address);
+  dropSession(local, store, "C1:7");
+  assert.equal(savedSession(local, store, "C1:7"), undefined);
+  assert.equal(store.data.size, 0);
+  // Nothing is saved if its account cannot be funded.
+  await assert.rejects(newSession(local, store, "x", async () => false), /has no friendbot/);
+  assert.equal(store.data.size, 0);
 });
 
 test("a checked signer reports the hash and refuses another account's or network's signature", async () => {

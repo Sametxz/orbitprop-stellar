@@ -7,10 +7,12 @@ import {
   PropChallenge,
   Venue,
   checkedSigner,
+  dropSession,
   freshness,
+  newSession,
   rpcServer,
-  sessionSigner,
   reflectorAdapters,
+  savedSession,
   type AccountInfo,
   type AccountState,
   type AccountView,
@@ -192,21 +194,13 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
   }, [refresh, watchHidden]);
 
   const scope = account === undefined ? undefined : `${contracts.venue.id}:${account}`;
-  // Reuse a one-click key this browser already holds for the account.
+  const delegate = live?.delegate?.key;
+  // The one-click key this browser holds for the account; another tab may have made it.
   useEffect(() => {
-    setSession(undefined);
-    if (!mine || !scope || !localStorage.getItem(`orbit:session:${network.name}:${scope}`)) return;
-    let on = true;
-    sessionSigner(network, localStorage, scope).then(
-      (s) => on && setSession(s),
-      (e) => on && setLoadError(errorText(e)),
-    );
-    return () => {
-      on = false;
-    };
-  }, [network, scope, mine]);
+    setSession(mine && scope ? savedSession(network, localStorage, scope) : undefined);
+  }, [network, scope, mine, delegate]);
 
-  const oneClick = mine && !!session && live?.delegate?.key === session.address;
+  const oneClick = mine && !!session && delegate === session.address;
   const trader = useMemo(() => {
     if (!mine) return undefined;
     const by = oneClick && session ? checkedSigner(session, network.networkPassphrase, (hash) => onSigned.current(hash)) : signer;
@@ -223,9 +217,11 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
         const venue = new Venue(network, contracts.venue.id, signer);
         if (!on) {
           await venue.revokeDelegate(account!);
+          dropSession(network, localStorage, scope!);
+          setSession(undefined);
           return "One-click trading is off.";
         }
-        const key = await sessionSigner(network, localStorage, scope!);
+        const key = await newSession(network, localStorage, scope!);
         // It counts once the chain names it, also when that turns out only later.
         setSession(key);
         const { sequence } = await rpcServer(network).getLatestLedger();
@@ -257,9 +253,10 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
   );
 
   // ---------- keeping up ----------
-  // When the keeper falls behind, this page writes the account's ticks itself
-  // with a key that signs without asking (a guest key, or the one-click key).
-  // The outcome is the same whoever advances; only timing changes.
+  // When the keeper falls behind, this page writes the trader's own account's
+  // ticks itself with a key that signs without asking (a guest key, or the
+  // one-click key). The outcome is the same whoever advances; only timing
+  // changes.
   const info = setup?.info;
   const fresh = live && info ? freshness(live.view, live.stored, info.resolution, info.finality_lag) : undefined;
   const archive = info && reflectorAdapters(deployment).includes(info.oracle) ? info.oracle : undefined;
@@ -279,7 +276,7 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
     },
     [account, archive, network, contracts, level],
   );
-  const helper = owner?.silent ? owner : session;
+  const helper = mine ? (owner?.silent ? owner : session) : undefined;
   const helping = useRef({ at: 0, on: false });
   useEffect(() => {
     const h = helping.current;

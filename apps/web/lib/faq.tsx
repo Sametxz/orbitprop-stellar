@@ -64,7 +64,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     {
       top: true,
       q: "What if OrbitProp’s servers stop?",
-      a: "Anyone can advance an account with the public prices, and the result is the same whoever does it. When our keeper is late, this site does it with a guest or one-click key and offers a button with another wallet. A price that nobody stores within about a day is skipped, the same for every account.",
+      a: "Anyone can advance an account with the public prices, and the result is the same whoever does it. When our keeper is late, this site does it for your own account if you use a guest or one-click key, and offers a button with another wallet. A price that nobody stores within about a day is skipped, the same for every account.",
     },
     {
       q: "Why does my order not fill at once?",
