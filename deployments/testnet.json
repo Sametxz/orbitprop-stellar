@@ -14,6 +14,11 @@
       "id": "CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH",
       "wasmSha256": "5c617bec971c30356e232cf9adabebf657474c864284ce50bd176013c2a7ca42",
       "source": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+      "build": {
+        "ciRun": 49777668198,
+        "commit": "0828c38aa366d1be4a2d25ce713d543f2dc53e49",
+        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49777668198"
+      },
       "replaces": [
         "CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY"
       ]

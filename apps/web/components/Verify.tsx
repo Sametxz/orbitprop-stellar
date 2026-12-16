@@ -212,14 +212,16 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
 }
 
 function BuiltBy({ deployment }: { deployment: Deployment }) {
+  const { prop_challenge: program, reflector_adapter: adapter } = deployment.contracts;
   const all = deployment.build;
-  const program = deployment.contracts.prop_challenge.build;
-  const build = all ?? program;
+  const build = all ?? program.build;
+  // The adapter is redeployed only with the program, but not every time.
+  const both = !all && !!build && adapter?.build?.ciRun === build.ciRun;
   if (!build) return <p className="soft">This code was built on the deployer’s machine, not by CI.</p>;
   return (
     <p className="soft">
-      {all ? "All of it was built" : "The challenge program was built"} by <a href={build.url}>CI run {build.ciRun}</a> from commit{" "}
-      <span className="mono">{build.commit.slice(0, 7)}</span>, which recorded its {all ? "hashes" : "hash"}.
+      {all ? "All contracts were built" : both ? "The challenge program and the price adapter were built" : "The challenge program was built"} by <a href={build.url}>CI run {build.ciRun}</a> from commit{" "}
+      <span className="mono">{build.commit.slice(0, 7)}</span>, which recorded {all || both ? "their hashes" : "its hash"}.
       {!all && " The other contracts were built on the deployer’s machine."}
     </p>
   );
