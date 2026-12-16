@@ -38,6 +38,6 @@ soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/
 - `pnpm gen:clients` (regenerates `packages/contracts/src` from the release WASM; commit the result, CI checks it)
 - `pnpm e2e` (SDK, MCP, keeper and web end-to-end on the local network, one at a time; needs `pnpm deploy:local`; the web one drives the production build in the installed Edge or Chrome, alone: `pnpm --filter @orbitprop/web e2e` after `pnpm build`, or `e2e:testnet` for the same journey on testnet without Docker (~4 min); `ORBIT_E2E_FULL=1` goes on to a claimed payout, ~10 min)
 - `pnpm keeper` (keeper loop; env `ORBIT_NETWORK`, `ORBIT_KEEPER_SECRET`, `ORBIT_POLL_MS`, `ORBIT_SWEEP_SECS`, `ORBIT_MAX_SWEEPS`; `--once` for one pass)
-- `pnpm mcp` (MCP server over stdio; env `ORBIT_NETWORK`, optional `ORBIT_AGENT_SECRET` = an account's delegate key, `ORBIT_AGENT_MAX_NOTIONAL`), `pnpm demo:agent -- --account N` (scripted client trading through it)
+- `pnpm mcp` (MCP server over stdio; env `ORBIT_NETWORK`, optional `ORBIT_AGENT_SECRET_FILE` = a file with an account's delegate key, `ORBIT_AGENT_MAX_NOTIONAL`), `pnpm demo:agent -- --account N` (scripted client trading through it)
 - `pnpm --filter @orbitprop/web dev` (web on :3100; reads `deployments/<ORBIT_NETWORK>.json` on the server)
 - `pnpm i`, `pnpm lint` (typecheck every package), `pnpm test` (unit tests, including `scripts/lib`), `pnpm build`

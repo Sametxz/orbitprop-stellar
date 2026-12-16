@@ -1,10 +1,14 @@
 import * as gen from "@orbitprop/contracts/demo-oracle";
 import * as adapter from "@orbitprop/contracts/reflector-adapter";
+import { OrbitError } from "./errors.js";
 import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
 import { readPlain, requireSigner, writePlain, type ContractRef } from "./tx.js";
 
 export type { Asset, PriceData } from "@orbitprop/contracts/demo-oracle";
+
+/** More decimals than an i128 has digits say nothing. */
+const MAX_DECIMALS = 38;
 
 /**
  * Reads a SEP-40 price feed. Uses only standard SEP-40 functions (`price`,
@@ -26,8 +30,11 @@ export class Oracle {
     return p?.price;
   }
 
-  decimals(): Promise<number> {
-    return readPlain(this.client.decimals());
+  async decimals(): Promise<number> {
+    const d = await readPlain(this.client.decimals());
+    // Anyone can write a feed. Writing out a price with thousands of decimals would only keep this process busy.
+    if (d > MAX_DECIMALS) throw new OrbitError("oracle", "TooManyDecimals", String(d));
+    return d;
   }
 
   async resolution(): Promise<bigint> {

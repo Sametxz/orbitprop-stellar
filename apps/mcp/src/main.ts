@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // orbit-mcp: the OrbitProp MCP server over stdio.
 //
-// Env: ORBIT_NETWORK (default testnet). ORBIT_AGENT_SECRET (optional): a key
-// the account owner made its delegate; without it only the read tools work.
+// Env: ORBIT_NETWORK (default testnet). ORBIT_AGENT_SECRET_FILE (optional): a
+// file that holds a key the account owner made its delegate (or the key itself
+// in ORBIT_AGENT_SECRET); without one only the read tools work.
 // ORBIT_AGENT_MAX_NOTIONAL (optional, tokens): the largest order it places.
 // Logs go to stderr; stdout carries the protocol.
 
+import { readFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { Keypair, keypairSigner, pickRpc, toUnits } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
@@ -17,7 +19,8 @@ async function main() {
   const deployment = loadDeployment(configured);
   // The first healthy RPC of the network's list (the server runs for one session).
   const network = await pickRpc(configured);
-  const secret = process.env.ORBIT_AGENT_SECRET;
+  const file = process.env.ORBIT_AGENT_SECRET_FILE;
+  const secret = file ? readFileSync(file, "utf8").trim() : process.env.ORBIT_AGENT_SECRET;
   const signer = secret ? keypairSigner(Keypair.fromSecret(secret), network.networkPassphrase) : undefined;
   const max = process.env.ORBIT_AGENT_MAX_NOTIONAL;
   const tools = new OrbitTools(network, deployment, {

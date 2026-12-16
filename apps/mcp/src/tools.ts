@@ -7,6 +7,10 @@
 // `set_delegate`. A delegate can place, change and cancel orders but cannot
 // claim, withdraw or move funds, so the worst a misbehaving agent can do is
 // trade badly within the challenge's rules.
+//
+// Anyone can open accounts on the venue, with prices and texts of their own.
+// Every tool that takes an account refuses those before anything of theirs is
+// read, so nothing a stranger wrote reaches the model.
 
 import {
   OrbitError,
@@ -45,9 +49,17 @@ export function assetSymbol(a: Asset): string {
   return a.values[0];
 }
 
-/** A whole number, as a bigint account or order id. */
-/** A failure in words a model can act on (no retry blindly after a pending send). */
+/** Longest error text given to a model. */
+const MAX_ERROR = 300;
+
+/** A failure in words a model can act on (no retry blindly after a pending send), on one line and short. */
 export function describeError(e: unknown): string {
+  // Part of it can come from the network: no line breaks or control characters to pass for something else.
+  const line = inWords(e).replace(/[\p{C}\p{Z}]+/gu, " ").trim();
+  return line.length > MAX_ERROR ? `${line.slice(0, MAX_ERROR)}…` : line;
+}
+
+function inWords(e: unknown): string {
   if (e instanceof TxPendingError) {
     return `${e.contract}: the transaction ${e.hash} was sent but its outcome is unknown; it may still land. Re-read the account with get_account before trying again, or the action may happen twice.`;
   }
@@ -60,6 +72,7 @@ export function describeError(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** A whole number, as a bigint account or order id. */
 export function parseId(v: string | number, what: string): bigint {
   const s = String(v).trim();
   if (!/^\d{1,19}$/.test(s)) throw new Error(`${what} must be a whole number, got "${v}"`);
@@ -135,6 +148,7 @@ export class OrbitTools {
   private readonly trader?: Venue;
   private readonly program: PropChallenge;
   private readonly decimals = new Map<string, number>();
+  private readonly infos = new Map<bigint, AccountInfo>();
 
   constructor(
     readonly network: Network,
@@ -149,6 +163,19 @@ export class OrbitTools {
   /** The key trading tools sign with, if any. */
   get agent(): string | undefined {
     return this.opts.signer?.address;
+  }
+
+  /** The terms of one of our accounts, which never change; any other is refused. */
+  private async info(account: bigint): Promise<AccountInfo> {
+    let info = this.infos.get(account);
+    if (!info) {
+      info = await this.venue.info(account);
+      if (!challengePrograms(this.deployment).includes(info.manager)) {
+        throw new Error(`account ${account} is not an OrbitProp challenge (${info.manager} opened it), so this server has nothing to do with it`);
+      }
+      this.infos.set(account, info);
+    }
+    return info;
   }
 
   private async priceDecimals(oracle: string): Promise<number> {
@@ -185,11 +212,9 @@ export class OrbitTools {
 
   /**
    * The challenge an account belongs to. Each phase has its own account, and
-   * only the current one counts; null for an account that none of our
-   * programs, past ones included, opened.
+   * only the current one counts.
    */
   private async challengeOf(account: bigint, owner: string, manager: string) {
-    if (!challengePrograms(this.deployment).includes(manager)) return null;
     const program = new PropChallenge(this.network, manager);
     for (const id of (await program.challengesOf(owner)).reverse()) {
       if (id > account) continue;
@@ -208,8 +233,8 @@ export class OrbitTools {
   }
 
   async getAccount(account: bigint) {
-    const [info, view, stored, delegate] = await Promise.all([
-      this.venue.info(account),
+    const info = await this.info(account);
+    const [view, stored, delegate] = await Promise.all([
       this.venue.view(account),
       this.venue.state(account),
       this.venue.delegate(account),
@@ -261,7 +286,8 @@ export class OrbitTools {
 
   /** Latest final oracle price of each market, at the account's last final tick. */
   async getPrices(account: bigint) {
-    const [info, view] = await Promise.all([this.venue.info(account), this.venue.view(account)]);
+    const info = await this.info(account);
+    const view = await this.venue.view(account);
     const oracle = new Oracle(this.network, info.oracle);
     const d = await this.priceDecimals(info.oracle);
     const tick = (view.final_until / info.resolution) * info.resolution;
@@ -277,8 +303,8 @@ export class OrbitTools {
   }
 
   async verifyAccount(account: bigint) {
+    const info = await this.info(account);
     const a = await verifyAccount(this.network, this.deployment, account);
-    const info = await this.venue.info(account);
     const d = await this.priceDecimals(info.oracle);
     return {
       account: account.toString(),
@@ -317,10 +343,11 @@ export class OrbitTools {
 
   private async delegateFor(account: bigint): Promise<Venue> {
     if (!this.trader || !this.agent) {
-      throw new Error("trading is off: start the server with ORBIT_AGENT_SECRET set to a delegate key");
+      throw new Error("trading is off: start the server with ORBIT_AGENT_SECRET_FILE naming a file that holds a delegate key");
     }
-    const d = await this.venue.delegate(account);
-    if (d?.key !== this.agent) {
+    // Anyone may open an account with prices of their own and name this key its delegate.
+    await this.info(account);
+    if ((await this.venue.delegate(account))?.key !== this.agent) {
       throw new Error(
         `this server's key ${this.agent} is not the live delegate of account ${account}; ` +
           "the owner must give it access first, on the account's page in the web app or with set_delegate",
@@ -357,7 +384,7 @@ export class OrbitTools {
     take_profit?: string | number;
   }) {
     const by = await this.delegateFor(input.account);
-    const info = await this.venue.info(input.account);
+    const info = await this.info(input.account);
     const d = await this.priceDecimals(info.oracle);
     const market = resolveMarket(info, input.market);
     const side = sideOf(input.side);
@@ -393,7 +420,7 @@ export class OrbitTools {
   async setBrackets(input: { account: bigint; position: number; stop_loss?: string | number; take_profit?: string | number }) {
     if (input.stop_loss === undefined && input.take_profit === undefined) throw new Error("give stop_loss, take_profit or both");
     const by = await this.delegateFor(input.account);
-    const d = await this.priceDecimals((await this.venue.info(input.account)).oracle);
+    const d = await this.priceDecimals((await this.info(input.account)).oracle);
     return this.placed(
       await by.setBrackets(input.account, input.position, {
         stopLoss: input.stop_loss === undefined ? undefined : parseAmount(input.stop_loss, d, "stop_loss"),
@@ -417,7 +444,8 @@ export class OrbitTools {
    * when the account needs it (anyone may; needs a key to pay the fee).
    */
   async advance(account: bigint) {
-    if (!this.opts.signer) throw new Error("advance needs a key to pay the fee: set ORBIT_AGENT_SECRET");
+    if (!this.opts.signer) throw new Error("advance needs a key to pay the fee: set ORBIT_AGENT_SECRET_FILE");
+    await this.info(account);
     const r = await bringUpToDate(this.network, this.deployment, this.opts.signer, account);
     return r.ticks === 0 && r.archived === 0 ? { ...r, note: "nothing final to process yet" } : r;
   }

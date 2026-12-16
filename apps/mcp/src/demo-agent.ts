@@ -6,8 +6,9 @@
 //
 //   pnpm --filter @orbitprop/mcp demo:agent -- --account 2 [--market BTC] [--notional 100] [--wait-secs 900]
 //
-// Env as for the server: ORBIT_NETWORK, and ORBIT_AGENT_SECRET set to the
-// account's delegate key (the owner sets it, e.g. with one-click trading).
+// Env as for the server: ORBIT_NETWORK, and ORBIT_AGENT_SECRET_FILE naming a
+// file with the account's delegate key (the owner gives it access on the
+// account's page).
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";

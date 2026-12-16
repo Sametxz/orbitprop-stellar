@@ -37,7 +37,8 @@ balances in tokens. Orders fill at the first final tick from their
 active_from time: Reflector-priced products tick every 300 s with a 120 s
 finality lag, so a market order fills a few minutes later. Breaking a floor
 halts the account and fails the challenge. Trading tools act as the
-account's delegate: they can place and cancel orders but never move funds.`;
+account's delegate: they can place and cancel orders but never move funds.
+Accounts that OrbitProp did not open are refused.`;
 
 export function createServer(tools: OrbitTools): McpServer {
   const server = new McpServer({ name: "orbitprop", version: "0.1.0" }, { instructions: INSTRUCTIONS });
@@ -57,7 +58,7 @@ export function createServer(tools: OrbitTools): McpServer {
     {
       title: "Get an account",
       description:
-        "An account as of now: status, equity, balance, halt floor, open positions, pending orders, freshness, whether this server may trade it, and its challenge. Every phase has its own account: if challenge.counts is false, the challenge is over or has moved to challenge.current_account, which needs its own delegate; challenge is null for an account that belongs to none.",
+        "An account as of now: status, equity, balance, halt floor, open positions, pending orders, freshness, whether this server may trade it, and its challenge. Every phase has its own account: if challenge.counts is false, the challenge is over or has moved to challenge.current_account, which needs its own delegate.",
       inputSchema: { account },
       annotations: READ,
     },

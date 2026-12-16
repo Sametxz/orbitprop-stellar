@@ -17,30 +17,40 @@ challenge account as its delegate.
 ## Safety
 
 - Trading tools act only on accounts whose live delegate is the server's
-  key (`ORBIT_AGENT_SECRET`). The owner gives it access on the account's
+  key. The owner gives it access on the account's
   page in the web app ("Let an AI agent trade this account") or with
   `set_delegate`, for at most 30 days, and can revoke it at any time. An
   account has one such key: turning on one-click trading replaces it.
+- Anyone can open accounts on the venue, with prices of their own, and name
+  any key their delegate. Every tool refuses an account that OrbitProp's
+  programs did not open, before anything of it is read: the model never sees
+  what a stranger wrote.
 - A delegate can place, change and cancel orders. It cannot claim payouts,
   withdraw or move funds; the venue enforces this, not the server.
 - An agent can lose the challenge it trades. `ORBIT_AGENT_MAX_NOTIONAL` caps
   the size of one order; this server enforces it, not the contract.
 - Use a key made for the agent, never the owner's key.
+- Keep that key in a file and name the file, as below: typed on a command
+  line it would stay in the shell's history and in the client's settings.
 
 ## Run
 
+Put the agent's secret key in a file, for example `.orbit/agent.key` (git
+ignores `.orbit/`). Then:
+
 ```sh
 pnpm --filter @orbitprop/mcp build
-ORBIT_NETWORK=testnet ORBIT_AGENT_SECRET=S... node apps/mcp/dist/src/main.js
+ORBIT_NETWORK=testnet ORBIT_AGENT_SECRET_FILE=.orbit/agent.key node apps/mcp/dist/src/main.js
 ```
 
 With Claude Code, from the repository root:
 
 ```sh
-claude mcp add orbitprop --env ORBIT_NETWORK=testnet --env ORBIT_AGENT_SECRET=S... -- node apps/mcp/dist/src/main.js
+claude mcp add orbitprop --env ORBIT_NETWORK=testnet --env ORBIT_AGENT_SECRET_FILE=.orbit/agent.key -- node apps/mcp/dist/src/main.js
 ```
 
-Without `ORBIT_AGENT_SECRET` only the read tools work.
+Without a key only the read tools work. (Hosts that keep secrets in the
+environment can set `ORBIT_AGENT_SECRET` to the key itself.)
 
 ## Demo agent
 
@@ -50,5 +60,5 @@ with a stop loss and take profit 2 % away, waits until the fill is on
 chain, and verifies the account.
 
 ```sh
-ORBIT_NETWORK=testnet ORBIT_AGENT_SECRET=S... pnpm --filter @orbitprop/mcp demo:agent -- --account 7
+ORBIT_NETWORK=testnet ORBIT_AGENT_SECRET_FILE="$PWD/.orbit/agent.key" pnpm --filter @orbitprop/mcp demo:agent -- --account 7
 ```
