@@ -1,7 +1,9 @@
 import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
+import { checkCovers } from "./covers.js";
 import { deliver, pause } from "./deliver.js";
 import { OrbitError } from "./errors.js";
 import type { Signer } from "./signers.js";
+import { formatUnits } from "./units.js";
 
 type Tx<T> = Promise<contract.AssembledTransaction<T>>;
 
@@ -60,6 +62,30 @@ export const SEND_ATTEMPTS = 3;
 const VALID_SECS = { silent: 60, asks: 180 };
 
 /**
+ * Most seconds this computer's clock may be behind the network's and still be
+ * made up for: a wrong time zone, not a wrong year. It is the RPC that says
+ * what time it is, and a transaction must not stay valid for as long as it likes.
+ */
+const MAX_BEHIND_SECS = 86_400;
+
+/**
+ * The most a transaction may cost, in stroops (20 XLM). The simulation says
+ * what a call costs, and whatever contract the call reaches has a say in it.
+ * Our own offered at most 4.2 XLM (archiving prices; a purchase 2.9).
+ */
+export const MAX_FEE = 200_000_000n;
+
+/** How a transaction is sent, where it differs from the usual. */
+export interface WriteOptions {
+  /** May change the simulated transaction data before it is signed. */
+  adjust?: (data: xdr.SorobanTransactionData) => xdr.SorobanTransactionData;
+  /** The calls its signature may cover besides the call itself (see {@link checkCovers}). */
+  covers?: readonly xdr.InvokeContractArgs[];
+  /** It costs the signer money: one that failed is not sent again by itself. */
+  once?: boolean;
+}
+
+/**
  * Why the network refused a transaction, from the RPC's reply: its status
  * and, for `ERROR`, the transaction result code, e.g. "ERROR tx_bad_seq".
  */
@@ -71,7 +97,8 @@ export function refusal(reply: { status: string; errorResult?: unknown }): strin
 
 /**
  * Simulate, stop on a contract error before signing anything, then sign,
- * send and wait for the result.
+ * send and wait for the result. Nothing is signed that covers more than the
+ * call needs: `OrbitError(name, "AsksForMore")`.
  *
  * Venue calls settle the account up to the last final tick, which depends on
  * the ledger time. A transaction simulated just before a tick becomes final
@@ -85,14 +112,12 @@ export function refusal(reply: { status: string; errorResult?: unknown }): strin
  * ledger in time is an `OrbitError(name, "Expired")`, and nothing changed
  * either. If the RPC stops answering, a `TxPendingError` with the hash is
  * thrown: it may still land, so callers must not blindly send it again.
- *
- * `adjust` may change the simulated transaction data before it is signed.
  */
 export async function write<T>(
   c: ContractRef,
   signer: Signer,
   build: () => Tx<contract.Result<T>>,
-  adjust?: (data: xdr.SorobanTransactionData) => xdr.SorobanTransactionData,
+  options?: WriteOptions,
 ): Promise<T> {
   return send(
     c,
@@ -102,7 +127,7 @@ export async function write<T>(
       if (r.isErr()) throw new OrbitError(c.name, r.unwrapErr().message || "Unknown");
       return r.unwrap();
     },
-    adjust,
+    options,
   );
 }
 
@@ -116,7 +141,7 @@ async function send<R, T>(
   signer: Signer,
   build: () => Tx<R>,
   unwrap: (r: R) => T,
-  adjust?: (data: xdr.SorobanTransactionData) => xdr.SorobanTransactionData,
+  { adjust, covers, once }: WriteOptions = {},
 ): Promise<T> {
   const { name } = c;
   const late = () => new OrbitError(name, "Expired", "it was not in a ledger in time and never will be, so nothing changed");
@@ -126,7 +151,10 @@ async function send<R, T>(
     const last = attempt === SEND_ATTEMPTS;
     const assembled = await build();
     checkSimulation(c, assembled);
+    checkCovers(name, assembled, covers);
     if (adjust) adjustData(assembled, adjust);
+    const fee = BigInt(assembled.simulationData.transactionData.resourceFee);
+    if (fee > MAX_FEE) throw new OrbitError(name, "FeeTooHigh", `it asks for up to ${formatUnits(fee)} XLM`);
     // `sign` starts the time bound, so it counts from when the wallet asks.
     assembled.options.timeoutInSeconds = (signer.silent ? VALID_SECS.silent : VALID_SECS.asks) + behind;
     await assembled.sign();
@@ -134,7 +162,7 @@ async function send<R, T>(
     if (sent.status === "SUCCESS") return unwrap(assembled.options.parseResultXdr(sent.tx.returnValue!));
     if (sent.status === "EXPIRED") throw late();
     if (sent.status === "FAILED") {
-      if (last) throw new OrbitError(name, "TxFailed");
+      if (last || once) throw new OrbitError(name, "TxFailed");
       continue;
     }
     const reason = refusal(sent.reply);
@@ -142,6 +170,7 @@ async function send<R, T>(
       // Either it took too long to sign, or the clock here is behind the network's: then use that one.
       const skew = Math.ceil(Number(sent.reply.latestLedgerCloseTime) - Date.now() / 1000);
       if (last || skew <= behind) throw late();
+      if (skew > MAX_BEHIND_SECS) throw new OrbitError(name, "ClockWrong", "this computer's clock is more than a day behind the network's");
       behind = skew;
     } else if (reason.endsWith("tx_bad_seq") && !last) {
       await pause(2_500 * attempt);

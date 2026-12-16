@@ -61,7 +61,8 @@ async function main() {
   // A new wallet holds only XLM: without the payment asset it cannot join.
   const empty = await holdings(network, pay, signer.address);
   assert.deepEqual([empty.funded, empty.trusted, empty.asset], [true, false, 0n]);
-  await assert.rejects(program.join(productId!));
+  const price = { fee, token: pc.token };
+  await assert.rejects(program.join(productId!, price));
   // A purchase never spends more than its quote allows, and then changes nothing.
   const quote = await quoteWithXlm(network, pay, fee);
   assert.equal(cannotBuy(empty, quote), undefined);
@@ -78,7 +79,9 @@ async function main() {
   console.log(`bought ${formatUnits(bought.asset)} ${pay.code} for ${formatUnits(quote.cost)} XLM`);
 
   const soldBefore = product.sold;
-  const account = await program.join(productId!);
+  // Another price than the contract's is refused before anything is signed.
+  await assert.rejects(program.join(productId!, { fee: fee - 1n, token: pc.token }), (err: unknown) => err instanceof OrbitError && err.code === "AsksForMore");
+  const account = await program.join(productId!, price);
   const challenge = await program.challenge(account);
   assert.equal(challenge.trader, trader.publicKey());
   // Others may join concurrently; at least ours was counted.
@@ -198,11 +201,11 @@ async function main() {
   const slow = new PropChallenge(network, pc.id, {
     ...signer,
     signTransaction: async (...args: Parameters<typeof signer.signTransaction>) => {
-      if (signatures++ === 0) overtaken = await new PropChallenge(network, pc.id, rival).join(productId!);
+      if (signatures++ === 0) overtaken = await new PropChallenge(network, pc.id, rival).join(productId!, price);
       return signer.signTransaction(...args);
     },
   });
-  const planAccount = await slow.join(planId!);
+  const planAccount = await slow.join(planId!, { fee: plan.fee, token: pc.token });
   assert.equal(signatures, 1, "the purchase had to be signed again");
   assert.ok(planAccount > overtaken);
   const owned = await slow.challenge(planAccount);

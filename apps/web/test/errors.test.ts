@@ -32,3 +32,16 @@ test("a busy network is not told as an empty wallet", () => {
   assert.match(refused("tx_insufficient_balance"), /Not enough XLM/);
   assert.match(refused("tx_bad_seq"), /did not accept the transaction/);
 });
+
+test("what was not signed for the reader's own protection says so, without the contract's words", () => {
+  for (const [code, reason] of [
+    ["AsksForMore", /do more in your name than you asked for/],
+    ["FeeTooHigh", /far above what it should cost/],
+  ] as const) {
+    const text = errorText(new OrbitError("prop_challenge", code, "transfer(G…, 999999)"));
+    assert.match(text, reason);
+    assert.match(text, /nothing was signed/);
+    assert.doesNotMatch(text, /transfer/);
+  }
+  assert.match(errorText(new OrbitError("venue", "ClockWrong", "…")), /clock is more than a day behind/);
+});

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Account, Asset, Keypair, Operation, TransactionBuilder, contract, xdr, type rpc } from "@stellar/stellar-sdk";
+import { Account, Asset, Contract, Keypair, Operation, TransactionBuilder, contract, xdr, type rpc } from "@stellar/stellar-sdk";
 import { OrbitError, TxPendingError, type Signer } from "../src/index.js";
 import { deliver } from "../src/deliver.js";
-import { write } from "../src/tx.js";
+import { MAX_FEE, write } from "../src/tx.js";
 
 const key = Keypair.random();
 /** A transaction that is valid until `maxTime`. */
@@ -62,12 +62,19 @@ const C = { name: "venue", errors: {} };
 /** Refused as too late, by a network whose clock is `ahead` seconds ahead of this one. */
 const late = (ahead: number) => ({ status: "ERROR", errorResult: { result: "tx_too_late" }, latestLedgerCloseTime: Math.floor(Date.now() / 1000) + ahead });
 
+const built = new TransactionBuilder(new Account(key.publicKey(), "1"), { fee: "100", networkPassphrase: "test" })
+  .addOperation(new Contract("CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT").call("advance"))
+  .setTimeout(60)
+  .build();
+
 /** A call through `write` with `rpc`'s answers; `limits` collects the time bounds it was signed with. */
-function call(s: ReturnType<typeof server>, silent: boolean) {
+function call(s: ReturnType<typeof server>, silent: boolean, once = false, resourceFee = 100_000n) {
   const limits: number[] = [];
   const build = async () => {
     const tx = {
       simulation: {},
+      simulationData: { transactionData: { resourceFee } },
+      built,
       options: { server: s, timeoutInSeconds: 0, parseResultXdr: () => new contract.Ok(7) },
       signed: undefined as unknown,
       async sign() {
@@ -77,7 +84,7 @@ function call(s: ReturnType<typeof server>, silent: boolean) {
     };
     return tx as unknown as contract.AssembledTransaction<contract.Result<number>>;
   };
-  return { limits, result: write(C, { silent } as Signer, build) };
+  return { limits, result: write(C, { silent } as Signer, build, { once }) };
 }
 const landed = { status: "SUCCESS", returnValue: xdr.ScVal.scvVoid() };
 
@@ -103,4 +110,27 @@ test("a clock that is behind is made up for; a person who was too slow is told",
   const never = call(server([late(90)], []), true);
   await assert.rejects(never.result, expired);
   assert.equal(never.limits.length, 2);
+});
+
+test("a clock that the network calls a year behind is not made up for", async () => {
+  const c = call(server([late(365 * 86_400)], []), true);
+  await assert.rejects(c.result, (e: unknown) => e instanceof OrbitError && e.code === "ClockWrong");
+  assert.deepEqual(c.limits, [60]);
+});
+
+test("a call that failed is sent again, but never one that costs money", async () => {
+  const failed = [{ status: "FAILED" }, landed];
+  const again = call(server([{ status: "PENDING" }], failed), true);
+  assert.equal(await again.result, 7);
+  assert.equal(again.limits.length, 2);
+  const once = call(server([{ status: "PENDING" }], failed), true, true);
+  await assert.rejects(once.result, (e: unknown) => e instanceof OrbitError && e.code === "TxFailed");
+  assert.equal(once.limits.length, 1);
+});
+
+test("a call that costs more than any of ours is not signed", async () => {
+  const dear = call(server([{ status: "PENDING" }], [landed]), true, false, MAX_FEE + 1n);
+  await assert.rejects(dear.result, (e: unknown) => e instanceof OrbitError && e.code === "FeeTooHigh" && /20\.0000001 XLM/.test(e.detail ?? ""));
+  assert.equal(dear.limits.length, 0);
+  assert.equal(await call(server([{ status: "PENDING" }], [landed]), true, false, MAX_FEE).result, 7);
 });

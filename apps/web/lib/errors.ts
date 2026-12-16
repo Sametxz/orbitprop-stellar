@@ -56,6 +56,9 @@ export function errorText(e: unknown, sending = false): string {
     if (e.code === "SendFailed" && /insufficient_balance/.test(e.detail ?? "")) return "Not enough XLM for the network fee.";
     if (e.code === "SendFailed" && /insufficient_fee/.test(e.detail ?? "")) return "The network is busy and asks for a higher fee than was offered, so nothing changed. Try again in a moment.";
     if (e.code === "SendFailed" || e.code === "TxFailed") return "The network did not accept the transaction, and nothing changed. Try again.";
+    if (e.code === "AsksForMore") return "This would have let a contract do more in your name than you asked for, so nothing was signed.";
+    if (e.code === "FeeTooHigh") return "The network fee for this would be far above what it should cost, so nothing was signed.";
+    if (e.code === "ClockWrong") return "This computer’s clock is more than a day behind. Set its date and time, then try again.";
     // A simulation's log is long and meant for developers.
     if (e.code === "SimulationFailed") return "The contract refused this call, and nothing was sent.";
   }

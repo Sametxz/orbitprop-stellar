@@ -172,9 +172,9 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, watched);
     let challenge: bigint;
     try {
-      challenge = await program.join(plan.id);
+      challenge = await program.join(plan.id, { fee: plan.fee, token: deployment.contracts.prop_challenge.token });
     } catch (e) {
-      if (!(e instanceof TxPendingError)) throw joinError(e, code);
+      if (!(e instanceof TxPendingError)) throw joinError(e, code, plan.fee);
       challenge = await settled(e, program, signer.address);
     }
     setDone({ challenge, swap: swapHash ?? swapped, join: sent });
@@ -407,10 +407,12 @@ function Step({ n, title, ok, children }: { n: number; title: string; ok: boolea
   );
 }
 
-/** The token's own refusals arrive as codes that mean something else in the program. */
-function joinError(e: unknown, code: string): unknown {
-  if (e instanceof OrbitError && (e.code === "BadStage" || e.code === "AccountBehind")) {
-    return new Error(`Your wallet does not hold enough ${code}.`);
+function joinError(e: unknown, code: string, fee: bigint): unknown {
+  if (!(e instanceof OrbitError)) return e;
+  // The token's own refusals arrive as codes that mean something else in the program.
+  if (e.code === "BadStage" || e.code === "AccountBehind") return new Error(`Your wallet does not hold enough ${code}.`);
+  if (e.code === "AsksForMore") {
+    return new Error(`The contract asks for something other than the ${tokens(fee)} ${code} shown here, so nothing was signed. Reload the page to see what it asks now.`);
   }
   return e;
 }

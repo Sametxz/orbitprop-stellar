@@ -1,8 +1,9 @@
 // A transaction names its storage and its limits in advance, as the simulation
-// saw them. Two things can move on before it is in a ledger, and it would fail:
-// the venue numbers accounts from one counter, so somebody else may open one in
-// between; and another price may become final, which a trader's write settles
-// first. So both kinds of transaction get room for what may come.
+// saw them. Three things can move on before it is in a ledger, and it would
+// fail: the venue numbers accounts from one counter, so somebody else may open
+// one in between; another price may become final, which a trader's write
+// settles first; and an account that somebody advances may get another order,
+// so that there is more to write. Each kind of transaction gets room for that.
 
 import { SorobanDataBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 
@@ -80,5 +81,19 @@ export function withSpareTicks(data: xdr.SorobanTransactionData, prices: readonl
     .appendFootprint(extra, [])
     .setResources(resources.instructions + TICKS_INSTRUCTIONS, resources.diskReadBytes, resources.writeBytes + TICKS_BYTES)
     .setResourceFee(BigInt(resourceFee) + TICKS_FEE)
+    .build();
+}
+
+/** Room for an order placed on the account in the meantime. */
+const ORDER_BYTES = 400;
+/** Added to the fee limit per account, in stroops: rent for the larger entry. What is not used is refunded. */
+const ORDER_FEE = 500_000n;
+
+/** The transaction data of a call that advances `accounts` of others, with room for an order each places before it lands. */
+export function withSpareOrders(data: xdr.SorobanTransactionData, accounts: number): xdr.SorobanTransactionData {
+  const { resources, resourceFee } = data;
+  return new SorobanDataBuilder(data)
+    .setResources(resources.instructions, resources.diskReadBytes, resources.writeBytes + accounts * ORDER_BYTES)
+    .setResourceFee(BigInt(resourceFee) + BigInt(accounts) * ORDER_FEE)
     .build();
 }

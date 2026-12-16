@@ -22,7 +22,9 @@ async function main() {
 
   // Enough test USDC for both challenges below.
   await ensurePayment(network, deployment, traderSigner, toUnits("11"));
-  const account = await program.join(deployment.contracts.prop_challenge.products.demo_sprint!);
+  const { products, token } = deployment.contracts.prop_challenge;
+  const buy = async (product: number) => program.join(product, { fee: (await program.product(product)).product.fee, token });
+  const account = await buy(products.demo_sprint!);
   const { order } = await venue.openMarket(account, { market: 1, side: Side.Short, notional: toUnits("250") });
   console.log(`trader account ${account} placed order ${order}`);
 
@@ -51,9 +53,9 @@ async function main() {
 
   // A challenge whose account halts is recorded as failed by the keeper, and
   // its reserve returns to the vault's free funds.
-  const haltProduct = deployment.contracts.prop_challenge.products.e2e_halt;
+  const haltProduct = products.e2e_halt;
   assert.ok(haltProduct !== undefined, "redeploy locally: the e2e_halt product is missing");
-  const doomed = await program.join(haltProduct);
+  const doomed = await buy(haltProduct);
   const reservedBefore = (await program.vault()).reserved;
   await venue.openMarket(doomed, { market: 0, side: Side.Long, notional: toUnits("100") });
   for (let i = 0; i < 30 && !log.some((e) => e.challenge === doomed && e.released === true); i++) {

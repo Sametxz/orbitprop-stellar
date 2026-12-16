@@ -1,4 +1,5 @@
 import * as gen from "@orbitprop/contracts/prop-challenge";
+import { transfer } from "./covers.js";
 import { withSpareAccounts } from "./footprint.js";
 import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
@@ -79,10 +80,18 @@ export class PropChallenge {
     return readPlain(this.reader.vault());
   }
 
-  /** Pay the product's fee and get a venue account. Returns the challenge id. */
-  join(product: number): Promise<bigint> {
+  /**
+   * Pay the product's fee and get a venue account. Returns the challenge id.
+   * `price` is what the buyer agreed to: nothing is signed if the contract
+   * asks for another amount or another token.
+   */
+  join(product: number, price: { fee: bigint; token: string }): Promise<bigint> {
     const signer = requireSigner(C.name, this.signer);
-    return write(C, signer, () => this.client.join({ trader: signer.address, product }), withSpareAccounts);
+    return write(C, signer, () => this.client.join({ trader: signer.address, product }), {
+      adjust: withSpareAccounts,
+      covers: [transfer(price.token, signer.address, this.contractId, price.fee)],
+      once: true,
+    });
   }
 
   /**
@@ -92,7 +101,7 @@ export class PropChallenge {
    */
   progress(id: bigint): Promise<gen.Stage> {
     const signer = requireSigner(C.name, this.signer);
-    return write(C, signer, () => this.client.progress({ trader: signer.address, challenge: id }), withSpareAccounts);
+    return write(C, signer, () => this.client.progress({ trader: signer.address, challenge: id }), { adjust: withSpareAccounts });
   }
 
   /** Claim the trader's share of funded profit. Returns the amount paid. */

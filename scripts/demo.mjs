@@ -90,7 +90,9 @@ async function loop(key, { brackets }) {
   const name = entry.product.name;
   log(`${name}: fee ${formatUnits(entry.product.fee)} ${USDC}, account ${formatUnits(entry.product.limits.start)}`);
   await tx(`${name}: buy the fee in ${USDC} with XLM`, () => sdk.ensurePayment(network, deployment, signer, entry.product.fee));
-  const id = await tx(`${name}: join`, () => program.join(productId));
+  const id = await tx(`${name}: join`, () =>
+    program.join(productId, { fee: entry.product.fee, token: deployment.contracts.prop_challenge.token }),
+  );
   const { account } = await program.challenge(id);
   const info = await venue.info(account);
   log(`${name}: challenge ${id}, venue account ${account}, ${info.resolution}s ticks`);

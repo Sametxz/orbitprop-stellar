@@ -1,6 +1,6 @@
 import * as gen from "@orbitprop/contracts/venue";
 import type { xdr } from "@stellar/stellar-sdk";
-import { withSpareTicks } from "./footprint.js";
+import { withSpareOrders, withSpareTicks } from "./footprint.js";
 import { clientOptions, type Network } from "./net.js";
 import { Oracle } from "./oracle.js";
 import type { Signer } from "./signers.js";
@@ -147,7 +147,7 @@ export class Venue {
   async cancel(account: bigint, order: number): Promise<boolean> {
     const signer = requireSigner(C.name, this.signer);
     const keys = await this.ahead(account);
-    return write(C, signer, () => this.client.cancel({ caller: signer.address, account, order }), (data) => withSpareTicks(data, keys));
+    return write(C, signer, () => this.client.cancel({ caller: signer.address, account, order }), { adjust: (data) => withSpareTicks(data, keys) });
   }
 
   /**
@@ -202,7 +202,7 @@ export class Venue {
   private async place(account: bigint, req: gen.OrderReq): Promise<Placed> {
     const signer = requireSigner(C.name, this.signer);
     const keys = await this.ahead(account);
-    const p = await write(C, signer, () => this.client.place({ caller: signer.address, account, req }), (data) => withSpareTicks(data, keys));
+    const p = await write(C, signer, () => this.client.place({ caller: signer.address, account, req }), { adjust: (data) => withSpareTicks(data, keys) });
     return { order: p.order, activeFrom: p.active_from, queued: p.queued };
   }
 
@@ -225,7 +225,7 @@ export class Venue {
     const progress =
       probe.cursor > stored.cursor || probe.fills > 0 || (probe.halted && stored.status !== gen.Status.Halted);
     if (!progress) return undefined;
-    return unpinned(await write(C, signer, () => this.client.advance({ account, until: probe.cursor })), probe);
+    return unpinned(await write(C, signer, () => this.client.advance({ account, until: probe.cursor }), { adjust: (data) => withSpareOrders(data, 1) }), probe);
   }
 
   /**
@@ -249,7 +249,9 @@ export class Venue {
     );
     if (!progress) return undefined;
     const until = probe.reduce((m, r) => (r.cursor > m ? r.cursor : m), 0n);
-    const reports = await write(C, signer, () => this.client.advance_many({ accounts, until }));
+    const reports = await write(C, signer, () => this.client.advance_many({ accounts, until }), {
+      adjust: (data) => withSpareOrders(data, accounts.length),
+    });
     return reports.map((report, i) => ({ account: accounts[i]!, report: unpinned(report, probe[i]) }));
   }
 }

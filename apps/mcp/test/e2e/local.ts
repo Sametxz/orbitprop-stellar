@@ -22,9 +22,11 @@ async function main() {
   const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, signer);
   const venue = new Venue(network, deployment.contracts.venue.id, signer);
 
-  const sprint = deployment.contracts.prop_challenge.products.demo_sprint!;
-  await ensurePayment(network, deployment, signer, (await program.product(sprint)).product.fee);
-  const account = await program.join(sprint);
+  const { products, token } = deployment.contracts.prop_challenge;
+  const sprint = products.demo_sprint!;
+  const { fee } = (await program.product(sprint)).product;
+  await ensurePayment(network, deployment, signer, fee);
+  const account = await program.join(sprint, { fee, token });
   const latest = await rpcServer(network).getLatestLedger();
   await venue.setDelegate(account, agent.publicKey(), latest.sequence + 1_000);
   console.log(`owner joined account ${account} and made ${agent.publicKey()} its delegate`);

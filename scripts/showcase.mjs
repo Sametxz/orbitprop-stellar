@@ -170,7 +170,9 @@ const done = (what) => marks.push([what, Date.now()]);
 log(`fresh key ${kp.publicKey()}; funding it with friendbot`);
 await Promise.all([fund(network, kp.publicKey()), checkSeries()]);
 await tx(`buy the fee in ${USDC} with XLM`, () => sdk.ensurePayment(network, deployment, signer, product.fee));
-const id = await tx(`join sprint (fee ${formatUnits(product.fee)} ${USDC})`, () => program.join(productId));
+const id = await tx(`join sprint (fee ${formatUnits(product.fee)} ${USDC})`, () =>
+  program.join(productId, { fee: product.fee, token: deployment.contracts.prop_challenge.token }),
+);
 done("joined");
 let ch = await program.challenge(id);
 log(`challenge ${id} on venue account ${ch.account}; targets +${product.rules.p1_bps / 100} %, then +${product.rules.p2_bps / 100} % on a new account`);

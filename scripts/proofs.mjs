@@ -95,8 +95,9 @@ const productId = deployment.contracts.prop_challenge.products.demo_sprint;
 
 // ---- the trader's challenge, with a position and a resting order ----
 const USDC = sdk.paymentAsset(deployment).code;
-await sdk.ensurePayment(network, deployment, ownerSigner, (await program.product(productId)).product.fee);
-const challenge = await program.join(productId);
+const { fee } = (await program.product(productId)).product;
+await sdk.ensurePayment(network, deployment, ownerSigner, fee);
+const challenge = await program.join(productId, { fee, token: deployment.contracts.prop_challenge.token });
 const account = (await program.challenge(challenge)).account;
 log(`challenge ${challenge}, venue account ${account}: ${EXPERT}/tx/${ownerSigner.last}`);
 
