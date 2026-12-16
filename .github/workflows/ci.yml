@@ -57,7 +57,7 @@ jobs:
           stellar --version
       - name: contracts build for wasm32v1-none
         run: stellar contract build
-      - name: CPU budget of the release WASM
+      - name: the heaviest calls of the release WASM fit the network's limits
         run: cargo test --locked -p venue -p reflector-adapter -- --ignored --nocapture
       # The generator is the pinned @stellar/stellar-sdk from the lockfile.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

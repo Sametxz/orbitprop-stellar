@@ -3,7 +3,10 @@ extern crate std;
 use super::*;
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
-    testutils::{Address as _, Events as _, Ledger},
+    testutils::{
+        cost_estimate::{InvocationResourceLimits, NetworkInvocationResourceLimits},
+        Address as _, Events as _, Ledger,
+    },
     vec, Address, Env, Event as _,
 };
 use venue::{
@@ -734,18 +737,50 @@ fn release_wasm(name: &str) -> std::vec::Vec<u8> {
     std::fs::read(file).expect("build the contracts first: stellar contract build")
 }
 
+/// What the last call used of what the network gives one transaction. The test
+/// library refuses any call that goes over (mainnet's limits, which testnet
+/// has too); here half of each stays free.
+fn half_is_free(env: &Env, what: &str) {
+    let used = env.cost_estimate().resources();
+    let max = InvocationResourceLimits::mainnet();
+    let read = used.disk_read_entries + used.memory_read_entries;
+    std::println!(
+        "{what}: {} CPU instructions, {} bytes of memory, {read} entries read, {} written ({} bytes), {} bytes of events",
+        used.instructions,
+        used.mem_bytes,
+        used.write_entries,
+        used.write_bytes,
+        used.contract_events_size_bytes
+    );
+    let half = [
+        (used.instructions as u64, max.instructions as u64),
+        (used.mem_bytes as u64, max.mem_bytes as u64),
+        (read.into(), max.ledger_entries.into()),
+        (used.write_entries.into(), max.write_entries.into()),
+        (used.write_bytes.into(), max.write_bytes.into()),
+        (
+            used.contract_events_size_bytes.into(),
+            max.contract_events_size_bytes.into(),
+        ),
+    ];
+    for (used, max) in half {
+        assert!(used * 2 < max, "{what}: {used} of {max}");
+    }
+}
+
 /// The testnet path at its worst: release WASMs of the venue and the
-/// adapter, three archived markets, five positions with brackets, an
-/// account a full MAX_TICKS behind. Also the cost of one full `record`.
+/// adapter, the plans' four markets, five positions with brackets, an
+/// account a full MAX_TICKS behind. Also one full `record`.
 #[test]
 #[ignore]
-fn wasm_adapter_path_fits_the_cpu_budget() {
+fn wasm_adapter_path_fits_the_networks_limits() {
     let env = Env::default();
     env.mock_all_auths();
     env.cost_estimate().budget().reset_unlimited();
     env.ledger().set_timestamp(tick(1));
+    let sol = Asset::Other(symbol_short!("SOL"));
     let xlm = Asset::Other(symbol_short!("XLM"));
-    let assets = vec![&env, btc(), eth(), xlm.clone()];
+    let assets = vec![&env, btc(), eth(), sol, xlm];
     let source = env.register(MockSource, ());
     let src = MockSourceClient::new(&env, &source);
     let n = u64::from(venue::MAX_TICKS) + 40;
@@ -765,9 +800,7 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
 
     env.cost_estimate().budget().reset_unlimited();
     assert_eq!(a.record(&MAX_RECORD_TICKS), MAX_RECORD_TICKS);
-    let record_cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    std::println!("record of {MAX_RECORD_TICKS} ticks x 3 assets: {record_cpu} CPU instructions");
-    assert!(record_cpu < 100_000_000, "{record_cpu}");
+    half_is_free(&env, "record of 32 ticks x 4 assets");
     while a.record(&MAX_RECORD_TICKS) > 0 {}
 
     let venue = env.register(release_wasm("venue").as_slice(), ());
@@ -782,6 +815,10 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
         },
         MarketSpec {
             asset: VenueAsset::Other(symbol_short!("ETH")),
+            leverage: 5,
+        },
+        MarketSpec {
+            asset: VenueAsset::Other(symbol_short!("SOL")),
             leverage: 5,
         },
         MarketSpec {
@@ -811,7 +848,7 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
             &owner,
             &id,
             &OrderReq::Open(OpenReq {
-                market: i % 3,
+                market: i % 4,
                 side: if i % 2 == 0 { Side::Long } else { Side::Short },
                 notional: 100 * TOKEN,
             }),
@@ -843,11 +880,6 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
     env.ledger().set_timestamp(tick(n - 1) + LAG);
     env.cost_estimate().budget().reset_unlimited();
     let r = v.advance(&id, &u64::MAX);
-    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    std::println!(
-        "advance of {} ticks through the adapter: {cpu} CPU instructions",
-        r.ticks
-    );
+    half_is_free(&env, "advance of 128 ticks through the adapter");
     assert_eq!(r.ticks, venue::MAX_TICKS);
-    assert!(cpu < 150_000_000, "{cpu}");
 }

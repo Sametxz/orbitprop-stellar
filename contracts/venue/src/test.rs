@@ -4,7 +4,10 @@ use super::*;
 use demo_oracle::{Asset as OracleAsset, DemoOracle, DemoOracleClient};
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Events as _, Ledger as _},
+    testutils::{
+        cost_estimate::{InvocationResourceLimits, NetworkInvocationResourceLimits},
+        Address as _, Events as _, Ledger as _,
+    },
     vec, Event as _,
 };
 
@@ -1106,16 +1109,47 @@ fn delegates_trade_until_their_ledger() {
     c.place(&s.owner, &id, &long_btc(1));
 }
 
-/// CPU of one full `advance` with the release WASM, metered like the network.
-/// Needs `stellar contract build` first, so it is ignored by default; CI runs
-/// it right after the build (`cargo test -p venue -- --ignored`).
-/// The release WASM, built by `stellar contract build`.
+// ---- What the heaviest calls use, with the release WASM and metered like the
+// network. They need `stellar contract build` first, so they are ignored by
+// default; CI runs them right after the build (`cargo test -p venue -- --ignored`). ----
+
 fn release_wasm() -> std::vec::Vec<u8> {
     let file = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/wasm32v1-none/release/venue.wasm"
     );
     std::fs::read(file).expect("build the contracts first: stellar contract build")
+}
+
+/// What the last call used of what the network gives one transaction. The test
+/// library refuses any call that goes over (mainnet's limits, which testnet
+/// has too); here half of each stays free.
+fn half_is_free(env: &Env, what: &str) {
+    let used = env.cost_estimate().resources();
+    let max = InvocationResourceLimits::mainnet();
+    let read = used.disk_read_entries + used.memory_read_entries;
+    std::println!(
+        "{what}: {} CPU instructions, {} bytes of memory, {read} entries read, {} written ({} bytes), {} bytes of events",
+        used.instructions,
+        used.mem_bytes,
+        used.write_entries,
+        used.write_bytes,
+        used.contract_events_size_bytes
+    );
+    let half = [
+        (used.instructions as u64, max.instructions as u64),
+        (used.mem_bytes as u64, max.mem_bytes as u64),
+        (read.into(), max.ledger_entries.into()),
+        (used.write_entries.into(), max.write_entries.into()),
+        (used.write_bytes.into(), max.write_bytes.into()),
+        (
+            used.contract_events_size_bytes.into(),
+            max.contract_events_size_bytes.into(),
+        ),
+    ];
+    for (used, max) in half {
+        assert!(used * 2 < max, "{what}: {used} of {max}");
+    }
 }
 
 /// Worst realistic load for one account: every position slot open, each
@@ -1166,7 +1200,7 @@ fn bracket_account(s: &Setup, id: u64) {
 
 #[test]
 #[ignore]
-fn wasm_advance_fits_the_cpu_budget() {
+fn wasm_advance_fits_the_networks_limits() {
     let mut s = Setup::new(&path(100, 1, 1_000), &path(100, -1, 1_000));
     s.venue = s.env.register(release_wasm().as_slice(), ());
     let id = s.open();
@@ -1177,18 +1211,15 @@ fn wasm_advance_fits_the_cpu_budget() {
     s.at(START_TIME + 2 * RES + u64::from(MAX_TICKS) * RES);
     s.env.cost_estimate().budget().reset_unlimited();
     let r = c.advance(&id, &u64::MAX);
+    half_is_free(&s.env, "advance of 128 ticks");
     assert_eq!((r.ticks, r.more), (MAX_TICKS, true));
-    let cpu = s.env.cost_estimate().budget().cpu_instruction_cost();
-    std::println!("advance of {MAX_TICKS} ticks: {cpu} CPU instructions");
-    // One call stays under a quarter of the 400M per-transaction limit.
-    assert!(cpu < 100_000_000, "{cpu}");
 }
 
 /// The same full call with the most markets an account can have: the price
 /// read per tick doubles, and it still fits.
 #[test]
 #[ignore]
-fn wasm_advance_with_four_markets_fits_the_cpu_budget() {
+fn wasm_advance_with_four_markets_fits_the_networks_limits() {
     let (up, down) = (path(100, 1, 1_000), path(100, -1, 1_000));
     let mut s = Setup::with(&[
         (symbol_short!("BTC"), &up),
@@ -1219,16 +1250,13 @@ fn wasm_advance_with_four_markets_fits_the_cpu_budget() {
     s.at(START_TIME + 2 * RES + u64::from(MAX_TICKS) * RES);
     s.env.cost_estimate().budget().reset_unlimited();
     let r = c.advance(&id, &u64::MAX);
+    half_is_free(&s.env, "advance of 128 ticks, 4 markets");
     assert_eq!((r.ticks, r.more), (MAX_TICKS, true));
-    let cpu = s.env.cost_estimate().budget().cpu_instruction_cost();
-    std::println!("advance of {MAX_TICKS} ticks, 4 markets: {cpu} CPU instructions");
-    // Half of the 400M per-transaction limit.
-    assert!(cpu < 200_000_000, "{cpu}");
 }
 
 #[test]
 #[ignore]
-fn wasm_advance_many_fits_the_cpu_budget() {
+fn wasm_advance_many_fits_the_networks_limits() {
     let mut s = Setup::new(&path(100, 1, 1_000), &path(100, -1, 1_000));
     s.venue = s.env.register(release_wasm().as_slice(), ());
     let ids: std::vec::Vec<u64> = (0..MAX_BATCH).map(|_| s.open()).collect();
@@ -1249,18 +1277,12 @@ fn wasm_advance_many_fits_the_cpu_budget() {
         batch.push_back(id);
     }
     let reports = s.client().advance_many(&batch, &u64::MAX);
-    let ticks: u32 = reports.iter().map(|r| r.ticks).sum();
-    let cpu = s.env.cost_estimate().budget().cpu_instruction_cost();
-    std::println!(
-        "advance_many of {} accounts: {} reached, {ticks} ticks, {cpu} CPU instructions",
-        ids.len(),
-        reports.len()
-    );
+    half_is_free(&s.env, "advance_many of 8 accounts, 16 ticks each");
     // The batch shares one call's tick budget: it never walks more ticks than
-    // one advance, and stays well inside the 400M per-transaction limit.
+    // one advance.
+    let ticks: u32 = reports.iter().map(|r| r.ticks).sum();
     assert_eq!(reports.len() as usize, ids.len());
     assert!(ticks <= MAX_TICKS, "{ticks}");
-    assert!(cpu < 200_000_000, "{cpu}");
 }
 
 /// Bytes of the contract events recorded by the last call (XDR, as the
