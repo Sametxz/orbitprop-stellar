@@ -48,6 +48,8 @@ export interface Deployment {
       id: string;
       source: string;
       wasmSha256?: string;
+      /** The CI run that built this contract, when not all were built by one. */
+      build?: CiBuild;
       /** Adapters it replaced, newest first; accounts opened on them keep them. */
       replaces?: string[];
     };
@@ -59,7 +61,7 @@ export interface Deployment {
       asset?: PaymentAsset;
       products: Record<string, number>;
       wasmSha256?: string;
-      /** The CI run that built this contract, when only it was redeployed. */
+      /** The CI run that built this contract, when not all were built by one. */
       build?: CiBuild;
       /** Programs it replaced, newest first; challenges bought there stay there. */
       replaces?: string[];

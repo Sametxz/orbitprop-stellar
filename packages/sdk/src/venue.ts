@@ -250,6 +250,7 @@ export class Venue {
    * The call is first simulated as far as is final now; the transaction is
    * then pinned to the tick that simulation reached. That tick is already
    * final, so the outcome is the same whenever the transaction lands.
+   * `more` in the report says whether final ticks are left after it.
    */
   async advance(account: bigint, until: bigint = U64_MAX): Promise<gen.AdvanceReport | undefined> {
     requireSigner(C.name, this.signer);
@@ -260,7 +261,7 @@ export class Venue {
     const progress =
       probe.cursor > stored.cursor || probe.fills > 0 || (probe.halted && stored.status !== gen.Status.Halted);
     if (!progress) return undefined;
-    return write(C, () => this.client.advance({ account, until: probe.cursor }));
+    return unpinned(await write(C, () => this.client.advance({ account, until: probe.cursor })), probe);
   }
 
   /**
@@ -285,8 +286,17 @@ export class Venue {
     if (!progress) return undefined;
     const until = probe.reduce((m, r) => (r.cursor > m ? r.cursor : m), 0n);
     const reports = await write(C, () => this.client.advance_many({ accounts, until }));
-    return reports.map((report, i) => ({ account: accounts[i]!, report }));
+    return reports.map((report, i) => ({ account: accounts[i]!, report: unpinned(report, probe[i]) }));
   }
+}
+
+/**
+ * A transaction pinned to the tick its simulation reached always reports that
+ * it got there. Whether final ticks are left is what the simulation, which
+ * had no such limit, found.
+ */
+export function unpinned(report: gen.AdvanceReport, probe?: gen.AdvanceReport): gen.AdvanceReport {
+  return { ...report, more: report.more || (probe?.more ?? false) };
 }
 
 /** Most accounts one `advanceMany` call takes (the venue's `MAX_BATCH`). */

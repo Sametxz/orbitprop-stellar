@@ -21,10 +21,10 @@ anyone can check it. Here is who can affect what.
 | `venue` contract | Run accounts by fixed rules | Be changed: it has no admin and no upgrade function | `/verify` (WASM hash, exported functions) |
 | `prop_challenge` admin | Add products; change a product (including its oracle) until the first is sold; switch products on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a sold product; touch reserved payout funds; change any account's rules or outcome. Each challenge's payouts are bounded by its lifetime cap, reserved at join (in the current program; see "Replaced programs") | `/verify` (hash, wiring, vault, cap below fee on the demo product) |
 | Anyone | Fund the vault; advance any account; extend the Reflector archive; open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written. Not archiving a tick within the feed's history does lose that price for everyone (see "Trust window") | Core property tests; `verify_account` |
-| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
+| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. Accounts opened by others cost it at most 100 reads per pass, so very many of them with open orders can delay it after a restart. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
 | Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke. The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract | `get_account` shows the delegate and its last ledger |
-| Reflector's operators | Publish the prices of the `standard` product | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
-| `demo_oracle` (sprint product) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: sprint is a fast practice product, and its lifetime payout cap (8 XLM) is below its fee (10 XLM), so knowing the future does not pay. `standard` on Reflector is the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
+| Reflector's operators | Publish the prices of the 10K to 100K plans | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
+| `demo_oracle` (Sprint plan) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: Sprint is a demo, and its lifetime payout cap (8 USDC) is below its fee (10 USDC), so knowing the future does not pay. The plans on Reflector are the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
 | Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with a wallet without your approval in that wallet | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
 | RPC providers (SDF; Ankr when SDF's is down or unhealthy) | Answer reads and simulations, possibly wrongly; be down (the web server, and the keeper after repeated failures, then use the other; a page, the MCP server and the scripts keep the RPC they started with) | Forge a signed transaction; take over from a working SDF RPC (a fallback is used only when SDF's fails its health and passphrase check, never for reporting a later ledger) | Run the SDK checks against another RPC |
 
@@ -43,16 +43,22 @@ anyone can check it. Here is who can affect what.
 - Account numbers come from one counter. If others open accounts between a
   purchase's simulation and its ledger, the number moves on. The SDK leaves
   room for 4 such accounts; with more, the transaction fails without taking
-  the fee and has to be signed again.
+  the fee and has to be signed again. Opening an account costs little, so
+  somebody willing to open more than 4 per ledger, all the time, can hold up
+  purchases and stage changes on purpose. They cannot change or take
+  anything. A later venue should derive account numbers from the trader, so
+  that nobody else can move them.
 - **Idle challenges.** A challenge has no time limit, and its payout reserve
   stays locked until it fails or is paid out. Nobody, the admin included,
   can end an idle one, so abandoned challenges keep part of the vault
-  locked.
+  locked. Buying many challenges to leave them idle can use up the free
+  funds on purpose, at the price of their fees; sales then stop until
+  someone adds funds. Rewards already set aside are not affected.
 
 ## Prices and time
 
 - A tick counts once it is final: `tick + finality_lag <= now` (120 s for
-  `standard`), **and** the oracle has published it (its SEP-40
+  the plans on Reflector), **and** the oracle has published it (its SEP-40
   `last_timestamp`). A late feed delays processing; it never lets a tick be
   skipped. Trader calls made meanwhile queue (at most 4) and apply with the
   same result.
@@ -83,13 +89,18 @@ replaced too, the keeper goes on archiving prices in the old one, so no
 price is lost for accounts opened on it. `deployments/<network>.json`
 lists every replaced program (`prop_challenge.replaces`).
 
-On testnet the program deployed before 15 Dec 2026
-(`CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM`) predates the
-lifetime cap: its claims top a challenge's reserve back up from free funds.
-Its free funds are 0 and its products are off; it holds 480 XLM reserved
-for challenges bought by the project's own test keys. Our keeper serves
-only the current program's accounts; anyone can still advance the old
-ones, and the web app lists challenges through the current program only.
+Our keeper serves the challenges of replaced programs until they end, and
+anyone can advance them too; the web app lists challenges through the
+current program only. Two programs were replaced on testnet. Both were paid
+in test XLM, their products are off and their free funds are 0:
+
+- `CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT` (until 16 Dec
+  2026): phase 2 ran on the same account as phase 1. It holds 48 XLM
+  reserved for its challenges.
+- `CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM` (until 15 Dec
+  2026): it predates the lifetime cap, so its claims top a challenge's
+  reserve back up from free funds. It holds 480 XLM reserved for challenges
+  bought by the project's own test keys.
 
 ## Keys
 

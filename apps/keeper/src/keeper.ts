@@ -130,7 +130,7 @@ export class Keeper {
       const seeded = await this.seedAll();
       const page = await this.reader.read({ startLedger: latest.sequence }, 1);
       this.log({ seeded, fromLedger: latest.sequence });
-      for (const e of page.events) apply(this.tracks, e);
+      for (const e of page.events) apply(this.tracks, e, this.programs);
       this.cursor = page.cursor;
       this.now = page.latestTime;
     }
@@ -145,7 +145,7 @@ export class Keeper {
         throw e;
       }
       this.beat();
-      for (const e of page.events) apply(this.tracks, e);
+      for (const e of page.events) apply(this.tracks, e, this.programs);
       applied += page.events.length;
       this.cursor = page.cursor;
       this.now = page.latestTime;
@@ -157,7 +157,7 @@ export class Keeper {
   async tick(): Promise<{ events: number; advanced: number }> {
     const events = await this.catchUp();
     const backoff = this.opts.backoffSecs ?? 4;
-    for (const account of needsInfo(this.tracks, this.now)) {
+    for (const account of needsInfo(this.tracks, this.now).slice(0, READS_PER_PASS)) {
       const t = this.tracks.get(account)!;
       try {
         const info = await this.venue.info(account);
@@ -165,6 +165,7 @@ export class Keeper {
         t.oracle = info.oracle;
         t.manager = info.manager;
         t.foreign = !this.programs.has(info.manager);
+        this.beat();
       } catch (e) {
         failed(t, this.now, backoff);
         this.log({ at: this.now, account, step: "info", error: message(e) });
@@ -209,8 +210,10 @@ export class Keeper {
 
   /** Find the challenges of accounts known only from their stored state. */
   private async lookUpChallenges(): Promise<void> {
-    for (const account of needsChallenge(this.tracks, this.now)) {
+    for (const account of needsChallenge(this.tracks, this.now).slice(0, READS_PER_PASS)) {
       const t = this.tracks.get(account)!;
+      // Found with another account of the same trader.
+      if (t.lookedUp || t.left) continue;
       try {
         const info = await this.venue.info(account);
         t.manager = info.manager;
@@ -219,6 +222,7 @@ export class Keeper {
         if (program) {
           for (const id of await program.challengesOf(info.owner)) {
             seedChallenge(this.tracks, id, await program.challenge(id));
+            this.beat();
           }
         }
         t.lookedUp = true;
@@ -315,6 +319,12 @@ export class Keeper {
 
 }
 
+/**
+ * Most accounts looked up one by one per pass. Anyone can open accounts, so
+ * after a restart many strangers' accounts must not hold up the orders that
+ * are due.
+ */
+export const READS_PER_PASS = 100;
 /** Seconds the archive's head may trail the clock before the keeper warns (feed stalled or archive not kept up). */
 export const ARCHIVE_BEHIND_ALERT_SECS = 3_600;
 /** Seconds between repeated archive-behind alerts. */

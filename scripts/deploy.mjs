@@ -404,7 +404,7 @@ function deployAdapter(source, archived) {
     ],
     { quiet: true },
   );
-  return { id, wasmSha256: sha256File(wasm), source };
+  return { id, wasmSha256: sha256File(wasm), source, ...(build ? { build } : {}) };
 }
 
 /** Add the products of config/products.toml this network gets; returns their ids. */

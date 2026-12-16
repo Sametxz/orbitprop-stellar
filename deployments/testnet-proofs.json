@@ -1,11 +1,11 @@
 {
   "network": "testnet",
-  "ranAt": "2026-12-15T15:47:29.972Z",
+  "ranAt": "2026-12-16T11:08:40.514Z",
   "venue": "CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7",
-  "program": "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT",
-  "challenge": "10",
-  "account": "10",
-  "trader": "GAPXOOGEHOXGPZQNOUANIYS3TAMU7MH3MAJPYNJE4JQOWXSU6DNKJ567",
+  "program": "CDTULPW5XOBT62MB2C4UQJKLVOKE2XTUNNBXC62J26VYV7LWXX3KNDI3",
+  "challenge": "14",
+  "account": "14",
+  "trader": "GBBSD7X2MDAPMME3GYEK3WJXFFO4XR24WQR7VPFRXET65DWADWE6N76M",
   "verified": "verifyAccount: 2 fills, 0 problems, 0 unverified",
   "attempts": [
     {
@@ -13,24 +13,24 @@
       "allowed": true,
       "who": "The trader",
       "tried": "placed a market order",
-      "outcome": "placed in the ledger closed at 2026-12-15T15:45:33Z, when the newest price was the 2026-12-15T15:45:30Z tick; it was active only from the next tick, 2026-12-15T15:45:40Z, and filled at that tick's price (entry = tick price)",
-      "tx": "f56312b6465b11ec0bf80e1c667c026192b0f7309b1a31f5b2bd52d9b7197da3"
+      "outcome": "placed in the ledger closed at 2026-12-16T11:06:49Z, when the newest price was the 2026-12-16T11:06:40Z tick; it was active only from the next tick, 2026-12-16T11:06:50Z, and filled at that tick's price (entry = tick price)",
+      "tx": "6e34a3c3be48dc5b4fef6c1cf9f7f9897a8449686e7708a1edbfb9619590939d"
     },
     {
       "id": "stranger-advance",
       "allowed": true,
       "who": "A stranger",
       "tried": "advanced the trader's account",
-      "outcome": "succeeded: 1 tick(s) processed, cursor 2026-12-15T15:46:00Z; anyone may advance, and the outcome is the same whoever does (path_independence)",
-      "tx": "1913146ce82839b02cd2bf379f07c55c248e7673d423eddc396a226a23e0b11d"
+      "outcome": "succeeded: 1 tick(s) processed, cursor 2026-12-16T11:07:10Z; anyone may advance, and the outcome is the same whoever does (path_independence)",
+      "tx": "7aafa3b7c83f1910ca520f8d61847cff731443b2b20080bdab34e8184a64c573"
     },
     {
       "id": "delegate-set",
       "allowed": true,
       "who": "The trader",
-      "tried": "gave an agent's key access until ledger 6267183 (about 3 hours)",
+      "tried": "gave an agent's key access until ledger 6281117 (about 3 hours)",
       "outcome": "succeeded",
-      "tx": "b9172faa7f6779e010d4bfc8bc9f843d71e11487991448ee304467b6c83af751"
+      "tx": "bad4b46c69f254b934aaa261e125acdfc8561610fd397da7d8ee3ceb7b74ac7b"
     },
     {
       "id": "delegate-order",
@@ -38,7 +38,7 @@
       "who": "The agent's key",
       "tried": "placed a limit order on the trader's account",
       "outcome": "succeeded (order 3)",
-      "tx": "fc5100e461e02c2a89f806fb5ad9d842a2d7135ef233877f6ef47679eda3b328"
+      "tx": "5400c09a433a4f0015e758dfed4fdbdd7187484168cb51d5060088384162caf0"
     },
     {
       "id": "stranger-cancel",
@@ -46,7 +46,7 @@
       "who": "A stranger",
       "tried": "tried to cancel the trader's order",
       "outcome": "refused on chain: Error(Contract, #3), the venue's NotOwner",
-      "tx": "707871b60a299cdef5f8d83e3820785325c674ad31a6d116ad91c35b64640a5a"
+      "tx": "37629b194e4b4ed099e558842c2352ffc8b4763969a0b8da4267b8ab0247bd64"
     },
     {
       "id": "delegate-takeover",
@@ -54,15 +54,15 @@
       "who": "The agent's key",
       "tried": "tried to extend its own access by calling set_delegate in the trader's name",
       "outcome": "refused on chain: Error(Auth, InvalidAction), the trader's signature is missing",
-      "tx": "5b47d830bbf51eb1352ef1c72c6990a3a273742fe8338ed31167f6f1e51d0562"
+      "tx": "d10d9e6393e4012a00184636d5d5d65db42b48ebab5af370057e35f07adc5b12"
     },
     {
       "id": "admin-reserved",
       "allowed": false,
       "who": "The program's admin",
-      "tried": "tried to withdraw 1 XLM more than the vault's free funds (61992 XLM free, 40 XLM reserved for payouts)",
+      "tried": "tried to withdraw 1 USDC more than the vault's free funds (461412.3294374 USDC free, 24 USDC reserved for payouts)",
       "outcome": "refused on chain: Error(Contract, #6), prop_challenge's InsufficientFree",
-      "tx": "5b865d0eb694a78d50720bdb8f931ed7ef979f8219f3435ac227aa39301e5298"
+      "tx": "89eb6f84c6c199c54a239271a38083a7e9133caec5d1a1b6e0d23aefa407b30c"
     }
   ]
 }
