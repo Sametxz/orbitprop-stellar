@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # A branch that changes the contracts is tried on a local network before it
+    # reaches main. Only runs for main may be deployed (scripts/lib/ci.mjs).
+    branches: [main, "feat/**"]
   pull_request:
 
 # Every action is pinned to a commit and every downloaded tool is checked
@@ -40,6 +42,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --locked --workspace
+      - name: the accounts that test the SDK's own check are up to date
+        run: cargo run --locked -q -p orbit-core --example accounts -- 40 | diff - packages/sdk/test/accounts.jsonl
       - name: orbit-core builds for wasm32v1-none
         run: cargo build --locked -p orbit-core --target wasm32v1-none --release
       # soroban-sdk 30 only builds contracts through stellar-cli.
@@ -116,7 +120,7 @@ jobs:
   attest:
     name: Build provenance
     needs: rust
-    if: github.event_name == 'push' && github.event.repository.visibility == 'public'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
