@@ -220,8 +220,9 @@ function BuiltBy({ deployment }: { deployment: Deployment }) {
   if (!build) return <p className="soft">This code was built on the deployer’s machine, not by CI.</p>;
   return (
     <p className="soft">
-      {all ? "All contracts were built" : both ? "The challenge program and the price adapter were built" : "The challenge program was built"} by <a href={build.url}>CI run {build.ciRun}</a> from commit{" "}
-      <span className="mono">{build.commit.slice(0, 7)}</span>, which recorded {all || both ? "their hashes" : "its hash"}.
+      {all ? "All contracts are" : both ? "The challenge program and the price adapter are" : "The challenge program is"} the code that{" "}
+      <a href={build.url}>CI run {build.ciRun}</a> built from commit <span className="mono">{build.commit.slice(0, 7)}</span>: it recorded the same{" "}
+      {all || both ? "hashes" : "hash"}.
       {!all && " The other contracts were built on the deployer’s machine."}
     </p>
   );

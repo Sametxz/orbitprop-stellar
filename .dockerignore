@@ -3,7 +3,6 @@
 **/.turbo
 **/dist
 target
-legacy
 planning
 .orbit
 .claude

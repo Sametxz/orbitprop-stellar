@@ -98,9 +98,9 @@ hash on chain against this file and against the build.
 | `reflector_adapter` | [`CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH`](https://stellar.expert/explorer/testnet/contract/CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH) | Archive of Reflector's BTC, ETH, SOL and XLM prices for the 10K to 100K plans | `5c617bec971c…` |
 | `demo_oracle` | [`CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA`](https://stellar.expert/explorer/testnet/contract/CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA) | Sealed synthetic series for Sprint | `419981b2b598…` |
 
-`prop_challenge` and `reflector_adapter` were built by [CI run 49777668198](https://github.com/Sametxz/orbitprop-stellar/actions/runs/49777668198)
-(commit 0828c38), and `venue` has the same hash as that run's build. The
-deployed `demo_oracle` is older: commit 5121367 later replaced its
+`venue`, `prop_challenge` and `reflector_adapter` have the hashes that [CI run 49795940741](https://github.com/Sametxz/orbitprop-stellar/actions/runs/49795940741)
+recorded when it built commit d06f5a7. The
+deployed `demo_oracle` is older: commit 3a34b09 later replaced its
 `unwrap()` calls with error codes (no change in behaviour), so a build of
 the current source does not match it.
 
@@ -301,7 +301,8 @@ pnpm keeper         # the keeper (local when deployments/local.json exists, else
 pnpm --filter @orbitprop/web dev   # web app on http://localhost:3100
 ```
 
-The v1 design is kept for history in `legacy/`.
+An earlier design (documents only, no code) was removed from the repository
+and its history.
 
 ## License
 

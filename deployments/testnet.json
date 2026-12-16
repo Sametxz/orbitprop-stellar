@@ -15,9 +15,9 @@
       "wasmSha256": "5c617bec971c30356e232cf9adabebf657474c864284ce50bd176013c2a7ca42",
       "source": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
       "build": {
-        "ciRun": 49777668198,
-        "commit": "0828c38aa366d1be4a2d25ce713d543f2dc53e49",
-        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49777668198"
+        "ciRun": 49795940741,
+        "commit": "d06f5a7f9eba4296520d265b7909e7787b855284",
+        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49795940741"
       },
       "replaces": [
         "CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY"
@@ -43,9 +43,9 @@
         "100k": 4
       },
       "build": {
-        "ciRun": 49777668198,
-        "commit": "0828c38aa366d1be4a2d25ce713d543f2dc53e49",
-        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49777668198"
+        "ciRun": 49795940741,
+        "commit": "d06f5a7f9eba4296520d265b7909e7787b855284",
+        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49795940741"
       },
       "replaces": [
         "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT",

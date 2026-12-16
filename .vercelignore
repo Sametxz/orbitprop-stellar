@@ -4,7 +4,6 @@ planning
 .claude
 .git
 target
-legacy
 **/node_modules
 **/.next
 **/.turbo
