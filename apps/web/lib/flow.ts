@@ -50,8 +50,8 @@ export interface Flow {
   /** Why it was refused, or what came of it, in words. */
   text?: string;
   hash?: string;
-  /** When it was over, in ms. */
-  endedAt?: number;
+  /** When it got to this phase, in ms. */
+  since: number;
 }
 
 export const isOver = (f: Flow) => f.phase === "filled" || f.phase === "done" || f.phase === "rejected" || f.phase === "resting";
@@ -71,7 +71,7 @@ export const isFor = (f: Flow, ask: Ask): boolean =>
 export interface Reading {
   /** The account computed up to the last final price. */
   state: Pick<AccountState, "cursor" | "orders" | "positions" | "status">;
-  /** Its fills, with those no transaction has written yet. */
+  /** Its fills, with those no transaction has written yet; left out while they are older than `state`. */
   history?: Pick<AccountHistory, "fills" | "trades" | "unfilled">;
   /** Words for why an entry did not fill. */
   why: (reason: string) => string;
@@ -81,7 +81,7 @@ export interface Reading {
 export function follow(f: Flow, r: Reading): Flow {
   // A close shows its price as soon as the fill is read.
   if (f.phase === "filled" && f.price === undefined) return withResult(f, r);
-  if (f.phase !== "waiting") return f;
+  if (f.phase !== "waiting" && f.phase !== "resting") return f;
   switch (f.ask.kind) {
     case "open":
       return followOpen(f, f.ask, r);
@@ -92,8 +92,11 @@ export function follow(f: Flow, r: Reading): Flow {
     }
     case "cancel": {
       const { order } = f.ask;
-      if (r.state.orders.some((o) => o.id === order)) return f;
-      const filled = r.state.positions.some((p) => p.id === order) || r.history?.fills.some((x) => x.order === order);
+      const there = r.state.orders.find((o) => o.id === order);
+      if (there) return f.from === undefined && there.cancel_from !== U64_MAX ? { ...f, from: there.cancel_from } : f;
+      // Gone: whether it filled first is known once the fills are read.
+      if (!r.history) return f;
+      const filled = r.state.positions.some((p) => p.id === order) || r.history.fills.some((x) => x.order === order);
       return filled
         ? { ...f, phase: "rejected", text: "It filled before the cancel counted." }
         : { ...f, phase: "done", text: "Cancelled." };
@@ -113,7 +116,8 @@ function followOpen(f: Flow, ask: Entry, r: Reading): Flow {
   if (entry) return { ...g, phase: "filled", price: entry.price };
   const missed = r.history?.unfilled.find((u) => u.order === order);
   if (missed) return { ...g, phase: "rejected", text: r.why(missed.reason) };
-  if (r.state.orders.some((o) => o.id === order)) return ask.type === "market" ? g : { ...g, phase: "resting" };
+  if (r.state.orders.some((o) => o.id === order)) return ask.type === "market" || g.phase === "resting" ? g : { ...g, phase: "resting" };
+  if (g.phase === "resting" && r.history) return { ...g, phase: "done", text: "Cancelled." };
   if (r.state.status === Status.Halted) return { ...g, phase: "rejected", text: "The challenge ended before it could fill." };
   return g;
 }
@@ -141,10 +145,34 @@ function withResult(f: Flow, r: Reading): Flow {
   return { ...f, price: trade.exit, net: trade.realized - trade.fees, text };
 }
 
-const REASON = { "stop-loss": "Its stop loss came first.", "take-profit": "Its take profit came first.", halt: "The challenge ended and closed it." };
+export const REASON = { "stop-loss": "Its stop loss came first.", "take-profit": "Its take profit came first.", halt: "The challenge ended and closed it." };
 
-/** Positions and entries with nothing in between: an order that ends at the next price does not count as waiting. */
-export const live = (orders: OrderData[]) => orders.filter((o) => o.cancel_from === U64_MAX);
+/**
+ * Fills and refusals in `history` that none of `flows` accounts for: a stop
+ * loss that was hit, an order from before this page was opened or from the
+ * account's other key. `seen` holds the keys already told.
+ */
+export function unasked(
+  flows: readonly Flow[],
+  history: Pick<AccountHistory, "fills" | "unfilled" | "trades">,
+  seen: Set<string>,
+): Array<{ key: string; fill?: AccountHistory["fills"][number]; trade?: AccountHistory["trades"][number]; missed?: AccountHistory["unfilled"][number] }> {
+  const out = [];
+  for (const fill of history.fills) {
+    const key = `${fill.position}:${fill.closing}`;
+    if (seen.has(key)) continue;
+    const told = flows.some((f) => (fill.closing ? f.ask.kind === "close" && f.ask.position === fill.position : f.ask.kind === "open" && f.order === fill.position));
+    if (!told) out.push({ key, fill, trade: fill.closing ? history.trades.find((t) => t.position === fill.position) : undefined });
+    seen.add(key);
+  }
+  for (const missed of history.unfilled) {
+    const key = `no:${missed.order ?? missed.at}`;
+    if (seen.has(key)) continue;
+    if (!flows.some((f) => f.ask.kind === "open" && f.order !== undefined && f.order === missed.order)) out.push({ key, missed });
+    seen.add(key);
+  }
+  return out;
+}
 
 /** Seconds until the price at `from` is final, at chain time `now`. */
 export const secondsLeft = (from: bigint, lag: bigint, now: number) => Math.max(0, Math.ceil(Number(from + lag) - now));

@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { candles, frameName, frames, span, type Span } from "@/lib/candles";
 import { assetLabel, clock, price } from "@/lib/format";
 import { PriceChart, type ChartKind, type FillMark, type Level } from "./PriceChart";
-import type { AccountSetup } from "./useAccount";
+import { minutes, useClock } from "./Status";
+import { signedPercent } from "./Strip";
+import type { Account, AccountSetup } from "./useAccount";
 import type { Prices } from "./usePrices";
 
 interface Look {
@@ -49,65 +51,71 @@ export const windowOf = (resolution: bigint) => (resolution < 60n ? 3_600 : 86_4
 /** "24 h", or less when the prices do not go back that far. */
 const windowName = (s: Span, want: number) => (s.secs >= want * 0.95 ? `${want / 3_600} h` : s.secs >= 3_600 ? `${Math.floor(s.secs / 3_600)} h` : `${Math.floor(s.secs / 60)} min`);
 
-/** The market on screen: which one, its price, its recent range, and its chart. */
-export function Market(props: {
-  setup: AccountSetup;
-  market: number;
-  onMarket: (i: number) => void;
-  prices: Prices;
-  look: ReturnType<typeof useLook>;
-  levels: Level[];
-  fills: FillMark[];
-  /** Chain time of the last reading, when the reader can order. */
-  asOf?: bigint;
-}) {
-  const { setup, market, prices, look } = props;
+/** The markets, and the price of the one on screen with its recent range. */
+export function Quote({ setup, market, onMarket, prices }: { setup: AccountSetup; market: number; onMarket: (i: number) => void; prices: Prices }) {
   const { info, decimals } = setup;
   const { ticks } = prices;
   const last = ticks.at(-1);
   const want = windowOf(info.resolution);
   const recent = useMemo(() => span(ticks, want), [ticks, want]);
-  const list = useMemo(() => candles(ticks, look.size), [ticks, look.size]);
   const px = (v: bigint) => price(v, decimals);
   const over = recent && windowName(recent, want);
   return (
-    <div className="market">
-      <div className="quote">
-        <fieldset>
-          <legend className="sr">Market</legend>
-          <div className="seg">
-            {info.markets.map((m, i) => (
-              <label key={i}>
-                <input type="radio" name="market" checked={market === i} onChange={() => props.onMarket(i)} />
-                <span>{assetLabel(m.asset)}</span>
-              </label>
-            ))}
+    <div className="quote">
+      <fieldset>
+        <legend className="sr">Market</legend>
+        <div className="seg">
+          {info.markets.map((m, i) => (
+            <label key={i}>
+              <input type="radio" name="market" checked={market === i} onChange={() => onMarket(i)} />
+              <span>{assetLabel(m.asset)}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <p className="last">
+        <b>{last ? px(last.price) : "–"}</b>
+        <span className="soft">{last ? clock(last.tick) : (prices.error ?? "reading prices…")}</span>
+      </p>
+      {recent && (
+        <dl className="range">
+          <div>
+            <dt>Change, {over}</dt>
+            <dd className={recent.change < 0 ? "down" : "up"}>{signedPercent(recent.change)}</dd>
           </div>
-        </fieldset>
-        <p className="last">
-          <b>{last ? px(last.price) : "–"}</b>
-          <span className="soft">{last ? clock(last.tick) : (prices.error ?? "reading prices…")}</span>
-        </p>
-        {recent && (
-          <dl className="range">
-            <div>
-              <dt>Change, {over}</dt>
-              <dd className={recent.change < 0 ? "down" : "up"}>
-                {recent.change > 0 ? "+" : ""}
-                {recent.change.toFixed(2)}%
-              </dd>
-            </div>
-            <div>
-              <dt>High, {over}</dt>
-              <dd>{px(recent.high)}</dd>
-            </div>
-            <div>
-              <dt>Low, {over}</dt>
-              <dd>{px(recent.low)}</dd>
-            </div>
-          </dl>
-        )}
-      </div>
+          <div>
+            <dt>High, {over}</dt>
+            <dd>{px(recent.high)}</dd>
+          </div>
+          <div>
+            <dt>Low, {over}</dt>
+            <dd>{px(recent.low)}</dd>
+          </div>
+        </dl>
+      )}
+    </div>
+  );
+}
+
+/** The chart of the market on screen, and how it is drawn. */
+export function Market(props: {
+  a: Account;
+  setup: AccountSetup;
+  market: number;
+  prices: Prices;
+  look: ReturnType<typeof useLook>;
+  levels: Level[];
+  fills: FillMark[];
+  /** The reader can order, so how long a fill takes matters. */
+  trading: boolean;
+  children?: ReactNode;
+}) {
+  const { a, setup, market, prices, look } = props;
+  const { info, decimals } = setup;
+  const { ticks } = prices;
+  const list = useMemo(() => candles(ticks, look.size), [ticks, look.size]);
+  return (
+    <div className="market">
       <div className="tools">
         <fieldset>
           <legend className="sr">Candle length</legend>
@@ -137,8 +145,9 @@ export function Market(props: {
             <span title="Exponential averages of the last 20 and 50 closes">EMA</span>
           </label>
         </div>
-        {props.asOf !== undefined && last && <NextFill resolution={info.resolution} lag={info.finality_lag} asOf={props.asOf} />}
+        {props.trading && ticks.length > 0 && <NextFill a={a} resolution={info.resolution} lag={info.finality_lag} />}
       </div>
+      {props.children}
       <PriceChart
         name={assetLabel(info.markets[market]!.asset)}
         market={market}
@@ -156,24 +165,12 @@ export function Market(props: {
 }
 
 /** How long a market order placed now takes: to the next tick, plus the wait until its price is final. */
-function NextFill({ resolution, lag, asOf }: { resolution: bigint; lag: bigint; asOf: bigint }) {
-  const [now, setNow] = useState(Number(asOf));
-  useEffect(() => {
-    // Chain time now: the last reading, plus what this clock says has passed since.
-    const at = Date.now();
-    const tick = () => setNow(Number(asOf) + Math.floor((Date.now() - at) / 1000));
-    tick();
-    const t = setInterval(tick, 1000);
-    return () => clearInterval(t);
-  }, [asOf]);
+function NextFill({ a, resolution, lag }: { a: Account; resolution: bigint; lag: bigint }) {
+  const now = Math.floor(useClock(a));
   const res = Number(resolution);
-  const left = (Math.floor(now / res) + 1) * res + Number(lag) - now;
   return (
     <p className="soft next">
-      An order now fills in{" "}
-      <b>
-        {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-      </b>
+      An order now fills in <b>{minutes((Math.floor(now / res) + 1) * res + Number(lag) - now)}</b>
     </p>
   );
 }

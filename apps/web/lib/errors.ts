@@ -34,6 +34,14 @@ const TEXT: Record<string, string> = {
   "wallet:WrongSignature": "The wallet signed with another account or for another network. Check both in the wallet and try again.",
 };
 
+/** Why an entry was cancelled or refused without a fill, as a sentence. */
+export const whyUnfilled = (reason: string): string =>
+  reason === "margin"
+    ? "Not enough free margin, or no free position, at the price it would have filled at."
+    : reason === "no-price"
+      ? "No price arrived in time."
+      : errorText(new OrbitError("venue", reason));
+
 export function errorText(e: unknown): string {
   if (e instanceof TxPendingError) {
     return `Sent, but not confirmed yet (transaction ${e.hash.slice(0, 10)}…). It may still land, so wait before trying again.`;

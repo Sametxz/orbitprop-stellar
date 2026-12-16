@@ -1,14 +1,16 @@
-// The main journey in a real browser, against the local network: connect a
-// guest key, buy Sprint with XLM, open and close a position, write the result
-// on chain, find the trade in the history, replay the account on /verify.
-// Then pass phase 1 and go on with phase 2's new account. It knows what to
-// buy because the demo series is public (see scripts/showcase.mjs).
-// ORBIT_E2E_FULL=1 also passes phase 2 and claims a payout (about 10 minutes
-// more).
+// The main journey in a real browser: connect a guest key, buy Sprint with
+// XLM, check that the desk fits one screen, open a position and see it fill
+// within 20 seconds, close it and see at once that it is under way, find the
+// trade in the history, replay the account on /verify. Then pass phase 1 and
+// go on with phase 2's new account. It knows what to buy because the demo
+// series is public (see scripts/showcase.mjs). ORBIT_E2E_FULL=1 also passes
+// phase 2 and claims a payout (about 10 minutes more).
 //
-// Run: pnpm --filter @orbitprop/web e2e (needs `pnpm deploy:local`, a built
-// app, and Chrome, or Edge on Windows; ORBIT_E2E_BROWSER picks another
-// channel). It starts its own server on port 3105. No keeper is needed.
+// Run, with a built app, and Chrome, or Edge on Windows (ORBIT_E2E_BROWSER
+// picks another channel):
+//   pnpm --filter @orbitprop/web e2e          the local network, after `pnpm deploy:local`
+//   pnpm --filter @orbitprop/web e2e:testnet  testnet, with no Docker
+// It starts its own server on port 3105. No keeper is needed.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -19,6 +21,7 @@ import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { ASSETS, RESOLUTION, pingPong, syntheticSeries } from "../../../../scripts/lib/series.mjs";
 import { bestWindow } from "../../../../scripts/lib/windows.mjs";
 
+const NETWORK = process.argv[2] ?? "local";
 const PORT = 3105;
 const SITE = `http://localhost:${PORT}`;
 const app = new URL("../../", import.meta.url);
@@ -30,7 +33,7 @@ const log = (text: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed
 
 const server = spawn(process.execPath, [next, "start", "--port", String(PORT)], {
   cwd: app,
-  env: { ...process.env, ORBIT_NETWORK: "local" },
+  env: { ...process.env, ORBIT_NETWORK: NETWORK },
   stdio: ["ignore", "ignore", "inherit"],
 });
 
@@ -47,7 +50,7 @@ async function ready() {
   throw new Error("the web server did not answer within a minute");
 }
 
-const network = loadNetwork("local");
+const network = loadNetwork(NETWORK);
 const deployment = loadDeployment(network);
 const program = new PropChallenge(network, deployment.contracts.prop_challenge.id);
 const venue = new Venue(network, deployment.contracts.venue.id);
@@ -82,8 +85,8 @@ async function tradeTo(page: Page, challenge: bigint, target: number) {
     assert.ok(w, "the series offers a trade");
     const { symbol } = w.market;
     await page.getByRole("radio", { name: symbol, exact: true }).check();
-    await page.getByLabel(`Size, ${symbol} exposure`).fill(String(SIZE));
     await page.getByRole("radio", { name: w.side === "long" ? "Long" : "Short", exact: true }).check();
+    await page.getByLabel("Size, USD").fill(String(SIZE));
     await beforeTick(w.entry);
     await page.getByRole("button", { name: `${w.side === "long" ? "Buy" : "Sell"} ${symbol}`, exact: true }).click();
     await page.getByRole("radio", { name: /^Positions/ }).check();
@@ -107,7 +110,7 @@ async function moveOn(page: Page, challenge: bigint, button: string, stage: Stag
   assert.notEqual(after.account, before.account);
   const now = await venue.summary(after.account);
   assert.equal(now.balance, 1_000n * 10_000_000n, "the new account is back at the start");
-  await page.locator(".desk-head .figure", { hasText: "Balance" }).getByText("1,000", { exact: true }).waitFor();
+  await page.locator(".strip .cell", { hasText: "Balance" }).getByText("1,000", { exact: true }).waitFor();
   await page.locator(`a[href="/verify?account=${after.account}"]`).waitFor();
   await page.locator(`a[href="/verify?account=${before.account}"]`).waitFor();
   log(`${title.toLowerCase()} runs on a new account, ${after.account}`);
@@ -147,10 +150,37 @@ async function chart(page: Page) {
   log("the chart shows every candle length, and its stop loss line can be dragged");
 }
 
+/** The chart, the order form and the positions on one screen, the messages off the chart, the contracts on the page. */
+async function layout(page: Page) {
+  const size = page.viewportSize()!;
+  const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator(".legend").waitFor();
+  for (const part of [".strip", ".price-chart", ".ticket button[type=submit]", ".books"]) {
+    const b = await box(part);
+    assert.ok(b.y >= 0 && b.y + b.height <= size.height + 1, `${part} is on the first screen: ${b.y} + ${b.height} of ${size.height}`);
+  }
+  await page.getByRole("heading", { name: "Contracts on Stellar" }).waitFor();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("radio", { name: "Trade", exact: true }).check();
+  const buy = await box(".ticket button[type=submit]");
+  assert.ok(buy.y + buy.height <= 844, "on a phone the order button is in view without scrolling");
+  const wide = await page.evaluate(() =>
+    document.documentElement.scrollWidth <= innerWidth ? [] : [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > innerWidth).map((e) => `${e.tagName}.${e.className}`),
+  );
+  assert.deepEqual(wide, [], "nothing is wider than a phone");
+  await page.getByRole("radio", { name: "Chart", exact: true }).check();
+  await page.locator(".price-chart").waitFor();
+  assert.equal(await page.locator(".ticket").isVisible(), false);
+  await page.setViewportSize(size);
+  log("the desk fits one screen, and a phone shows one part of it at a time");
+}
+
 async function journey() {
   const browser = await chromium.launch({ channel });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(60_000);
     const faults: string[] = [];
     page.on("pageerror", (e) => faults.push(e.message));
@@ -172,14 +202,24 @@ async function journey() {
     const account = new URL(page.url()).pathname;
     log(`bought Sprint with XLM: ${account}`);
 
-    const messages = page.locator(".messages");
+    const toasts = page.locator(".toasts");
+    await layout(page);
     await chart(page);
-    await page.getByLabel(/^Size, BTC exposure$/).fill("1000");
+    await page.getByLabel("Size, USD").fill("1000");
+    const status = page.locator(".ticket .status");
     await page.getByRole("button", { name: "Buy BTC", exact: true }).click();
-    await messages.getByText(/Order #\d+ placed/).waitFor();
+    const placed = Date.now();
+    await status.getByText("Submitting…").waitFor({ timeout: 1_000 });
+    await status.getByText(/Waiting for the \d\d:\d\d:\d\d price/).waitFor({ timeout: 20_000 });
+    const toast = (await toasts.locator(".toast").first().boundingBox())!;
+    const top = (await page.locator(".market").boundingBox())!.y;
+    assert.ok(toast.y + toast.height <= top, "the message does not cover the chart");
+    await status.getByText(/Filled at [\d,.]+/).waitFor({ timeout: 20_000 });
+    const took = (Date.now() - placed) / 1000;
+    assert.ok(took < 20, `the order filled ${took} s after the click`);
     const close = page.getByRole("button", { name: "Close", exact: true });
-    await close.waitFor();
-    log("a market order opened a BTC long");
+    await close.waitFor({ timeout: 1_000 });
+    log(`a market order opened a BTC long ${took.toFixed(1)} s after the click`);
 
     await page.getByRole("button", { name: "Set exits", exact: true }).click();
     await page.getByRole("button", { name: "Place a stop loss on the chart" }).last().click();
@@ -187,28 +227,32 @@ async function journey() {
     assert.ok(Number(await exit.inputValue()) > 0);
     await exit.fill("1"); // far away: it must not close the position here
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("cell", { name: "1.000", exact: true }).waitFor();
+    await page.getByRole("cell", { name: "1.000", exact: true }).waitFor({ timeout: 30_000 });
     log("the position has a stop loss");
 
     await close.click();
-    await messages.getByText(/It closes at the|queued/).waitFor();
-    await page.getByText("No open position").waitFor();
-    log("the position closed");
+    const closing = Date.now();
+    const pending = page.locator(".acts button[aria-busy=true]");
+    await pending.waitFor({ timeout: 500 });
+    assert.ok(await pending.isDisabled(), "the button cannot be pressed twice");
+    await page.getByText("No open position").waitFor({ timeout: 30_000 });
+    log(`the position closed ${((Date.now() - closing) / 1000).toFixed(1)} s after the click, and showed at once that it would`);
 
     await page.getByRole("radio", { name: "History" }).check();
-    const trade = page.getByRole("row", { name: /BTC long/ });
-    const write = page.getByRole("button", { name: "Write it now" });
-    await trade.or(write).first().waitFor();
-    if (await write.isVisible()) await write.click();
-    await trade.waitFor();
-    log("the trade is in the history, read from events");
+    await page.getByRole("row", { name: /BTC long/ }).waitFor({ timeout: 10_000 });
+    assert.equal(await page.getByRole("button", { name: /write it now/i }).count(), 0);
+    log("the trade is in the history, whether or not it is written on chain yet");
+    await page.getByRole("radio", { name: "Equity" }).check();
+    await page.getByRole("img", { name: /^Equity from/ }).waitFor();
+    log("the equity curve is drawn");
+    await toasts.locator(".toast").first().waitFor({ state: "detached", timeout: 15_000 });
 
     await page.getByRole("button", { name: "Let an AI agent trade this account" }).click();
     await page.getByRole("button", { name: "Make a new key for it" }).click();
     await page.getByRole("button", { name: "Give it access" }).click();
     await page.getByRole("button", { name: "I have saved its key" }).click();
     await page.getByRole("button", { name: "Remove its access" }).click();
-    await messages.getByText("Only you can trade this account now.").waitFor();
+    await toasts.getByText("Only you can trade this account now.").waitFor();
     await page.getByRole("button", { name: "Let an AI agent trade this account" }).waitFor();
     log("an agent's key got access and lost it again");
 
@@ -230,7 +274,7 @@ async function journey() {
         timeout: 400_000,
       });
       await claim.click();
-      await page.getByText("Paid so far").waitFor();
+      await page.getByText("paid so far").waitFor();
       while ((await program.challenge(id)).paid === 0n) await new Promise((r) => setTimeout(r, 1000));
       assert.equal((await program.challenge(id)).paid, 8n * 10_000_000n, "the maximum reward is paid");
       await page.goto(`${SITE}/certificate/${id}`);

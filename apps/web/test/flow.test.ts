@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Side, Status, U64_MAX } from "@orbitprop/sdk";
-import { follow, isFor, isSending, secondsLeft, type Flow, type Reading } from "../lib/flow.ts";
+import { follow, isFor, isSending, secondsLeft, unasked, type Flow, type Reading } from "../lib/flow.ts";
 
 const buy = { kind: "open", type: "market", market: 0, side: Side.Long, notional: 1_000n } as const;
-const flow = (x: Partial<Flow> = {}): Flow => ({ id: 1, ask: buy, title: "Buy BTC", phase: "waiting", nextId: 5, order: 5, from: 100n, ...x });
+const flow = (x: Partial<Flow> = {}): Flow => ({ id: 1, ask: buy, title: "Buy BTC", phase: "waiting", nextId: 5, order: 5, from: 100n, since: 0, ...x });
 const open = (id: number, entry = 50n) => ({ id, market: 0, side: Side.Long, notional: 1_000n, entry }) as never;
 const order = (id: number, tag = "Open", cancel_from = U64_MAX) =>
   ({ id, active_from: 100n, cancel_from, req: { tag, values: [{ market: 0, side: Side.Long, notional: 1_000n, price: 40n }] } }) as never;
@@ -39,6 +39,15 @@ test("a limit order rests once it is on the book", () => {
   assert.equal(follow(f, read({ orders: [order(5, "Limit")] })).phase, "resting");
 });
 
+test("a resting order is followed until it fills or is cancelled", () => {
+  const f = flow({ ask: { ...buy, type: "limit" }, phase: "resting" });
+  assert.equal(follow(f, read({ orders: [order(5, "Limit")] })), f);
+  assert.deepEqual([follow(f, read({ positions: [open(5, 40n)] })).phase, follow(f, read({ positions: [open(5, 40n)] })).price], ["filled", 40n]);
+  assert.deepEqual([follow(f, read()).phase, follow(f, read()).text], ["done", "Cancelled."]);
+  // The fills are not read yet: it may have filled.
+  assert.equal(follow(f, { ...read(), history: undefined }), f);
+});
+
 test("a queued order is found by what it asks for, not among older ones", () => {
   const f = flow({ order: undefined });
   assert.equal(follow(f, read({ positions: [open(4)] })).phase, "waiting");
@@ -61,6 +70,8 @@ test("a close is over when the position is gone, and gets its price and result w
 test("a cancel counts from its price on, and says when the order filled first", () => {
   const f = flow({ ask: { kind: "cancel", order: 5 } });
   assert.equal(follow(f, read({ orders: [order(5, "Limit", 110n)] })), f);
+  assert.equal(follow({ ...f, from: undefined }, read({ orders: [order(5, "Limit", 110n)] })).from, 110n);
+  assert.equal(follow(f, { ...read(), history: undefined }), f);
   assert.equal(follow(f, read()).phase, "done");
   assert.equal(follow(f, read({ positions: [open(5)] })).phase, "rejected");
 });
@@ -77,4 +88,14 @@ test("only the row that was clicked is busy", () => {
 test("the countdown runs to the moment the price is final", () => {
   assert.equal(secondsLeft(100n, 5n, 98.2), 7);
   assert.equal(secondsLeft(100n, 5n, 200), 0);
+});
+
+test("a fill nobody on this page asked for is told once", () => {
+  const fill = (position: number, closing: boolean) => ({ order: position, position, closing, price: 1n }) as never;
+  const h = { fills: [fill(5, false), fill(6, false), fill(5, true)], trades: [{ position: 5, net: 1n } as never], unfilled: [{ order: 7, reason: "margin", at: 1n, txHash: "" }] };
+  const seen = new Set(["6:false"]);
+  const news = unasked([flow()], h, seen);
+  assert.deepEqual(news.map((n) => n.key), ["5:true", "no:7"]);
+  assert.ok(news[0]!.trade);
+  assert.deepEqual(unasked([flow()], h, seen), []);
 });

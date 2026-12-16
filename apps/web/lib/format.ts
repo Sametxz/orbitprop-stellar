@@ -28,6 +28,11 @@ export function priceDigits(v: bigint, decimals = 14): number {
   return v >= 100n * one ? 2 : v >= one ? 3 : 5;
 }
 
+/** A size in the asset itself: "0.0125". */
+export function units(notional: bigint, at: bigint, decimals = 14): string {
+  return (Number((notional * 10n ** BigInt(decimals)) / at) / 1e7).toLocaleString("en-US", { maximumSignificantDigits: 4 });
+}
+
 export function signed(v: bigint, dp = 2): string {
   const s = tokens(v, dp);
   return v > 0n && s !== "0" ? "+" + s : s;

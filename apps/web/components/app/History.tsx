@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { OrbitError, Side, accountHistory, balanceCurve, tradeStats, type AccountHistory, type Trade, type Unfilled } from "@orbitprop/sdk";
-import { errorText } from "@/lib/errors";
+import { Side, tradeStats, type AccountHistory, type Trade, type Unfilled } from "@orbitprop/sdk";
+import { whyUnfilled } from "@/lib/errors";
 import { assetLabel, dateTime, price, signed, tokens } from "@/lib/format";
 import { tone } from "./Positions";
 import { useSession } from "./Session";
@@ -16,33 +15,8 @@ const REASONS: Record<Trade["reason"], string> = {
   halt: "closed by the halt",
 };
 
-/** An account's fills and trades, from its events. `version` changes when there may be more. */
-export function useHistory(account: bigint | undefined, version: string): { h?: AccountHistory; error?: string } {
-  const { network, deployment } = useSession();
-  const [h, setH] = useState<AccountHistory>();
-  const [error, setError] = useState<string>();
-  useEffect(() => setH(undefined), [account]);
-  useEffect(() => {
-    if (account === undefined) return;
-    let on = true;
-    accountHistory(network, deployment, account).then(
-      (r) => {
-        if (!on) return;
-        setH(r);
-        setError(undefined);
-      },
-      (e) => on && setError(errorText(e)),
-    );
-    return () => {
-      on = false;
-    };
-  }, [network, deployment, account, version]);
-  return { h, error };
-}
-
-/** Closed trades, their statistics and the balance after each. */
+/** Closed trades and their statistics. */
 export function History({ h, error, setup }: { h?: AccountHistory; error?: string; setup: AccountSetup }) {
-  const { network } = useSession();
   if (error && !h) return <p className="note bad">{error}</p>;
   if (!h) return <p className="soft nothing">Reading the account’s events…</p>;
   const partial = !h.complete && (
@@ -75,7 +49,6 @@ export function History({ h, error, setup }: { h?: AccountHistory; error?: strin
           {signed(s.best)} / {signed(s.worst)}
         </Figure>
       </dl>
-      {h.complete && <Balance start={setup.info.limits.start} h={h} />}
       <div className="scroll">
         <table className="list book">
           <thead>
@@ -114,7 +87,7 @@ export function History({ h, error, setup }: { h?: AccountHistory; error?: strin
                     <span>{dateTime(t.closedAt)}</span>
                   </td>
                   <td>
-                    <TxLink network={network} hash={t.txHash} />
+                    <Written hash={t.txHash} />
                   </td>
                 </tr>
               );
@@ -130,7 +103,6 @@ export function History({ h, error, setup }: { h?: AccountHistory; error?: strin
 
 /** Entries that were cancelled without a fill, and why. */
 function UnfilledOrders({ h, setup }: { h: AccountHistory; setup: AccountSetup }) {
-  const { network } = useSession();
   const name = (u: Unfilled) => {
     if (u.req?.tag !== "Open" && u.req?.tag !== "Limit" && u.req?.tag !== "Stop") return u.order ? `Order #${u.order}` : "Queued request";
     const r = u.req.values[0];
@@ -143,12 +115,7 @@ function UnfilledOrders({ h, setup }: { h: AccountHistory; setup: AccountSetup }
         {[...h.unfilled].reverse().map((u, i) => (
           <li key={i}>
             <b>{name(u)}</b>{" "}
-            {u.reason === "margin"
-              ? "was cancelled: not enough free margin, or no free position, when it would have filled."
-              : u.reason === "no-price"
-                ? "was cancelled: no price arrived in time."
-                : `was refused. ${errorText(new OrbitError("venue", u.reason))}`}{" "}
-            <span className="soft">{dateTime(u.at)}</span> <TxLink network={network} hash={u.txHash} />
+            {whyUnfilled(u.reason)} <span className="soft">{dateTime(u.at)}</span> <Written hash={u.txHash} />
           </li>
         ))}
       </ul>
@@ -156,26 +123,8 @@ function UnfilledOrders({ h, setup }: { h: AccountHistory; setup: AccountSetup }
   );
 }
 
-/** Balance after each fill, as a step line from the starting balance. */
-function Balance({ start, h }: { start: bigint; h: AccountHistory }) {
-  const curve = balanceCurve(start, h.fills);
-  if (curve.length < 2) return null;
-  const values = [start, ...curve.map((p) => p.balance)];
-  const lo = values.reduce((a, b) => (b < a ? b : a));
-  const hi = values.reduce((a, b) => (b > a ? b : a));
-  const span = hi > lo ? hi - lo : 1n;
-  const y = (v: bigint) => Number(((hi - v) * 10_000n) / span) / 100;
-  const n = values.length; // the last level gets a step of its own
-  const x = (i: number) => ((i / n) * 100).toFixed(2);
-  const path = values.map((v, i) => (i === 0 ? `M0 ${y(v)}` : `H${x(i)}V${y(v)}`)).join("") + "H100";
-  return (
-    <figure className="curve" aria-label={`Balance after each fill: from ${tokens(start)} to ${tokens(values.at(-1)!)}, between ${tokens(lo)} and ${tokens(hi)}.`}>
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        <path className="base" d={`M0 ${y(start)}H100`} />
-        <path d={path} />
-      </svg>
-      <span className="small soft hi">{tokens(hi)}</span>
-      <span className="small soft lo">{tokens(lo)}</span>
-    </figure>
-  );
+/** The transaction that wrote a result. The result is final before that: its price already is. */
+function Written({ hash }: { hash: string }) {
+  const { network } = useSession();
+  return hash ? <TxLink network={network} hash={hash} /> : <span className="soft">being written on chain</span>;
 }

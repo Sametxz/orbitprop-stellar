@@ -5,6 +5,7 @@ import type { AutoscaleInfo, IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPl
 import { average, frameName, type Candle } from "@/lib/candles";
 import { clock, dateTime, price, priceDigits } from "@/lib/format";
 import { Extremes } from "./extremes";
+import { signedPercent } from "./Strip";
 
 export type ChartKind = "candles" | "line";
 
@@ -173,6 +174,22 @@ export function PriceChart(props: {
     };
   }, [kind, props.averages, size, decimals]);
 
+  // The figures in the corner keep their place: candles start below them.
+  const figures = last !== undefined;
+  useEffect(() => {
+    const el = box.current;
+    const legend = el?.parentElement?.querySelector(".legend");
+    if (!el || !legend || !built) return;
+    const fit = () => {
+      if (el.clientHeight) parts.current?.api.priceScale("right").applyOptions({ scaleMargins: { top: Math.min(0.4, (legend.clientHeight + 32) / el.clientHeight), bottom: 0.1 } });
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    watch.observe(legend);
+    return () => watch.disconnect();
+  }, [built, figures]);
+
   // New data: append to the candles there, so that a reader's view stays.
   const shown = useRef<{ key?: string; first?: number; last: number }>({ last: 0 });
   useEffect(() => {
@@ -318,8 +335,7 @@ function Legend({ name, size, c, list, decimals, averages }: { name: string; siz
         </span>
         <span>
           <i>
-            {change > 0 ? "+" : ""}
-            {change.toFixed(2)}%
+            {signedPercent(change)}
           </i>
         </span>
       </p>
