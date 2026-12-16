@@ -9,7 +9,7 @@ import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
 import * as programGen from "@orbitprop/contracts/prop-challenge";
 import { CancelReason, Side, type AccountInfo, type OrderReq } from "@orbitprop/contracts/venue";
 import { EventReader, isLastPage, type OrbitEvent } from "./events.js";
-import { clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
+import { challengePrograms, clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
 import { assetContract, paymentAsset } from "./payment.js";
 import { positionPnl } from "./pnl.js";
 import { readPlain } from "./tx.js";
@@ -245,6 +245,8 @@ export interface CheckedFill extends Fill {
 export interface AccountAudit {
   account: bigint;
   info: AccountInfo;
+  /** Opened by one of this deployment's challenge programs. Anyone may open accounts on the venue, on terms of their own. */
+  ours: boolean;
   /** The account's opening event was read, so every later event was too. */
   complete: boolean;
   fills: CheckedFill[];
@@ -385,9 +387,8 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
   if (!settled) unverified.push("the account kept changing while it was read; read it again for an exact balance check");
   const read = rangeReader(network, deployment, info.oracle);
   if (!read) unverified.push(`oracle ${info.oracle} is not one this deployment names; prices were not checked`);
-  if (info.manager !== deployment.contracts.prop_challenge.id) {
-    unverified.push(`opened by ${info.manager}, not by this deployment's prop_challenge`);
-  }
+  const ours = challengePrograms(deployment).includes(info.manager);
+  if (!ours) unverified.push(`opened by ${info.manager}, which is not a challenge program of this deployment`);
 
   const res = info.resolution;
   const placed = new Map<number, PlacedOrder>();
@@ -516,7 +517,7 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
   } else {
     unverified.push("the account opened before the oldest event the RPC keeps; the balance was not reconciled");
   }
-  return { account, info, complete, fills, expectedBalance, balance: stored.balance, problems, unverified };
+  return { account, info, ours, complete, fills, expectedBalance, balance: stored.balance, problems, unverified };
 }
 
 export interface ContractCheck {

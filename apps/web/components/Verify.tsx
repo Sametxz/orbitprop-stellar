@@ -289,6 +289,17 @@ function CheckAccount({ network, deployment }: { network: Network; deployment: D
 }
 
 function AuditView({ audit }: { audit: AccountAudit }) {
+  if (!audit.ours) {
+    return (
+      <div className="audit">
+        <p className="t3">Account {audit.account.toString()} is not an OrbitProp challenge.</p>
+        <p>
+          The venue is open to everyone: anyone can open accounts on it with rules and prices of their own. This one was opened by{" "}
+          <span className="mono wrap-any">{audit.info.manager}</span>, and nothing that happened on it says anything about our challenges.
+        </p>
+      </div>
+    );
+  }
   const ok = audit.problems.length === 0;
   const fills = `${audit.fills.length} ${audit.fills.length === 1 ? "fill" : "fills"}`;
   return (

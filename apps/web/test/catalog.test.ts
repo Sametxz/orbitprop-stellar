@@ -22,7 +22,13 @@ const entry = (name: string, start: bigint, oracle: string): ProductEntry =>
       ],
     },
   }) as unknown as ProductEntry;
-const deployment = { contracts: { demo_oracle: { id: "DEMO" } } } as unknown as Deployment;
+const deployment = {
+  contracts: {
+    demo_oracle: { id: "DEMO" },
+    reflector_adapter: { id: "REAL", replaces: ["BEFORE"] },
+    prop_challenge: { products: { demo_sprint: 0, "50k": 1, "10k": 2, e2e_halt: 3 } },
+  },
+} as unknown as Deployment;
 
 test("plans are ordered by size with the demo last, and test products are left out", () => {
   const plans = plansOf([entry("sprint", 1_000n, "DEMO"), entry("50K", 50_000n, "REAL"), entry("10K", 10_000n, "REAL"), entry("e2e_halt", 1_000n, "DEMO")], deployment);
@@ -36,6 +42,14 @@ test("plans are ordered by size with the demo last, and test products are left o
   );
   // 10,000 x 10% x 80%
   assert.equal(plans[0]!.cap, 800n * ONE);
+});
+
+test("a product the deployment does not name, or with a price source of somebody else's, is not sold here", () => {
+  const listed = (entries: ProductEntry[]) => plansOf(entries, deployment).map((p) => p.id);
+  const ours = [entry("sprint", 1_000n, "DEMO"), entry("50K", 50_000n, "REAL"), entry("10K", 10_000n, "BEFORE"), entry("e2e_halt", 1_000n, "DEMO")];
+  // Added to the contract later, under a name that is already for sale.
+  assert.deepEqual(listed([...ours, entry("10K", 10_000n, "REAL")]), [2, 1, 0]);
+  assert.deepEqual(listed([ours[0]!, entry("50K", 50_000n, "HOSTILE"), ours[2]!, ours[3]!]), [2, 0]);
 });
 
 test("terms are put in words", () => {

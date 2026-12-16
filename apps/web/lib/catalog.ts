@@ -1,4 +1,4 @@
-import { lifetimeCap, paymentAsset, type Deployment, type Product, type ProductEntry, type Vault } from "@orbitprop/sdk";
+import { lifetimeCap, paymentAsset, reflectorAdapters, type Deployment, type Product, type ProductEntry, type Vault } from "@orbitprop/sdk";
 import { assetLabel, duration } from "./format.ts";
 
 /** A challenge on sale, as the program's contract stores it. */
@@ -20,20 +20,28 @@ export interface Plan {
 /** Products only the test suite uses. */
 const INTERNAL = /^e2e/;
 
-/** The catalogue in display order: plans by account size, then the demo. */
+/**
+ * The catalogue in display order: plans by account size, then the demo. Only
+ * products this deployment names, and only while their prices come from one
+ * of its sources: whoever holds the contract's admin key can add others
+ * there, but not to this site.
+ */
 export function plansOf(entries: ProductEntry[], deployment: Deployment): Plan[] {
+  const { prop_challenge, demo_oracle } = deployment.contracts;
+  const named = new Set(Object.values(prop_challenge.products));
+  const sources = [demo_oracle?.id, ...reflectorAdapters(deployment)];
   return entries
     .map((e, id) => ({
       id,
       slug: e.product.name.toLowerCase(),
       name: displayName(e.product.name),
-      demo: e.product.oracle === deployment.contracts.demo_oracle?.id,
+      demo: e.product.oracle === demo_oracle?.id,
       active: e.active,
       sold: e.sold,
       product: e.product,
       cap: lifetimeCap(e.product),
     }))
-    .filter((p) => !INTERNAL.test(p.slug))
+    .filter((p) => named.has(p.id) && sources.includes(p.product.oracle) && !INTERNAL.test(p.slug))
     .sort((a, b) => Number(a.demo) - Number(b.demo) || (a.product.limits.start < b.product.limits.start ? -1 : 1));
 }
 
