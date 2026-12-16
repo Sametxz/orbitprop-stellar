@@ -142,7 +142,7 @@ async function chart(page: Page) {
   await page.getByRole("radio", { name: "Candles", exact: true }).check();
 
   await page.getByRole("button", { name: "Place a stop loss on the chart" }).click();
-  const field = page.locator(".ticket").getByLabel("Stop loss");
+  const field = page.locator(".ticket").getByLabel("Stop loss", { exact: true });
   const placed = Number(await field.inputValue());
   await page.waitForTimeout(500);
   // The pointer turns into a handle on the line.
@@ -195,7 +195,7 @@ async function layout(page: Page) {
 /** A limit order far from the market rests, and goes when it is cancelled. */
 async function rest(page: Page) {
   await page.getByRole("radio", { name: "Limit", exact: true }).check();
-  await page.getByLabel("Limit price").fill("1000");
+  await page.getByLabel("Limit price", { exact: true }).fill("1000");
   await page.getByLabel("Size, USD").fill("100");
   await page.getByRole("button", { name: "Buy BTC at limit", exact: true }).click();
   await page.locator(".ticket .status").getByText("Placed. It waits for its price.").waitFor();
@@ -287,7 +287,7 @@ async function journey() {
 
     await page.getByRole("button", { name: "Set exits", exact: true }).click();
     await page.getByRole("button", { name: "Place a stop loss on the chart" }).last().click();
-    const exit = page.locator(".brackets").getByLabel("Stop loss");
+    const exit = page.locator(".brackets").getByLabel("Stop loss", { exact: true });
     assert.ok(Number(await exit.inputValue()) > 0);
     await exit.fill("1"); // far away: it must not close the position here
     await page.getByRole("button", { name: "Save", exact: true }).click();
