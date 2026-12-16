@@ -29,6 +29,10 @@ challenge account as its delegate.
   withdraw or move funds; the venue enforces this, not the server.
 - Orders the agent left stay in force after its access is revoked, until the
   owner cancels them.
+- A limit, stop, stop loss or take profit on the wrong side of the last price
+  is refused before it is sent. The venue would take it, and a limit through
+  the market fills at its own bad price. The market can still move between the
+  check and the fill.
 - An agent can lose the challenge it trades. `ORBIT_AGENT_MAX_NOTIONAL` caps
   the size of one order; this server enforces it, not the contract.
 - Use a key made for the agent, never the owner's key.
