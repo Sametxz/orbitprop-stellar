@@ -39,8 +39,10 @@ export interface Track {
   challenge?: bigint;
   /** The challenge is recorded as failed (its reserve is back in the vault). */
   released: boolean;
-  /** Looked for this halted account's challenge in program state already. */
+  /** Looked for this account's challenge in program state already. */
   lookedUp: boolean;
+  /** When to look again after a failed lookup. Apart from `retryAt`: a lookup must never hold up an advance. */
+  lookUpAt: number;
   /** Chain time of the last advance we sent (unix seconds). */
   lastAdvance: number;
   /** Consecutive failed calls for this account, and when to try again. */
@@ -63,6 +65,7 @@ export function track(tracks: Tracks, account: bigint): Track {
       left: false,
       released: false,
       lookedUp: false,
+      lookUpAt: 0,
       lastAdvance: 0,
       failures: 0,
       retryAt: 0,
@@ -88,11 +91,7 @@ export function apply(tracks: Tracks, e: OrbitEvent): void {
     if (pe.name === "Joined" && pe.data.account !== undefined) {
       seedChallenge(tracks, pe.data.account, { account: pe.data.account, stage: Stage.Phase1 });
     } else if (pe.name === "PhaseAdvanced" && pe.data.account !== undefined) {
-      // The challenge moves to its new account; the old one is done with it.
-      for (const [id, o] of tracks) if (o.challenge === pe.data.challenge && id !== pe.data.account) leave(o);
-      const t = track(tracks, pe.data.account);
-      t.challenge = pe.data.challenge;
-      t.released = false;
+      moveTo(tracks, pe.data.challenge, pe.data.account);
     } else if (pe.name === "ChallengeFailed") {
       for (const t of tracks.values()) if (t.challenge === pe.data.challenge) t.released = true;
     }
@@ -154,6 +153,28 @@ function leave(t: Track): void {
 }
 
 /**
+ * The challenge runs on `account`; the ones before it are done with it. The
+ * venue numbers accounts upwards, so old news (an event the stored state
+ * already reflects) names a lower account than the one known, and only that
+ * lower one is left.
+ */
+function moveTo(tracks: Tracks, challenge: bigint, account: bigint): Track | undefined {
+  const t = track(tracks, account);
+  for (const [id, o] of tracks) {
+    if (o.challenge !== challenge || id === account) continue;
+    if (id > account) {
+      leave(t);
+      return undefined;
+    }
+    leave(o);
+  }
+  if (t.left) return undefined;
+  t.challenge = challenge;
+  t.released = false;
+  return t;
+}
+
+/**
  * Tie a challenge to its current account, from stored program state, and mark
  * the accounts it has passed. (Programs from before every phase had its own
  * account store no `phase2`.)
@@ -163,8 +184,8 @@ export function seedChallenge(tracks: Tracks, challenge: bigint, ch: { account: 
     const o = past === undefined || past === ch.account ? undefined : tracks.get(past);
     if (o) leave(o);
   }
-  const t = track(tracks, ch.account);
-  t.challenge = challenge;
+  const t = moveTo(tracks, challenge, ch.account);
+  if (!t) return;
   t.released = ch.stage === Stage.Failed;
   t.lookedUp = true;
 }
@@ -180,7 +201,7 @@ const working = (t: Track) => t.behind || t.pending.size + t.resting.size + t.po
  */
 export function needsChallenge(tracks: Tracks, now: number): bigint[] {
   return [...tracks]
-    .filter(([, t]) => (t.halted || working(t)) && !t.foreign && !t.left && t.challenge === undefined && !t.lookedUp && t.retryAt <= now)
+    .filter(([, t]) => (t.halted || working(t)) && !t.foreign && !t.left && t.challenge === undefined && !t.lookedUp && t.lookUpAt <= now)
     .map(([a]) => a);
 }
 
@@ -204,6 +225,9 @@ export function advanced(t: Track, now: number, report?: { more: boolean; halted
   t.behind = report?.more ?? false;
   if (report?.halted) t.halted = true;
 }
+
+/** Seconds between two tries to look up an account's challenge. */
+export const LOOKUP_RETRY_SECS = 60;
 
 /** Most seconds between retries of a failing account. */
 export const MAX_BACKOFF_SECS = 300;

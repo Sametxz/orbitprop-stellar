@@ -13,6 +13,7 @@ import {
   type Signer,
 } from "@orbitprop/sdk";
 import {
+  LOOKUP_RETRY_SECS,
   advanced,
   apply,
   batches,
@@ -171,7 +172,7 @@ export class Keeper {
     }
     // Archive new feed ticks first: the venue processes nothing past the archive.
     await this.record();
-    await this.lookUpChallenges(backoff);
+    await this.lookUpChallenges();
     let count = 0;
     const list = due(this.tracks, {
       now: this.now,
@@ -207,7 +208,7 @@ export class Keeper {
   }
 
   /** Find the challenges of accounts known only from their stored state. */
-  private async lookUpChallenges(backoff: number): Promise<void> {
+  private async lookUpChallenges(): Promise<void> {
     for (const account of needsChallenge(this.tracks, this.now)) {
       const t = this.tracks.get(account)!;
       try {
@@ -223,15 +224,15 @@ export class Keeper {
         t.lookedUp = true;
         this.beat();
       } catch (e) {
-        failed(t, this.now, backoff);
-        this.log({ at: this.now, account, step: "challenge", error: message(e), retryAt: t.retryAt });
+        t.lookUpAt = this.now + LOOKUP_RETRY_SECS;
+        this.log({ at: this.now, account, step: "challenge", error: message(e), retryAt: t.lookUpAt });
       }
     }
   }
 
   /** Record halted challenges as failed so their reserve returns to the vault. */
   private async releaseFailed(backoff: number): Promise<void> {
-    await this.lookUpChallenges(backoff);
+    await this.lookUpChallenges();
     for (const { account, challenge } of releasable(this.tracks, this.now)) {
       const t = this.tracks.get(account)!;
       try {
