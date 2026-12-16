@@ -41,7 +41,15 @@ was placed, and only then can its position be closed, so set a stop loss with
 the order. Breaking a floor halts the account and fails the challenge. An
 account whose trader does nothing until expires_at ends, too. Trading tools act
 as the account's delegate: they can place and cancel orders but never move
-funds. Accounts that OrbitProp did not open are refused.`;
+funds. Accounts that OrbitProp did not open are refused.
+
+How orders fill: a market order or close at the next tick's price. A limit entry
+and a take profit at exactly their own price, once a tick's price is there or
+better: never better than that, so one on the wrong side of the market gives
+money away and is refused here. A stop entry and a stop loss wait until a tick's
+price reaches them and fill at the price of the tick after it, which can be
+worse. An entry is cancelled if the free margin does not cover it when its turn
+comes; a waiting limit keeps its margin from limits placed after it.`;
 
 export function createServer(tools: OrbitTools): McpServer {
   const server = new McpServer({ name: "orbitprop", version: "0.1.0" }, { instructions: INSTRUCTIONS });
@@ -106,7 +114,7 @@ export function createServer(tools: OrbitTools): McpServer {
     {
       title: "Place an order",
       description:
-        "Open a position: a market order, or a limit or stop entry at a price. Optional stop_loss and take_profit set brackets on it. Needs this server's key to be the account's delegate.",
+        "Open a position: a market order, or a limit or stop entry at a price (a limit on the better side of the last price, a stop past it). Optional stop_loss and take_profit set brackets on it. Needs this server's key to be the account's delegate.",
       inputSchema: {
         account,
         market: z.union([z.string(), z.number()]).describe('Market symbol such as "BTC", or its index'),
@@ -138,7 +146,8 @@ export function createServer(tools: OrbitTools): McpServer {
     "set_brackets",
     {
       title: "Set stop loss / take profit",
-      description: "Set or replace the stop loss and take profit of an open position (or of a pending entry, by its order id).",
+      description:
+        "Set or replace the stop loss and take profit of an open position (or of a pending entry, by its order id). Leaving one out removes it. A stop loss closes the position at the price after the one that reaches it.",
       inputSchema: { account, position: z.number().int().positive(), stop_loss: amount.optional(), take_profit: amount.optional() },
       annotations: IRREVERSIBLE,
     },

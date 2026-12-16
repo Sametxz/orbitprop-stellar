@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { OrbitError, Side, Status, TxPendingError, type AccountInfo, type Deployment, type Network } from "@orbitprop/sdk";
 import { createServer } from "../src/server.js";
-import { OrbitTools, describeError, parseAmount, parseId, resolveMarket, sideOf } from "../src/tools.js";
+import { OrbitTools, checkLevel, describeError, parseAmount, parseId, resolveMarket, sideOf } from "../src/tools.js";
 
 const network = {
   name: "unit",
@@ -102,6 +102,60 @@ test("without a key, trading tools refuse with a readable error", async () => {
   await client.close();
 });
 
+test("a price on the wrong side of the market is refused", () => {
+  const ok = (...a: Parameters<typeof checkLevel>) => assert.doesNotThrow(() => checkLevel(...a));
+  const no = (re: RegExp, ...a: Parameters<typeof checkLevel>) => assert.throws(() => checkLevel(...a), re);
+  // Who buys waits below the price with a limit and above it with a stop; who sells the other way round.
+  for (const [what, side, good, bad, where] of [
+    ["limit", Side.Long, 99n, 101n, "below"], ["limit", Side.Short, 101n, 99n, "above"],
+    ["stop", Side.Long, 101n, 99n, "above"], ["stop", Side.Short, 99n, 101n, "below"],
+    ["stop_loss", Side.Long, 99n, 101n, "below"], ["stop_loss", Side.Short, 101n, 99n, "above"],
+    ["take_profit", Side.Long, 101n, 99n, "above"], ["take_profit", Side.Short, 99n, 101n, "below"],
+  ] as const) {
+    ok(what, side, good, 100n, 0);
+    ok(what, side, 100n, 100n, 0);
+    no(new RegExp(`${what} ${bad} is on the wrong side: .* goes ${where} 100`), what, side, bad, 100n, 0);
+  }
+  no(/to open now, send a market order/, "limit", Side.Long, 101n, 100n, 0);
+  // Without a price to compare with, or a level, there is nothing to refuse.
+  ok("limit", Side.Long, 101n, undefined, 0);
+  ok("stop_loss", Side.Long, undefined, 100n, 0);
+});
+
+/** Tools whose account holds `state` and whose market was last at `last`; `sent` is what they send. */
+function trading(state: object, last: bigint) {
+  const tools = new OrbitTools(network, deployment);
+  const sent: string[] = [];
+  const send = (name: string) => async () => (sent.push(name), { order: 8, activeFrom: 0n, queued: false });
+  const t = tools as unknown as Record<string, unknown>;
+  t.delegateFor = async () => ({ openMarket: send("market"), openLimit: send("limit"), openStop: send("stop"), setBrackets: send("brackets"), closeMarket: send("close") });
+  t.venue = { info: async () => info, view: async () => ({ state }) };
+  t.priceDecimals = async () => 0;
+  t.lastPrice = async () => last;
+  return { tools, sent };
+}
+
+test("an order with a price on the wrong side is never sent, and neither are exits", async () => {
+  const held = { positions: [{ id: 3, side: Side.Short, mark: 100n }], orders: [{ id: 4, req: { tag: "Stop", values: [{ side: Side.Long, price: 120n, market: 0 }] } }, { id: 5, req: { tag: "Open", values: [{ side: Side.Long, market: 0 }] } }] };
+  const { tools, sent } = trading(held, 100n);
+  const order = { account: 1n, market: "BTC", side: "long", notional: "10" } as const;
+  await assert.rejects(tools.placeOrder({ ...order, type: "limit", price: "101" }), /limit 101 is on the wrong side/);
+  await assert.rejects(tools.placeOrder({ ...order, type: "stop", price: "99" }), /stop 99 is on the wrong side/);
+  await assert.rejects(tools.placeOrder({ ...order, stop_loss: "101" }), /stop_loss 101 is on the wrong side/);
+  await assert.rejects(tools.placeOrder({ ...order, take_profit: "99" }), /take_profit 99 is on the wrong side/);
+  // Exits of an entry are measured from its price.
+  await assert.rejects(tools.placeOrder({ ...order, type: "stop", price: "120", take_profit: "110" }), /take_profit 110 is on the wrong side/);
+  await assert.rejects(tools.setBrackets({ account: 1n, position: 3, stop_loss: "99" }), /for a short it goes above 100/);
+  await assert.rejects(tools.setBrackets({ account: 1n, position: 4, stop_loss: "121" }), /for a long it goes below 120/);
+  await assert.rejects(tools.setBrackets({ account: 1n, position: 5, take_profit: "99" }), /for a long it goes above 100/);
+  assert.deepEqual(sent, []);
+  const placed = (await tools.placeOrder({ ...order, type: "stop", price: "120", stop_loss: "110", take_profit: "130" })) as { note: string; brackets: { note: string } };
+  assert.match(placed.note, /fills at the price after that one/);
+  assert.match(placed.brackets.note, /closes at the price after that one/);
+  await tools.setBrackets({ account: 1n, position: 3, stop_loss: "101", take_profit: "99" });
+  assert.deepEqual(sent, ["stop", "brackets", "brackets"]);
+});
+
 test("a bad bracket price is refused before the entry is sent", async () => {
   const tools = new OrbitTools(network, deployment);
   const sent: string[] = [];
@@ -113,6 +167,7 @@ test("a bad bracket price is refused before the entry is sent", async () => {
   t.delegateFor = async () => fake;
   t.venue = { info: async () => info };
   t.priceDecimals = async () => 14;
+  t.lastPrice = async () => undefined;
   await assert.rejects(
     tools.placeOrder({ account: 1n, market: "BTC", side: "long", notional: "10", stop_loss: "abc" }),
     /stop_loss/,

@@ -112,6 +112,25 @@ export function sideOf(v: string): Side {
 
 const sideName = (s: Side) => (s === Side.Long ? "long" : "short");
 
+/** The levels an order can wait for, and whether one that buys waits below the price or above it. */
+const BELOW = { limit: true, stop: false, stop_loss: false, take_profit: true } as const;
+
+/**
+ * Refuse a level on the wrong side of `at`, the price its position has or will
+ * have. The venue takes any: a limit or take profit there fills at its own bad
+ * price, a stop at once. `side` is the position's.
+ */
+export function checkLevel(what: keyof typeof BELOW, side: Side, level: bigint | undefined, at: bigint | undefined, decimals: number): void {
+  if (level === undefined || at === undefined) return;
+  const entry = what === "limit" || what === "stop";
+  const below = BELOW[what] === ((side === Side.Long) === entry);
+  if (below ? level <= at : level >= at) return;
+  throw new Error(
+    `${what} ${formatUnits(level, decimals)} is on the wrong side: for a ${sideName(side)} it goes ${below ? "below" : "above"} ${formatUnits(at, decimals)}` +
+      (entry ? ", the last price; to open now, send a market order" : ", the price the position has or will have"),
+  );
+}
+
 const STATUS: Record<Status, string> = { [Status.Active]: "active", [Status.Halted]: "halted", [Status.Expired]: "expired" };
 
 function describeOrder(req: OrderReq, info: AccountInfo, priceDecimals: number) {
@@ -140,6 +159,15 @@ function describeOrder(req: OrderReq, info: AccountInfo, priceDecimals: number) 
       };
   }
 }
+
+/** When an order fills, for the model that sent it. */
+const FILLS = {
+  market: "It fills at the first final price from active_from on.",
+  limit: "It fills at exactly its price, at the first tick from active_from on whose price is there or better.",
+  stop: "The first price from active_from on that reaches it makes it a market order: it fills at the price after that one.",
+  brackets:
+    "They count from active_from on. The take profit fills at exactly its price; once a price reaches the stop loss, the position closes at the price after that one.",
+} as const;
 
 export interface ToolsOptions {
   /** Signs trading calls; must be the delegate of the accounts it trades. */
@@ -285,6 +313,8 @@ export class OrbitTools {
         order: o.id,
         active_from: new Date(Number(o.active_from) * 1000).toISOString(),
         ...describeOrder(o.req, info, d),
+        // A price has reached its stop: it fills at the next one, from active_from on.
+        ...(o.triggered ? { stop_reached: true } : {}),
       })),
       queued_intents: s.intents.length,
       markets: info.markets.map((m, i) => ({ index: i, symbol: assetSymbol(m.asset), leverage: m.leverage })),
@@ -373,20 +403,39 @@ export class OrbitTools {
     return this.trader;
   }
 
+  /** The last price an account's market had, or undefined if none can be read. */
+  private async lastPrice(account: bigint, market: number): Promise<bigint | undefined> {
+    const info = await this.info(account);
+    const { final_until } = await this.venue.view(account);
+    const tick = (final_until / info.resolution) * info.resolution;
+    return new Oracle(this.network, info.oracle).priceAt(info.markets[market]!.asset, tick);
+  }
+
+  /** Side and price of a position, or of the entry that will open it. */
+  private async held(account: bigint, id: number): Promise<{ side: Side; at?: bigint } | undefined> {
+    const { state } = await this.venue.view(account);
+    const p = state.positions.find((x) => x.id === id);
+    if (p) return { side: p.side, at: p.mark };
+    const req = state.orders.find((x) => x.id === id)?.req;
+    if (req?.tag === "Limit" || req?.tag === "Stop") return { side: req.values[0].side, at: req.values[0].price };
+    if (req?.tag === "Open") return { side: req.values[0].side, at: await this.lastPrice(account, req.values[0].market) };
+    return undefined;
+  }
+
   private checkNotional(n: bigint) {
     if (this.opts.maxNotional !== undefined && n > this.opts.maxNotional) {
       throw new Error(`notional ${tokens(n)} is above this server's limit of ${tokens(this.opts.maxNotional)}`);
     }
   }
 
-  private placed(p: Placed) {
+  private placed(p: Placed, how: keyof typeof FILLS) {
     return {
       order: p.order,
       active_from: new Date(Number(p.activeFrom) * 1000).toISOString(),
       queued: p.queued,
       note: p.queued
         ? "The account was behind: the order is queued and applies, with the same result, at the next advance."
-        : "It fills at the first final tick from active_from on; call advance (or wait for the keeper).",
+        : `${FILLS[how]} Call advance, or wait for the keeper, to have it written on chain.`,
     };
   }
 
@@ -415,14 +464,20 @@ export class OrbitTools {
     const price = input.price === undefined ? undefined : parseAmount(input.price, d, "price");
     const stopLoss = input.stop_loss === undefined ? undefined : parseAmount(input.stop_loss, d, "stop_loss");
     const takeProfit = input.take_profit === undefined ? undefined : parseAmount(input.take_profit, d, "take_profit");
+    if (price !== undefined || stopLoss !== undefined || takeProfit !== undefined) {
+      const last = await this.lastPrice(input.account, market);
+      if (type !== "market") checkLevel(type, side, price, last, d);
+      checkLevel("stop_loss", side, stopLoss, price ?? last, d);
+      checkLevel("take_profit", side, takeProfit, price ?? last, d);
+    }
     let p: Placed;
     if (type === "market") p = await by.openMarket(input.account, { market, side, notional });
     else if (type === "limit") p = await by.openLimit(input.account, { market, side, notional, price: price! });
     else p = await by.openStop(input.account, { market, side, notional, price: price! });
-    const out: Record<string, unknown> = this.placed(p);
+    const out: Record<string, unknown> = this.placed(p, type);
     if ((stopLoss !== undefined || takeProfit !== undefined) && p.order !== 0) {
       try {
-        out.brackets = this.placed(await by.setBrackets(input.account, p.order, { stopLoss, takeProfit }));
+        out.brackets = this.placed(await by.setBrackets(input.account, p.order, { stopLoss, takeProfit }), "brackets");
       } catch (e) {
         // The entry stands; say so, so that a retry does not place it again.
         out.brackets = `not set (${describeError(e)}). The entry order ${p.order} is placed: do not place it again; call set_brackets with position ${p.order}.`;
@@ -438,17 +493,19 @@ export class OrbitTools {
     if (input.stop_loss === undefined && input.take_profit === undefined) throw new Error("give stop_loss, take_profit or both");
     const by = await this.delegateFor(input.account);
     const d = await this.priceDecimals((await this.info(input.account)).oracle);
-    return this.placed(
-      await by.setBrackets(input.account, input.position, {
-        stopLoss: input.stop_loss === undefined ? undefined : parseAmount(input.stop_loss, d, "stop_loss"),
-        takeProfit: input.take_profit === undefined ? undefined : parseAmount(input.take_profit, d, "take_profit"),
-      }),
-    );
+    const stopLoss = input.stop_loss === undefined ? undefined : parseAmount(input.stop_loss, d, "stop_loss");
+    const takeProfit = input.take_profit === undefined ? undefined : parseAmount(input.take_profit, d, "take_profit");
+    const of = await this.held(input.account, input.position);
+    if (of) {
+      checkLevel("stop_loss", of.side, stopLoss, of.at, d);
+      checkLevel("take_profit", of.side, takeProfit, of.at, d);
+    }
+    return this.placed(await by.setBrackets(input.account, input.position, { stopLoss, takeProfit }), "brackets");
   }
 
   async closePosition(input: { account: bigint; position: number }) {
     const by = await this.delegateFor(input.account);
-    return this.placed(await by.closeMarket(input.account, input.position));
+    return this.placed(await by.closeMarket(input.account, input.position), "market");
   }
 
   async cancelOrder(input: { account: bigint; order: number }) {
