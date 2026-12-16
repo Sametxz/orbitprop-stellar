@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
 
+# Every action is pinned to a commit and every downloaded tool is checked
+# against a hash: this workflow builds the WASMs that get deployed.
 permissions:
   contents: read
 
@@ -15,23 +17,23 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   STELLAR_CLI_VERSION: 30.0.1
+  # Of stellar-cli-<version>-x86_64-unknown-linux-gnu.tar.gz, as GitHub lists it for the release.
+  STELLAR_CLI_SHA256: 48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f
 
 jobs:
   rust:
     name: Rust (fmt, clippy, test, wasm size)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # rust-toolchain.toml pins the channel, components and wasm target.
       - name: install toolchain
         run: |
           rustup toolchain install
           rustup show active-toolchain
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -45,16 +47,17 @@ jobs:
         run: |
           set -euo pipefail
           v="${STELLAR_CLI_VERSION}"
-          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v${v}/stellar-cli-${v}-x86_64-unknown-linux-gnu.tar.gz" \
-            | tar -xz -C "$HOME/.cargo/bin" stellar
+          curl -fsSL -o "$RUNNER_TEMP/stellar-cli.tar.gz" "https://github.com/stellar/stellar-cli/releases/download/v${v}/stellar-cli-${v}-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${STELLAR_CLI_SHA256}  $RUNNER_TEMP/stellar-cli.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/stellar-cli.tar.gz" -C "$HOME/.cargo/bin" stellar
           stellar --version
       - name: contracts build for wasm32v1-none
         run: stellar contract build
       - name: CPU budget of the release WASM
         run: cargo test --locked -p venue -p reflector-adapter -- --ignored --nocapture
       # The generator is the pinned @stellar/stellar-sdk from the lockfile.
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -94,19 +97,9 @@ jobs:
           set -euo pipefail
           (cd target/wasm32v1-none/release && sha256sum venue.wasm prop_challenge.wasm demo_oracle.wasm reflector_adapter.wasm) | tee wasm-sha256.txt
           { echo '### Release WASMs'; echo '```'; cat wasm-sha256.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      # Signed build provenance (Sigstore). GitHub offers it for public repositories.
-      - name: attest build provenance
-        if: github.event_name == 'push' && github.event.repository.visibility == 'public'
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: |
-            target/wasm32v1-none/release/venue.wasm
-            target/wasm32v1-none/release/prop_challenge.wasm
-            target/wasm32v1-none/release/demo_oracle.wasm
-            target/wasm32v1-none/release/reflector_adapter.wasm
       # Pull requests upload them too, for the e2e job; deployments use push runs.
       - name: upload release WASMs
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-wasm
           path: |
@@ -118,13 +111,33 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  # Signed build provenance (Sigstore), in a job of its own so that nothing a
+  # build runs can sign. GitHub offers it for public repositories.
+  attest:
+    name: Build provenance
+    needs: rust
+    if: github.event_name == 'push' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-wasm
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: target/wasm32v1-none/release/*.wasm
+
   ts:
     name: TypeScript (typecheck, test, build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -143,14 +156,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: install stellar-cli
         run: |
           set -euo pipefail
           v="${STELLAR_CLI_VERSION}"
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v${v}/stellar-cli-${v}-x86_64-unknown-linux-gnu.tar.gz" \
-            | tar -xz -C "$HOME/.local/bin" stellar
+          curl -fsSL -o "$RUNNER_TEMP/stellar-cli.tar.gz" "https://github.com/stellar/stellar-cli/releases/download/v${v}/stellar-cli-${v}-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${STELLAR_CLI_SHA256}  $RUNNER_TEMP/stellar-cli.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/stellar-cli.tar.gz" -C "$HOME/.local/bin" stellar
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: start the local network
         run: |
@@ -166,11 +182,11 @@ jobs:
             sleep 5
           done
           echo "::error::the local network did not become ready"; docker ps -a; exit 1
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-wasm
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
