@@ -21,12 +21,27 @@ anyone can check it. Here is who can affect what.
 | `venue` contract | Run accounts by fixed rules | Be changed: it has no admin and no upgrade function | `/verify` (WASM hash, exported functions) |
 | `prop_challenge` admin | Add products; change a product (including its oracle) until the first is sold; switch products on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a sold product; touch reserved payout funds; change any account's rules or outcome. Each challenge's payouts are bounded by its lifetime cap, reserved at join (in the current program; see "Replaced programs") | `/verify` (hash, wiring, vault, cap below fee on the demo product) |
 | Anyone | Fund the vault; advance any account; extend the Reflector archive; open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written. Not archiving a tick within the feed's history does lose that price for everyone (see "Trust window") | Core property tests; `verify_account` |
-| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. Accounts opened by others cost it at most 100 reads per pass, so very many of them with open orders can delay it after a restart. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
-| Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke. The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract | `get_account` shows the delegate and its last ledger |
+| Keeper (ours, on Fly.io) | Choose when accounts are advanced and the archive is extended | Change outcomes; a trader or anyone can advance instead. It archives prices first in every pass and follows only accounts our programs opened; after a restart it reads past everybody else's 200 at a time, so opening many does not hold up prices or orders. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
+| Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke. The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract. The server refuses accounts our programs did not open, since a stranger can open one with texts and prices of their own and name the agent's key its delegate | `get_account` shows the delegate and its last ledger |
 | Reflector's operators | Publish the prices of the 10K to 100K plans | Rewrite a price once it is archived | `/verify` shows the feed address; OrbitProp does not check the prices themselves |
 | `demo_oracle` (Sprint plan) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: Sprint is a demo, and its lifetime payout cap (8 USDC) is below its fee (10 USDC), so knowing the future does not pay. The plans on Reflector are the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
-| Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with a wallet without your approval in that wallet | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
-| RPC providers (SDF; Ankr when SDF's is down or unhealthy) | Answer reads and simulations, possibly wrongly; be down (the web server, and the keeper after repeated failures, then use the other; a page, the MCP server and the scripts keep the RPC they started with) | Forge a signed transaction; take over from a working SDF RPC (a fallback is used only when SDF's fails its health and passphrase check, never for reporting a later ledger) | Run the SDK checks against another RPC |
+| Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with a wallet without your approval in that wallet. A script from elsewhere does not run: every address has a content security policy, and pages may only talk to the network's servers | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
+| RPC providers (SDF; Ankr when SDF's is down or unhealthy) | Answer reads and simulations, possibly wrongly; be down (the web server, and the keeper after repeated failures, then use the other; a page, the MCP server and the scripts keep the RPC they started with) | Forge a signed transaction, or get more signed than the call itself (see "What gets signed"); take over from a working SDF RPC (a fallback is used only when SDF's fails its health and passphrase check, never for reporting a later ledger) | Run the SDK checks against another RPC |
+
+## What gets signed
+
+An RPC's simulation says what a signature covers and what the call costs, and
+every contract the call reaches has a say in it: the price source of an
+account could ask to move the signer's tokens. So the SDK checks each
+transaction before any key signs it, also one that signs without asking:
+
+- The signature covers the one call it is for and nothing below it. Buying a
+  challenge may also move the fee: exactly the token and the amount the buyer
+  was shown.
+- The network fee is at most 20 XLM (ours came to 4.2 at most), and the
+  transaction expires after one to three minutes. A clock more than a day
+  behind the network's is refused.
+- A purchase that failed is not sent again by itself.
 
 ## Accounts of a challenge
 
@@ -74,6 +89,15 @@ anyone can check it. Here is who can affect what.
   would not count). The keeper archives on every pass and logs an alert
   for each gap it archives and when the archive trails the clock by more
   than an hour.
+- **Known problem of the deployed adapter.** Reflector's price for a time is
+  the average of the trades in the five minutes *before* it. An order still
+  gets that price when it is placed seconds before, with nearly all of the
+  average known. We measured it on 16 December 2026 over seven hours: a bot
+  that followed the last trades would have made 2 to 5 % at 1x leverage. The
+  fix is to serve a price under the time its five minutes begin, so that an
+  order only gets prices made after it. It needs a new adapter and new
+  products, which are not deployed yet. Until then the results of the 10K to
+  100K plans do not show skill.
 - Archived prices live in persistent storage extended to the network's
   maximum TTL on each write. If an entry expires, reads fail until someone
   restores it; an expired price is never read as missing.
@@ -109,9 +133,12 @@ in test XLM, their products are off and their free funds are 0:
   and the web app has no server-side secrets.
 - The guest key and one-click session keys are made in the browser and kept
   in its `localStorage`, unencrypted. That is acceptable on testnet only.
-  A session key is a delegate for about a day (17,280 ledgers).
+  A session key is a delegate for about a day (17,280 ledgers). Each time
+  one-click trading is turned on there is a new one, and turning it off
+  deletes it.
 - The MCP server trades only for accounts whose live delegate is its key;
-  use a key made for the agent, never the owner's.
+  use a key made for the agent, never the owner's, and give it to the server
+  in a file (`ORBIT_AGENT_SECRET_FILE`).
 
 ## Verification and its limits
 
@@ -124,3 +151,7 @@ in test XLM, their products are off and their free funds are 0:
 - The contracts' WASM hashes on chain are compared with those recorded at
   deployment. Builds are not yet reproducible across machines; see the
   README for how CI builds and records them.
+- With `--wasm-from-ci` the deploy script takes contracts only from a CI run
+  of a push to `main`, checks them against the hashes that run recorded and,
+  where the repository is public, their signed provenance. CI's actions are
+  pinned to commits, and no package younger than three days is installed.
