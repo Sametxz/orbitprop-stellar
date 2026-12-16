@@ -56,7 +56,8 @@ export const Error = {
   11 : { message: "NotFlat" },
   12 : { message: "TargetNotMet" },
   /**
-   * The venue account is too far behind for one call; advance it first.
+   * The venue account must be advanced first: it is too far behind for one
+   * call, or its time is up and the tick that ends it not processed.
    */
   13 : { message: "AccountBehind" },
   /**

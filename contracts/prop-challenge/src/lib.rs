@@ -275,7 +275,8 @@ pub enum Error {
     /// The account has open positions, orders or queued intents.
     NotFlat = 11,
     TargetNotMet = 12,
-    /// The venue account is too far behind for one call; advance it first.
+    /// The venue account must be advanced first: it is too far behind for one
+    /// call, or its time is up and the tick that ends it not processed.
     AccountBehind = 13,
     /// Payouts start once the trailing floor has locked at the start balance.
     FloorNotLocked = 14,
@@ -538,9 +539,10 @@ impl PropChallenge {
     }
 
     /// Move to the next stage (phase 1 -> phase 2 -> funded) on a new account.
-    /// The current account must be up to date, flat and at its target. If it
-    /// has halted or expired, the challenge ends instead and the call succeeds
-    /// so that the end is recorded. Returns the stage after.
+    /// The current account must be up to date, flat, at its target and not due
+    /// to expire by now. If it has halted or expired, the challenge ends
+    /// instead and the call succeeds so that the end is recorded. Returns the
+    /// stage after.
     pub fn progress(env: Env, trader: Address, challenge: u64) -> Result<Stage, Error> {
         let mut ch = load_challenge(&env, challenge)?;
         if trader != ch.trader {
@@ -558,6 +560,9 @@ impl PropChallenge {
             Stage::Funded | Stage::Failed | Stage::Expired => return Err(Error::BadStage),
         };
         ready(&s)?;
+        if !in_time(&env, &s) {
+            return Err(Error::AccountBehind);
+        }
         if s.balance < target_of(p.limits.start, target)? {
             return Err(Error::TargetNotMet);
         }
@@ -756,7 +761,7 @@ impl PropChallenge {
                     .ok_or(Error::Overflow)?;
                 let profit = s.balance.checked_sub(start).ok_or(Error::Overflow)?;
                 metrics.push_back(token("profit", profit, goal));
-                if can_act && profit >= goal {
+                if can_act && in_time(&env, &s) && profit >= goal {
                     actions.push_back(Symbol::new(&env, "progress"));
                 }
             }
@@ -924,6 +929,13 @@ fn ready(s: &AccountSummary) -> Result<(), Error> {
         return Err(Error::NotFlat);
     }
     Ok(())
+}
+
+/// Whether the account is not to expire yet. It ends only at the next tick, or
+/// later if nobody has archived that tick's prices: what a trader may do after
+/// their time is up must not depend on that.
+fn in_time(env: &Env, s: &AccountSummary) -> bool {
+    env.ledger().timestamp() < s.expires_at
 }
 
 /// If the account has halted or expired, release the challenge's reserve, up

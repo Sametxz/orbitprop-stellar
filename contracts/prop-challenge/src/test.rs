@@ -951,8 +951,20 @@ fn a_passed_phase_nobody_moves_on_from_expires() {
     c.add_product(&s.demo_sprint(), &true);
     let id = c.join(&s.trader, &0);
     s.round_trip(id, 2);
+    let due = s.venue().summary(&id).expires_at;
+    s.at(due - 1);
     assert!(s.actions_are(&c.evaluate(&id), &["progress"]));
-    s.at(s.now() + 30 * DAY);
+    // The account ends at the next tick, but the time to move on is over
+    // already: otherwise it would last as long as nobody processes that tick.
+    s.at(due);
+    assert!(!due.is_multiple_of(RES));
+    assert_eq!(s.venue().summary(&id).status, VenueStatus::Active);
+    assert!(s.actions_are(&c.evaluate(&id), &[]));
+    assert_eq!(
+        c.try_progress(&s.trader, &id),
+        Err(Ok(Error::AccountBehind))
+    );
+    s.at(due + RES);
     assert_eq!(c.progress(&s.trader, &id), Stage::Expired);
     assert_eq!(c.vault().reserved, 0);
 }
