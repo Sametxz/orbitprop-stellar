@@ -45,7 +45,7 @@ async function main() {
   assert.equal(view.state.positions.length, 1);
   assert.equal(view.state.positions[0]!.side, Side.Short);
   // The keeper learns about its own fill from the next batch of events.
-  await keeper.catchUp();
+  await keeper.follow();
   const t = keeper.tracks.get(account)!;
   assert.equal(t.pending.size, 0);
   assert.equal(t.positions.size, 1);

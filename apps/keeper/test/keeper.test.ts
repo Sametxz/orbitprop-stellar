@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Keypair, keypairSigner, OrbitError, type Deployment, type Network } from "@orbitprop/sdk";
-import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, Keeper } from "../src/keeper.js";
+import { Keypair, keypairSigner, Stage, Status, type Deployment, type Network } from "@orbitprop/sdk";
+import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, CHUNK, CHUNKS_PER_PASS, Keeper, LOW_BALANCE, PAGES_PER_PASS } from "../src/keeper.js";
 
-// No RPC is reached: the tests below only drive record() against a fake archive.
+// No RPC is reached: what the keeper reads is replaced.
 const network: Network = {
   name: "unit",
   rpcUrl: "http://127.0.0.1:9/rpc",
@@ -100,18 +100,150 @@ test("an archive within the alert window raises nothing", async () => {
   assert.equal(logs.filter((l) => l.alert).length, 0);
 });
 
-test("each account read and each signed transaction counts as progress", async () => {
-  const { k } = keeper({ head: 1n, newTicks: 0, gapsFail: false });
-  const venue = (k as unknown as { venue: { signer: { signTransaction: (x: string) => Promise<unknown> } } }).venue;
-  const empty = { orders: [], positions: [], intents: [], status: 0 };
-  (k as unknown as { venue: unknown }).venue = {
-    state: async (id: bigint) => {
-      if (id > 3n) throw Object.assign(Object.create(OrbitError.prototype), { code: "AccountNotFound" });
-      return empty;
+/** A chain as the keeper reads it: accounts 1.., some of them opened by our program, and a page of events per read. */
+function chain(accounts: number, ours: bigint[]) {
+  const asked: string[] = [];
+  const state = { ledger: 1_000, events: [] as unknown[], failReads: false, failEvents: undefined as Error | undefined };
+  const { k, logs } = keeper({ head: 1n, newTicks: 0, gapsFail: false });
+  const program = cid(1);
+  const fakes = {
+    balance: async () => LOW_BALANCE,
+    events: {
+      server: { getLatestLedger: async () => ({ sequence: 1_000 }) },
+      read: async (from: { startLedger?: number; cursor?: string }) => {
+        asked.push(from.cursor === undefined ? `events from ${from.startLedger}` : "events");
+        if (state.failEvents) throw state.failEvents;
+        const events = state.events.splice(0);
+        return { events, raw: events.length, cursor: `${1_000n << 32n}-0`, latestLedger: 1_000, latestTime: 5_000, oldestLedger: 1 };
+      },
+    },
+    ledger: {
+      nextAccount: async () => ({ ledger: state.ledger, next: BigInt(accounts + 1) }),
+      challenges: async (programs: string[], ids: bigint[]) => {
+        asked.push(`challenges ${ids[0]}-${ids.at(-1)}`);
+        if (state.failReads) throw new Error("rpc timeout");
+        assert.deepEqual(programs, [program]);
+        return { ledger: state.ledger, found: ids.filter((id) => ours.includes(id)).map((id) => ({ program, challenge: { id, account: id, phase2: 0n, stage: Stage.Phase1 } })) };
+      },
+      accounts: async (ids: bigint[]) => {
+        asked.push(`accounts ${ids.join(" ")}`);
+        return {
+          ledger: state.ledger,
+          found: ids.map((id) => ({
+            id,
+            info: { finality_lag: 0n, oracle: "O", manager: program, owner: "G" },
+            state: { status: Status.Active, orders: [], positions: [], intents: [] },
+          })),
+        };
+      },
     },
   };
+  Object.assign(k, fakes);
+  return { k, logs, asked, state };
+}
+
+test("prices are archived first, and also when nothing else can be read", async () => {
+  const { k, logs, asked, state } = chain(3, [2n]);
+  const order: string[] = [];
+  k.record = async () => (order.push("record"), asked.length === 0 ? 0 : assert.fail("something came before the prices"));
+  state.failEvents = new Error("rpc down");
+  await assert.rejects(k.tick(), /rpc down/);
+  asked.length = 0;
+  await assert.rejects(k.tick(), /rpc down/);
+  assert.deepEqual(order, ["record", "record"]);
+  assert.equal(logs.length, 0);
+  assert.equal(k.ready, false);
+});
+
+test("what is stored is read once, in steps, and a failed read goes on where it stopped", async () => {
+  const { k, asked, state } = chain(450, [7n, 250n, 449n]);
+  const real = (k as unknown as { ledger: { accounts: (ids: bigint[]) => Promise<unknown> } }).ledger;
+  const accounts = real.accounts;
+  let calls = 0;
+  real.accounts = async (ids) => {
+    if (++calls === 2) throw new Error("rpc timeout");
+    return accounts(ids);
+  };
+  await assert.rejects(k.tick(), /rpc timeout/);
+  assert.equal(k.ready, false);
+  assert.deepEqual([...k.tracks.keys()], [7n]);
+  await k.tick();
+  assert.equal(k.ready, true);
+  // Strangers' accounts (447 of them) cost a key each and are never read.
+  assert.deepEqual(
+    asked.filter((a) => !a.startsWith("events")),
+    ["challenges 1-200", "accounts 7", "challenges 201-400", "challenges 201-400", "accounts 250", "challenges 401-450", "accounts 449"],
+  );
+  assert.deepEqual([...k.tracks.keys()], [7n, 250n, 449n]);
+  // Read once: later passes ask for events only, also when one of them fails.
+  asked.length = 0;
+  state.failEvents = new Error("rpc timeout");
+  await assert.rejects(k.tick());
+  state.failEvents = undefined;
+  await k.tick();
+  assert.deepEqual(asked, ["events", "events"]);
+});
+
+test("a pass reads a bounded part of what is stored", async () => {
+  const { k, asked } = chain((CHUNKS_PER_PASS + 1) * CHUNK, []);
+  await k.tick();
+  assert.equal(asked.filter((a) => a.startsWith("challenges")).length, CHUNKS_PER_PASS);
+  assert.equal(k.ready, false);
+  await k.tick();
+  assert.equal(k.ready, true);
+});
+
+test("storage older than the events already applied is not believed", async () => {
+  const { k, state } = chain(3, [2n]);
+  state.ledger = 999;
+  await assert.rejects(k.tick(), /storage read as of ledger 999, but events as of 1000/);
+  assert.equal(k.tracks.size, 0);
+  state.ledger = 1_000;
+  await k.tick();
+  assert.deepEqual([...k.tracks.keys()], [2n]);
+});
+
+test("everything is read again only when the RPC has dropped the events after the cursor", async () => {
+  const { k, logs, asked, state } = chain(3, [2n]);
+  await k.tick();
+  // A node that is behind answers in the same words; the cursor stays.
+  state.failEvents = Object.assign(new Error("startLedger must be within the ledger range: 100 - 999"), { code: -32600 });
+  await assert.rejects(k.tick());
+  assert.equal(k.ready, true);
+  state.failEvents = new Error("startLedger must be within the ledger range: 1001 - 2000");
+  await assert.rejects(k.tick());
+  assert.equal(k.ready, false);
+  assert.ok(logs.some((l) => l.alert === "events-lost"));
+  state.failEvents = undefined;
+  asked.length = 0;
+  await k.tick();
+  assert.deepEqual(asked, ["events from 1000", "challenges 1-3", "accounts 2"]);
+});
+
+test("a flood of events is read a bounded number of pages a pass", async () => {
+  const { k, asked, state } = chain(1, []);
+  const events = (k as unknown as { events: { read: (from: object) => Promise<{ raw: number }> } }).events;
+  const read = events.read;
+  events.read = async (from) => ({ ...(await read(from)), raw: 200 });
+  await k.tick();
+  assert.equal(asked.filter((a) => a.startsWith("events")).length, PAGES_PER_PASS);
+  assert.equal(state.failReads, false);
+});
+
+test("the keeper says when its own key runs low, every so often", async () => {
+  const { k, logs } = chain(1, []);
+  (k as unknown as { balance: () => Promise<bigint> }).balance = async () => LOW_BALANCE - 1n;
+  await k.tick();
+  await k.tick();
+  const alerts = logs.filter((l) => l.alert === "low-balance");
+  assert.deepEqual(alerts.map((a) => a.xlm), ["499.9999999"]);
+});
+
+test("stored entries read and transactions signed count as progress", async () => {
+  const { k } = chain(3, [2n]);
+  const venue = (k as unknown as { venue: { signer: { signTransaction: (x: string) => Promise<unknown> } } }).venue;
   k.lastProgress = 0;
-  assert.equal(await k.seedAll(), 3);
+  await k.tick();
   assert.ok(k.lastProgress > 0);
 
   k.lastProgress = 0;

@@ -3,16 +3,18 @@ import { test } from "node:test";
 import { Stage, Status, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
 import {
   advanced,
-  apply,
+  apply as applyTo,
   batches,
   due,
   failed,
   MAX_BACKOFF_SECS,
+  MAX_SWEEP_SECS,
   needsChallenge,
   needsInfo,
   releasable,
   seed,
   seedChallenge,
+  sweepEvery,
   track,
   type Tracks,
 } from "../src/plan.js";
@@ -21,9 +23,14 @@ const meta = { id: "x", ledger: 1, closedAt: 0, txHash: "h" };
 const venue = (name: string, data: Record<string, unknown>) =>
   ({ source: "venue", event: { name, data }, meta }) as unknown as OrbitEvent;
 
+/** Our programs; accounts of anybody else are not followed. */
+const OURS = new Set(["PROGRAM", "REPLACED"]);
+const apply = (tracks: Tracks, e: OrbitEvent) => applyTo(tracks, e, OURS);
+const opened = (account: bigint, manager = "PROGRAM") => venue("AccountOpened", { account, manager, owner: "TRADER" });
+
 function setup(lag = 0n): Tracks {
   const tracks: Tracks = new Map();
-  apply(tracks, venue("AccountOpened", { account: 1n }));
+  apply(tracks, opened(1n));
   tracks.get(1n)!.finalityLag = lag;
   return tracks;
 }
@@ -94,13 +101,16 @@ test("halted accounts are left alone", () => {
   apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, active_from: 0n }));
   apply(tracks, venue("AccountHalted", { account: 1n }));
   assert.deepEqual(due(tracks, { now: 10, sweepSecs: 1 }), []);
-  assert.deepEqual(needsInfo(tracks, 10), []);
+  assert.deepEqual(needsInfo(tracks), []);
 });
 
 test("accounts with unknown lag need info first and are never due", () => {
   const tracks: Tracks = new Map();
+  apply(tracks, opened(7n));
+  // Nothing to do yet, so nothing to read.
+  assert.deepEqual(needsInfo(tracks), []);
   apply(tracks, venue("OrderPlaced", { account: 7n, order: 1, active_from: 0n }));
-  assert.deepEqual(needsInfo(tracks, 0), [7n]);
+  assert.deepEqual(needsInfo(tracks), [7n]);
   assert.deepEqual(due(tracks, { now: 1_000, sweepSecs: 0 }), []);
 });
 
@@ -113,6 +123,7 @@ test("program events are ignored", () => {
 test("due orders come before sweeps, and sweeps are capped, oldest first", () => {
   const tracks: Tracks = new Map();
   for (const a of [1n, 2n, 3n, 9n]) {
+    apply(tracks, opened(a));
     apply(tracks, venue("OrderFilled", { account: a, order: 1, position: 1, closing: false }));
     tracks.get(a)!.finalityLag = 0n;
   }
@@ -161,20 +172,54 @@ test("accounts that are behind take turns with sweeps and never share a call wit
   assert.deepEqual(due(tracks, { now: 101, sweepSecs: 60, maxSweeps: 2 }).map((d) => d.account), [9n, 2n, 3n]);
 });
 
-test("strangers' accounts cost no reads", () => {
+test("strangers' accounts are not followed, whatever they do", () => {
   const tracks: Tracks = new Map();
-  const ours = new Set(["PROGRAM"]);
-  apply(tracks, venue("AccountOpened", { account: 1n, manager: "SOMEBODY" }), ours);
-  apply(tracks, venue("AccountOpened", { account: 2n, manager: "PROGRAM" }), ours);
-  assert.deepEqual([tracks.get(1n)!.foreign, tracks.get(2n)!.foreign], [true, false]);
-  // Nothing to do yet, so nothing to read.
-  assert.deepEqual(needsInfo(tracks, 0), []);
-  for (const a of [1n, 2n]) apply(tracks, venue("OrderPlaced", { account: a, order: 1, active_from: 0n }));
-  assert.deepEqual(needsInfo(tracks, 0), [2n]);
-  // After a restart the manager is unknown: known challenges are read first.
-  for (const a of [3n, 4n]) track(tracks, a).pending.set(1, 0n);
-  seedChallenge(tracks, 4n, { account: 4n, stage: Stage.Phase1 });
-  assert.deepEqual(needsInfo(tracks, 0), [4n, 2n, 3n]);
+  for (const [a, manager] of [[1n, "SOMEBODY"], [2n, "PROGRAM"], [3n, "REPLACED"]] as const) apply(tracks, opened(a, manager));
+  assert.deepEqual([...tracks.keys()], [2n, 3n]);
+  for (const e of [
+    venue("OrderPlaced", { account: 1n, order: 1, active_from: 0n }),
+    venue("IntentQueued", { account: 1n, at: 0n, active_from: 0n }),
+    venue("OrderFilled", { account: 1n, order: 1, position: 1, closing: false }),
+    venue("AccountHalted", { account: 1n }),
+    venue("AccountOpened", { account: 4n }),
+  ]) apply(tracks, e);
+  assert.deepEqual([...tracks.keys()], [2n, 3n]);
+  assert.deepEqual([tracks.get(3n)!.manager, tracks.get(3n)!.owner], ["REPLACED", "TRADER"]);
+});
+
+test("the longer a trader is away, the less often their account is swept", () => {
+  const tracks = setup();
+  const limit = { tag: "Limit", values: [{ market: 0, side: 0, notional: 1n, price: 1n }] };
+  const placed = venue("OrderPlaced", { account: 1n, order: 1, req: limit, active_from: 10n });
+  apply(tracks, { ...placed, meta: { ...meta, closedAt: 1_000 } } as OrbitEvent);
+  const t = tracks.get(1n)!;
+  const every = (away: number) => sweepEvery(t, 1_000 + away, 60);
+  assert.deepEqual([0, 3_600, 7_200, 36_000, 9_999_999].map(every), [60, 60, 120, 600, MAX_SWEEP_SECS]);
+  t.lastAdvance = 1_000 + 7_200 - 119;
+  assert.deepEqual(due(tracks, { now: 1_000 + 7_200, sweepSecs: 60 }), []);
+  t.lastAdvance--;
+  assert.deepEqual(due(tracks, { now: 1_000 + 7_200, sweepSecs: 60 }), [{ account: 1n, reason: "sweep" }]);
+  // Their next order brings the pace back.
+  apply(tracks, { ...venue("IntentQueued", { account: 1n, at: 0n, active_from: 0n }), meta: { ...meta, closedAt: 8_000 } } as OrbitEvent);
+  assert.equal(sweepEvery(t, 8_010, 60), 60);
+  // After a restart nobody knows how long they have been away: it counts from then.
+  const fresh: Tracks = new Map();
+  seed(fresh, 1n, { status: Status.Active, orders: [], positions: [{ id: 1 }], intents: [] } as unknown as AccountState, undefined, 50_000);
+  assert.equal(sweepEvery(fresh.get(1n)!, 50_100, 60), 60);
+});
+
+test("among due orders the one that has waited longest goes first, and one that could not be filled goes to the back", () => {
+  const tracks: Tracks = new Map();
+  for (const [a, from] of [[1n, 300n], [2n, 100n], [3n, 200n]] as const) {
+    apply(tracks, opened(a));
+    tracks.get(a)!.finalityLag = 0n;
+    apply(tracks, venue("OrderPlaced", { account: a, order: 1, active_from: from }));
+  }
+  const order = () => due(tracks, { now: 400, sweepSecs: 0 }).map((d) => d.account);
+  assert.deepEqual(order(), [2n, 3n, 1n]);
+  // Its feed stands still: the call found nothing to do, and the order is still there.
+  advanced(tracks.get(2n)!, 400);
+  assert.deepEqual(order(), [3n, 1n, 2n]);
 });
 
 test("failing accounts back off exponentially, capped", () => {
@@ -210,13 +255,6 @@ test("seeding from stored state replaces what was known", () => {
   seed(tracks, 4n, { ...state, status: Status.Halted } as AccountState);
   assert.equal(t.halted, true);
   assert.equal(t.behind, false);
-});
-
-test("accounts opened by another manager are never due", () => {
-  const tracks = setup();
-  apply(tracks, venue("OrderPlaced", { account: 1n, order: 1, active_from: 100n }));
-  tracks.get(1n)!.foreign = true;
-  assert.deepEqual(due(tracks, { now: 200, sweepSecs: 1 }), []);
 });
 
 test("batches group accounts by oracle and lag, in order, capped", () => {
@@ -271,8 +309,8 @@ test("a funded stage moves the challenge to its new account", () => {
     releasable(tracks, 0).filter((r) => r.account === 5n),
     [{ account: 5n, challenge: 2n }],
   );
-  // The passed phase-2 account no longer stands for the challenge.
-  assert.equal(tracks.get(1n)?.challenge, undefined);
+  // The passed phase-2 account is forgotten.
+  assert.equal(tracks.has(1n), false);
   apply(tracks, venue("AccountHalted", { account: 1n }));
   assert.deepEqual(releasable(tracks, 0).filter((r) => r.account === 1n), []);
 });
@@ -322,10 +360,10 @@ test("old news of a stage change does not stop service to the current account", 
   seedChallenge(tracks, 1n, { account: 9n, phase2: 5n, stage: Stage.Funded });
   apply(tracks, program("Joined", { trader: "G", product: 0, account: 1n }));
   apply(tracks, program("PhaseAdvanced", { challenge: 1n, stage: Stage.Phase2, account: 5n }));
-  assert.deepEqual([live.left, live.challenge], [false, 1n]);
+  assert.deepEqual([[...tracks.keys()], live.challenge], [[9n], 1n]);
   assert.deepEqual(due(tracks, { now: 100, sweepSecs: 0 }).map((d) => d.account), [9n]);
   apply(tracks, program("PhaseAdvanced", { challenge: 1n, stage: Stage.Funded, account: 9n }));
-  assert.equal(live.left, false);
+  assert.equal(tracks.get(9n), live);
   // Passed accounts that halt are nobody's failure.
   for (const a of [1n, 5n]) apply(tracks, venue("AccountHalted", { account: a }));
   assert.deepEqual(releasable(tracks, 0), []);
@@ -347,15 +385,19 @@ test("a lookup that fails does not hold up an advance", () => {
   assert.deepEqual(needsChallenge(tracks, 160), [1n]);
 });
 
-test("joining ties the challenge to its account; unknown halted accounts are looked up once", () => {
+test("joining ties the challenge to its account; the one of a replaced program is looked up", () => {
   const tracks: Tracks = new Map();
+  apply(tracks, opened(4n));
   apply(tracks, program("Joined", { trader: "G", product: 0, account: 4n }));
   apply(tracks, venue("AccountHalted", { account: 4n }));
   assert.deepEqual(releasable(tracks, 0), [{ account: 4n, challenge: 4n }]);
   assert.deepEqual(needsChallenge(tracks, 0), []);
-  // Seeded from state (no events): halted, challenge unknown.
+  // We read no events of the replaced program, so only the venue's tell of this one.
+  apply(tracks, opened(9n, "REPLACED"));
+  assert.deepEqual(needsChallenge(tracks, 0), []);
   apply(tracks, venue("AccountHalted", { account: 9n }));
   assert.deepEqual(needsChallenge(tracks, 0), [9n]);
-  tracks.get(9n)!.lookedUp = true;
+  seedChallenge(tracks, 6n, { account: 9n, phase2: 9n, stage: Stage.Phase2 });
   assert.deepEqual(needsChallenge(tracks, 0), []);
+  assert.deepEqual(releasable(tracks, 0), [{ account: 4n, challenge: 4n }, { account: 9n, challenge: 6n }]);
 });

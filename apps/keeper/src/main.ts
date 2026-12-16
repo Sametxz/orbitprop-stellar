@@ -4,9 +4,10 @@
 // Env: ORBIT_NETWORK (default: local if deployed there, else testnet), ORBIT_KEEPER_SECRET (required where
 // there is no friendbot; otherwise a key is kept in .orbit/), ORBIT_POLL_MS
 // (default 2000), ORBIT_SWEEP_SECS (default 60), ORBIT_MAX_SWEEPS per pass
-// (default 5; due orders are always served first), ORBIT_WATCHDOG_SECS
+// (default 8; due orders are always served first), ORBIT_WATCHDOG_SECS
 // (default 300: that long without progress, the process exits to be
-// restarted). Flag --once: one pass, exit.
+// restarted). Flag --once: as many passes as it takes to read every stored
+// challenge (one, below some thousand accounts), then exit.
 
 import { Keypair, keypairSigner, pickRpc } from "@orbitprop/sdk";
 import { defaultNetworkName, loadDeployment, loadNetwork, localKey } from "@orbitprop/sdk/node";
@@ -38,13 +39,14 @@ async function main() {
 
   const keeper = new Keeper(network, deployment, keypairSigner(keypair, network.networkPassphrase), {
     sweepSecs: intEnv("ORBIT_SWEEP_SECS", 60, 0),
-    maxSweeps: intEnv("ORBIT_MAX_SWEEPS", 5, 0),
+    maxSweeps: intEnv("ORBIT_MAX_SWEEPS", 8, 0),
   });
   const pollMs = intEnv("ORBIT_POLL_MS", 2000, 100);
   console.log(JSON.stringify({ keeper: keypair.publicKey(), network: network.name, rpc: network.rpcUrl, venue: deployment.contracts.venue.id }));
 
   if (process.argv.includes("--once")) {
-    console.log(JSON.stringify(await keeper.tick()));
+    do console.log(JSON.stringify(await keeper.tick()));
+    while (!keeper.ready);
     return;
   }
   let stop = false;

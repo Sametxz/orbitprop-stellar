@@ -5,6 +5,7 @@ export * from "./payment.js";
 export * from "./signers.js";
 export * from "./venue.js";
 export * from "./footprint.js";
+export * from "./ledger.js";
 export { checkCovers, transfer } from "./covers.js";
 export * from "./programs.js";
 export * from "./events.js";

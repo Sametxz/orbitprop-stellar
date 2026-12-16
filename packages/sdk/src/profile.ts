@@ -2,37 +2,12 @@
 // chain's current state. No indexer and no event history are involved, so
 // the numbers are complete however old the challenges are.
 
-import { Address, Contract, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { scValToNative } from "@stellar/stellar-sdk";
 import { Stage, type Challenge, type Evaluation, type ProductEntry } from "@orbitprop/contracts/prop-challenge";
+import { LedgerReader, entryKey } from "./ledger.js";
 import { rpcServer, type Deployment, type Network } from "./net.js";
-import { PropChallenge, challengeFrom } from "./programs.js";
+import { PropChallenge } from "./programs.js";
 import { Venue, type AccountSummary } from "./venue.js";
-
-/** Most ledger keys one RPC request takes. */
-const KEYS_PER_REQUEST = 200;
-
-/** The venue numbers its accounts from 1; this is the number the next one gets. */
-async function nextAccount(network: Network, venue: string): Promise<bigint> {
-  const { entries } = await rpcServer(network).getLedgerEntries(new Contract(venue).getFootprint());
-  const data = entries[0]?.val;
-  if (data?.type !== "contractData" || data.contractData.val.type !== "scvContractInstance") return 1n;
-  for (const { key, val } of data.contractData.val.instance.storage ?? []) {
-    const name = scValToNative(key) as unknown;
-    if (Array.isArray(name) && name[0] === "NextAccount") return scValToNative(val) as bigint;
-  }
-  return 1n;
-}
-
-/** The program's ledger key for a challenge. */
-function challengeKey(program: string, id: bigint): xdr.LedgerKey {
-  return xdr.LedgerKey.contractData(
-    new xdr.LedgerKeyContractData({
-      contract: new Address(program).toScAddress(),
-      key: nativeToScVal([nativeToScVal("Challenge", { type: "symbol" }), nativeToScVal(id, { type: "u64" })]),
-      durability: xdr.ContractDataDurability.persistent,
-    }),
-  );
-}
 
 /**
  * Every challenge the program has sold, oldest first, as stored (a halted
@@ -40,33 +15,17 @@ function challengeKey(program: string, id: bigint): xdr.LedgerKey {
  * keeper does within a pass). One request per 200 venue accounts.
  */
 export async function allChallenges(network: Network, deployment: Deployment): Promise<Challenge[]> {
-  const server = rpcServer(network);
-  const program = deployment.contracts.prop_challenge.id;
-  const end = await nextAccount(network, deployment.contracts.venue.id);
-  const ids = Array.from({ length: Number(end) - 1 }, (_, i) => BigInt(i + 1));
-  const out: Challenge[] = [];
-  for (let i = 0; i < ids.length; i += KEYS_PER_REQUEST) {
-    // A challenge's id is the venue account opened for it; ids of other
-    // accounts (funded stages, other programs) have no entry and are left out.
-    const { entries } = await server.getLedgerEntries(...ids.slice(i, i + KEYS_PER_REQUEST).map((id) => challengeKey(program, id)));
-    for (const { val } of entries) {
-      if (val.type === "contractData") out.push(challengeFrom(scValToNative(val.contractData.val) as object));
-    }
-  }
-  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+  const ledger = new LedgerReader(network, deployment.contracts.venue.id);
+  const { next } = await ledger.nextAccount();
+  const ids = Array.from({ length: Number(next) - 1 }, (_, i) => BigInt(i + 1));
+  const { found } = await ledger.challenges([deployment.contracts.prop_challenge.id], ids);
+  return found.map((f) => f.challenge).sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
 /** Tokens the program's contract holds, read from the token's own ledger entry rather than from the program's books. */
 export async function vaultHoldings(network: Network, deployment: Deployment): Promise<bigint> {
   const { id, token } = deployment.contracts.prop_challenge;
-  const key = xdr.LedgerKey.contractData(
-    new xdr.LedgerKeyContractData({
-      contract: new Address(token).toScAddress(),
-      key: xdr.ScVal.scvVec([nativeToScVal("Balance", { type: "symbol" }), new Address(id).toScVal()]),
-      durability: xdr.ContractDataDurability.persistent,
-    }),
-  );
-  const { entries } = await rpcServer(network).getLedgerEntries(key);
+  const { entries } = await rpcServer(network).getLedgerEntries(entryKey(token, "Balance", id));
   const data = entries[0]?.val;
   if (data?.type !== "contractData") return 0n;
   return (scValToNative(data.contractData.val) as { amount: bigint }).amount;

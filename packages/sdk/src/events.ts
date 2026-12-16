@@ -37,7 +37,17 @@ export function isLastPage(page: Pick<EventPage, "raw" | "cursor" | "latestLedge
 }
 
 /** Ledger of an event cursor ("<position>-<index>"; the position's high half is the ledger). */
-const ledgerOf = (cursor: string) => Number(BigInt(cursor.split("-")[0] || 0) >> 32n);
+export const ledgerOf = (cursor: string) => Number(BigInt(cursor.split("-")[0] || 0) >> 32n);
+
+/**
+ * Whether the RPC no longer holds the events after `cursor`, by its answer
+ * `e`. A node that has not got that far yet answers in the same words, and
+ * is worth asking again.
+ */
+export function cursorLost(e: unknown, cursor: string): boolean {
+  const oldest = /ledger range: (\d+) - \d+/.exec(String((e as { message?: unknown } | undefined)?.message))?.[1];
+  return oldest !== undefined && ledgerOf(cursor) < Number(oldest);
+}
 
 /** Reads and decodes venue and program events with the generated specs. */
 export class EventReader {

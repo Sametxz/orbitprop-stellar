@@ -1,10 +1,13 @@
 // Pure keeper bookkeeping: venue events and account states in, accounts to
 // advance out. No IO here, so it is unit-tested offline.
 //
+// Only accounts our programs opened are known here. Anyone can open accounts
+// on the venue, as many as they pay for; theirs cost the keeper nothing.
+//
 // Every update is idempotent (sets, not counters), so seeding from contract
 // state and then replaying events that the state already reflects is safe.
 
-import { Stage, Status, type AccountState, type OrbitEvent, type OrderReq } from "@orbitprop/sdk";
+import { Stage, Status, type AccountInfo, type AccountState, type OrbitEvent, type OrderReq } from "@orbitprop/sdk";
 
 export interface Track {
   /** Market orders (opens, closes): order id -> active_from (unix seconds). */
@@ -19,30 +22,20 @@ export interface Track {
   halted: boolean;
   /** Intents are queued or the last advance did not catch up: advance again without waiting for a sweep. */
   behind: boolean;
-  /** Seconds after a tick before it is final; unknown until read from `info`. */
+  /** Seconds after a tick before it is final; unknown until its terms are read. */
   finalityLag?: bigint;
-  /** The account's oracle, read from `info` with the lag. */
+  /** The account's oracle, read with the lag. */
   oracle?: string;
-  /** The program that opened it, read from `info` with the lag. */
+  /** The program that opened it; one known only from our current program's events belongs to that one. */
   manager?: string;
-  /**
-   * Opened by another manager than our programs. Anyone can open venue
-   * accounts; the keeper spends its fees only on the programs' own.
-   */
-  foreign: boolean;
-  /**
-   * Its challenge has moved on to a new account. Nothing done here counts any
-   * more, so the keeper no longer pays to advance it. This is final.
-   */
-  left: boolean;
+  /** Its trader. */
+  owner?: string;
   /** The program's challenge whose current account this is. */
   challenge?: bigint;
-  /** The challenge is recorded as failed (its reserve is back in the vault). */
-  released: boolean;
-  /** Looked for this account's challenge in program state already. */
-  lookedUp: boolean;
-  /** When to look again after a failed lookup. Apart from `retryAt`: a lookup must never hold up an advance. */
+  /** When to look for this account's challenge again. Apart from `retryAt`: a lookup must never hold up an advance. */
   lookUpAt: number;
+  /** When its trader last gave an order, or when we first saw it, if that was later (unix seconds). */
+  touched: number;
   /** Chain time of the last advance we sent (unix seconds). */
   lastAdvance: number;
   /** Consecutive failed calls for this account, and when to try again. */
@@ -51,6 +44,9 @@ export interface Track {
 }
 
 export type Tracks = Map<bigint, Track>;
+
+/** The programs whose accounts are ours. */
+export type Ours = { has(id: string): boolean };
 
 export function track(tracks: Tracks, account: bigint): Track {
   let t = tracks.get(account);
@@ -61,11 +57,8 @@ export function track(tracks: Tracks, account: bigint): Track {
       positions: new Set(),
       halted: false,
       behind: false,
-      foreign: false,
-      left: false,
-      released: false,
-      lookedUp: false,
       lookUpAt: 0,
+      touched: 0,
       lastAdvance: 0,
       failures: 0,
       retryAt: 0,
@@ -83,36 +76,43 @@ function conditional(req: OrderReq | undefined): boolean {
 /**
  * Apply one decoded event. Of the program's events, only those that tie a
  * challenge to an account or record a failure matter. A challenge's id is
- * the id of the account it joined with. `programs` are ours: an account any
- * other manager opens is known to be foreign at once, without reading it.
+ * the id of the account it joined with. Events of an account that is not
+ * known change nothing: it is a stranger's, or one of ours that the seed has
+ * not reached yet and will read as it is then.
  */
-export function apply(tracks: Tracks, e: OrbitEvent, programs?: { has(id: string): boolean }): void {
+export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
   if (e.source === "prop_challenge") {
     const pe = e.event;
     if (pe.name === "Joined" && pe.data.account !== undefined) {
-      seedChallenge(tracks, pe.data.account, { account: pe.data.account, stage: Stage.Phase1 });
+      moveTo(tracks, pe.data.account, pe.data.account);
     } else if (pe.name === "PhaseAdvanced" && pe.data.account !== undefined) {
       moveTo(tracks, pe.data.challenge, pe.data.account);
     } else if (pe.name === "ChallengeFailed") {
-      for (const t of tracks.values()) if (t.challenge === pe.data.challenge) t.released = true;
+      // Its reserve is back in the vault: nothing is left to do for it.
+      for (const [id, t] of tracks) if (t.challenge === pe.data.challenge) tracks.delete(id);
     }
     return;
   }
   if (e.source !== "venue") return;
   const ev = e.event;
-  const t = track(tracks, ev.data.account);
+  if (ev.name === "AccountOpened") {
+    if (ev.data.manager === undefined || !ours.has(ev.data.manager)) return;
+    const t = track(tracks, ev.data.account);
+    t.manager = ev.data.manager;
+    t.owner = ev.data.owner;
+    return;
+  }
+  const t = tracks.get(ev.data.account);
+  if (!t) return;
   switch (ev.name) {
-    case "AccountOpened":
-      if (ev.data.manager === undefined) break;
-      t.manager = ev.data.manager;
-      if (programs) t.foreign = !programs.has(ev.data.manager);
-      break;
     case "OrderPlaced":
+      t.touched = Math.max(t.touched, e.meta.closedAt);
       if (ev.data.order === undefined || ev.data.active_from === undefined) break;
       if (conditional(ev.data.req)) t.resting.add(ev.data.order);
       else t.pending.set(ev.data.order, ev.data.active_from);
       break;
     case "IntentQueued":
+      t.touched = Math.max(t.touched, e.meta.closedAt);
       t.behind = true;
       break;
     case "OrderFilled":
@@ -142,85 +142,74 @@ export function apply(tracks: Tracks, e: OrbitEvent, programs?: { has(id: string
   }
 }
 
-/** Replace what is known about an account with its stored state. */
-export function seed(tracks: Tracks, account: bigint, s: AccountState): void {
+/** The terms an account was opened with; they never change. */
+export function terms(t: Track, info: AccountInfo): void {
+  t.finalityLag = info.finality_lag;
+  t.oracle = info.oracle;
+  t.manager = info.manager;
+  t.owner = info.owner;
+}
+
+/** Replace what is known about an account of ours with what is stored, as read at `now`. */
+export function seed(tracks: Tracks, account: bigint, s: AccountState, info?: AccountInfo, now = 0): void {
   const t = track(tracks, account);
   t.pending = new Map(s.orders.filter((o) => !conditional(o.req)).map((o) => [o.id, o.active_from]));
   t.resting = new Set(s.orders.filter((o) => conditional(o.req)).map((o) => o.id));
   t.positions = new Set(s.positions.map((p) => p.id));
   t.halted = s.status === Status.Halted;
   t.behind = !t.halted && s.intents.length > 0;
-}
-
-/** The challenge has moved on from this account. */
-function leave(t: Track): void {
-  t.challenge = undefined;
-  t.left = true;
+  t.touched = Math.max(t.touched, now);
+  if (info) terms(t, info);
 }
 
 /**
- * The challenge runs on `account`; the ones before it are done with it. The
- * venue numbers accounts upwards, so old news (an event the stored state
- * already reflects) names a lower account than the one known, and only that
- * lower one is left.
+ * The challenge runs on `account`; the ones before it are done with it, so
+ * they are forgotten. The venue numbers accounts upwards, so old news (an
+ * event the stored state already reflects) names a lower account than the
+ * one known, and only that lower one goes.
  */
-function moveTo(tracks: Tracks, challenge: bigint, account: bigint): Track | undefined {
-  const t = track(tracks, account);
+function moveTo(tracks: Tracks, challenge: bigint, account: bigint): void {
   for (const [id, o] of tracks) {
     if (o.challenge !== challenge || id === account) continue;
     if (id > account) {
-      leave(t);
-      return undefined;
+      tracks.delete(account);
+      return;
     }
-    leave(o);
+    tracks.delete(id);
   }
-  if (t.left) return undefined;
-  t.challenge = challenge;
-  t.released = false;
-  return t;
+  track(tracks, account).challenge = challenge;
 }
 
 /**
- * Tie a challenge to its current account, from stored program state, and mark
- * the accounts it has passed. (Programs from before every phase had its own
- * account store no `phase2`.)
+ * Tie a challenge to its current account, from stored program state, and
+ * forget the accounts it has passed, and all of them once it has failed.
+ * (Programs from before every phase had its own account store no `phase2`.)
  */
 export function seedChallenge(tracks: Tracks, challenge: bigint, ch: { account: bigint; phase2?: bigint; stage: Stage }): void {
-  for (const past of [challenge, ch.phase2]) {
-    const o = past === undefined || past === ch.account ? undefined : tracks.get(past);
-    if (o) leave(o);
-  }
-  const t = moveTo(tracks, challenge, ch.account);
-  if (!t) return;
-  t.released = ch.stage === Stage.Failed;
-  t.lookedUp = true;
+  for (const past of [challenge, ch.phase2]) if (past !== undefined && past !== ch.account) tracks.delete(past);
+  if (ch.stage === Stage.Failed) tracks.delete(ch.account);
+  else moveTo(tracks, challenge, ch.account);
 }
 
 /** Whether advancing the account could do anything, now or at a later tick. */
 const working = (t: Track) => t.behind || t.pending.size + t.resting.size + t.positions.size > 0;
 
 /**
- * Accounts whose challenge matters now but is unknown (seeded from state
- * rather than followed from its events): halted ones, to record the failure,
- * and ones with work, to skip those their challenge has left. Look it up once
- * in program state.
+ * Accounts whose challenge matters now but is unknown, because a program we
+ * read no events of opened them: halted ones, to record the failure, and ones
+ * with work, to skip those their challenge has left. It is in the program's
+ * state.
  */
 export function needsChallenge(tracks: Tracks, now: number): bigint[] {
-  return [...tracks]
-    .filter(([, t]) => (t.halted || working(t)) && !t.foreign && !t.left && t.challenge === undefined && !t.lookedUp && t.lookUpAt <= now)
-    .map(([a]) => a);
+  return [...tracks].filter(([, t]) => (t.halted || working(t)) && t.challenge === undefined && t.lookUpAt <= now).map(([a]) => a);
 }
 
 /**
- * Challenges to record as failed: their current account has halted and the
- * program has not freed their reserve yet (not while backing off).
+ * Challenges to record as failed, which frees their reserve: their current
+ * account has halted (not while backing off).
  */
 export function releasable(tracks: Tracks, now: number): Array<{ account: bigint; challenge: bigint }> {
-  const out: Array<{ account: bigint; challenge: bigint }> = [];
-  for (const [account, t] of tracks) {
-    if (t.halted && t.challenge !== undefined && !t.released && t.retryAt <= now) out.push({ account, challenge: t.challenge });
-  }
-  return out;
+  return [...tracks].flatMap(([account, t]) => (t.halted && t.challenge !== undefined && t.retryAt <= now ? [{ account, challenge: t.challenge }] : []));
 }
 
 /** Record the outcome of an advance call (`undefined`: nothing to do). */
@@ -231,6 +220,18 @@ export function advanced(t: Track, now: number, report?: { more: boolean; halted
   t.behind = report?.more ?? false;
   if (report?.halted) t.halted = true;
 }
+
+/** Longest time between two sweeps of an account whose trader is away. */
+export const MAX_SWEEP_SECS = 600;
+
+/**
+ * Seconds between two sweeps of an account: `base` while its trader is
+ * around, and more the longer they have been away (a sixtieth of that time).
+ * Nothing changes for them, since their next order settles what is left; but
+ * one order left lying costs little, however long it lies there.
+ */
+export const sweepEvery = (t: Pick<Track, "touched">, now: number, base: number): number =>
+  Math.max(base, Math.min(MAX_SWEEP_SECS, Math.floor((now - t.touched) / 60)));
 
 /** Seconds between two tries to look up an account's challenge. */
 export const LOOKUP_RETRY_SECS = 60;
@@ -247,7 +248,7 @@ export function failed(t: Track, now: number, baseSecs: number): void {
 export interface DueOptions {
   /** Chain time, unix seconds. */
   now: number;
-  /** Advance accounts with open positions or conditional orders at least this often (seconds); 0 = never. */
+  /** Advance accounts with open positions or conditional orders this often while their traders are around (seconds); 0 = never. */
   sweepSecs: number;
   /** Most accounts per pass besides those with due orders, so that these are never held up. */
   maxSweeps?: number;
@@ -257,29 +258,29 @@ export type Reason = "order" | "behind" | "sweep";
 
 /**
  * Accounts worth an `advance` now: first every account with a market order
- * whose first tick is final (by account id), then at most `maxSweeps` others,
- * least recently advanced first: accounts that are behind, and accounts with
- * open positions or conditional orders not advanced for `sweepSecs`. Accounts their challenge has left, accounts backing off after errors, and
- * accounts with an unknown finality lag, are not returned; read their `info`
- * first (see {@link needsInfo}).
+ * whose first tick is final, the one that has waited longest since it was
+ * due or last tried first, so that neither somebody's many accounts nor a
+ * price feed that stands still keeps another waiting for ever; then at most
+ * `maxSweeps` others, least recently advanced first: accounts that are
+ * behind, and accounts with open positions or conditional orders whose sweep
+ * is due (see {@link sweepEvery}). Accounts backing off after errors, and
+ * accounts whose terms are unknown, are not returned; read those first (see
+ * {@link needsInfo}).
  */
 export function due(tracks: Tracks, o: DueOptions): Array<{ account: bigint; reason: Reason }> {
-  const urgent: Array<{ account: bigint; reason: Reason }> = [];
+  const urgent: Array<{ account: bigint; reason: Reason; last: number }> = [];
   const sweeps: Array<{ account: bigint; reason: Reason; last: number }> = [];
-  const now = BigInt(o.now);
   for (const [account, t] of tracks) {
-    if (t.halted || t.foreign || t.left || t.finalityLag === undefined || t.retryAt > o.now) continue;
-    const lag = t.finalityLag;
-    if ([...t.pending.values()].some((from) => from + lag <= now)) urgent.push({ account, reason: "order" });
+    if (t.halted || t.finalityLag === undefined || t.retryAt > o.now) continue;
+    const since = Math.min(...[...t.pending.values()].map((from) => Number(from + t.finalityLag!)));
+    if (since <= o.now) urgent.push({ account, reason: "order", last: Math.max(since, t.lastAdvance) });
     else if (t.behind) sweeps.push({ account, reason: "behind", last: t.lastAdvance });
-    else if (o.sweepSecs > 0 && t.positions.size + t.resting.size > 0 && o.now - t.lastAdvance >= o.sweepSecs) {
+    else if (o.sweepSecs > 0 && t.positions.size + t.resting.size > 0 && o.now - t.lastAdvance >= sweepEvery(t, o.now, o.sweepSecs)) {
       sweeps.push({ account, reason: "sweep", last: t.lastAdvance });
     }
   }
-  urgent.sort((a, b) => (a.account < b.account ? -1 : 1));
-  sweeps.sort((a, b) => a.last - b.last || (a.account < b.account ? -1 : 1));
-  const picked = sweeps.slice(0, o.maxSweeps ?? Infinity).map(({ account, reason }) => ({ account, reason }));
-  return [...urgent, ...picked];
+  for (const list of [urgent, sweeps]) list.sort((a, b) => a.last - b.last || (a.account < b.account ? -1 : 1));
+  return [...urgent, ...sweeps.slice(0, o.maxSweeps ?? Infinity)].map(({ account, reason }) => ({ account, reason }));
 }
 
 /**
@@ -310,13 +311,7 @@ export function batches<T extends { account: bigint }>(list: T[], tracks: Tracks
   return out;
 }
 
-/**
- * Live accounts with work whose finality lag has not been read yet (and are
- * not backing off), those of a known challenge first.
- */
-export function needsInfo(tracks: Tracks, now: number): bigint[] {
-  return [...tracks]
-    .filter(([, t]) => working(t) && !t.halted && !t.left && !t.foreign && t.finalityLag === undefined && t.retryAt <= now)
-    .sort(([, a], [, b]) => Number(b.challenge !== undefined) - Number(a.challenge !== undefined))
-    .map(([a]) => a);
+/** Live accounts with work whose terms have not been read yet. */
+export function needsInfo(tracks: Tracks): bigint[] {
+  return [...tracks].filter(([, t]) => working(t) && !t.halted && t.finalityLag === undefined).map(([a]) => a);
 }

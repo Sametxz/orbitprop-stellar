@@ -1,12 +1,17 @@
 import {
   EventReader,
+  LedgerReader,
   MAX_BATCH,
-  OrbitError,
   PriceArchive,
   PropChallenge,
   Stage,
   Venue,
   challengePrograms,
+  cursorLost,
+  formatUnits,
+  holdings,
+  isLastPage,
+  ledgerOf,
   reflectorAdapters,
   type Deployment,
   type Network,
@@ -24,18 +29,17 @@ import {
   releasable,
   seed,
   seedChallenge,
+  terms,
   type Reason,
   type Tracks,
 } from "./plan.js";
 
 export interface KeeperOptions {
   sweepSecs: number;
-  /** Most sweeps per pass (default 5). */
+  /** Most sweeps per pass (default: one batch). */
   maxSweeps?: number;
   /** First retry delay for a failing account, seconds (default 4; doubles, capped). */
   backoffSecs?: number;
-  /** Concurrent reads while seeding (default 8). */
-  seedConcurrency?: number;
   /** Most accounts per `advance_many` (default and cap: the venue's MAX_BATCH). */
   batch?: number;
   log?: (entry: Record<string, unknown>) => void;
@@ -46,16 +50,26 @@ export interface KeeperOptions {
  * chooses when ticks are processed; the venue makes the outcome the same for
  * any timing, so a slow or missing keeper delays results but cannot change them.
  *
- * On start (and whenever its event cursor is lost) it seeds every account
- * from stored contract state and follows events from then on, so it does not
- * depend on how long the RPC keeps events, and a restart loses nothing.
+ * The one thing it must not be late for is the price archive: the feed forgets
+ * a price after about a day. So every pass begins with it, whatever else fails,
+ * and the rest of a pass is bounded.
+ *
+ * On start (and if the RPC has dropped the events after its cursor) it follows
+ * events from now on and reads our programs' challenges and their accounts as
+ * stored, a few requests a pass, so it does not depend on how long the RPC
+ * keeps events and a restart loses nothing. Anyone can open accounts on the
+ * venue; those that our programs did not open are not followed.
  */
 export class Keeper {
   readonly tracks: Tracks = new Map();
-  private readonly reader: EventReader;
+  private readonly events: EventReader;
+  private readonly ledger: LedgerReader;
   private readonly venue: Venue;
   private cursor?: string;
-  private now = 0;
+  /** The challenges still to read from storage: venue accounts `next` up to, not including, `end`. */
+  private unread?: { next: bigint; end?: bigint };
+  /** Chain time of the last events read, unix seconds; the clock's until then. */
+  private now = Math.floor(Date.now() / 1000);
   private readonly log: (entry: Record<string, unknown>) => void;
   /** The current program, and those it replaced: challenges bought there go on until they end. */
   private readonly programs: Map<string, PropChallenge>;
@@ -65,123 +79,155 @@ export class Keeper {
    * a price after about a day.
    */
   private readonly archives: PriceArchive[];
-  /** Wall-clock ms of the last sign of progress: an account read, an event page or a transaction signed. */
+  /** Wall-clock ms of the last sign of progress: stored entries read, an event page or a transaction signed. */
   lastProgress = Date.now();
   /** Ledger time of each archive's last archive-behind alert (one every ARCHIVE_BEHIND_REPEAT_SECS). */
   private readonly behindAlertAt = new Map<string, number>();
+  private balanceCheckedAt = -Infinity;
+  private readonly balance: () => Promise<bigint>;
 
   constructor(
     network: Network,
     deployment: Deployment,
-    signer: Signer,
+    private readonly signer: Signer,
     private readonly opts: KeeperOptions,
   ) {
-    this.reader = new EventReader(network, deployment);
+    this.events = new EventReader(network, deployment);
+    this.ledger = new LedgerReader(network, deployment.contracts.venue.id);
     // Every transaction the keeper signs counts as progress for the watchdog.
-    const inner = signer;
-    signer = {
-      ...inner,
+    const counted: Signer = {
+      ...signer,
       signTransaction: async (...a: Parameters<Signer["signTransaction"]>) => {
         this.beat();
-        const out = await inner.signTransaction(...a);
+        const out = await signer.signTransaction(...a);
         this.beat();
         return out;
       },
     };
-    this.venue = new Venue(network, deployment.contracts.venue.id, signer);
-    this.programs = new Map(challengePrograms(deployment).map((id) => [id, new PropChallenge(network, id, signer)]));
-    this.archives = reflectorAdapters(deployment).map((id) => new PriceArchive(network, id, signer));
+    this.venue = new Venue(network, deployment.contracts.venue.id, counted);
+    this.programs = new Map(challengePrograms(deployment).map((id) => [id, new PropChallenge(network, id, counted)]));
+    this.archives = reflectorAdapters(deployment).map((id) => new PriceArchive(network, id, counted));
+    this.balance = async () => (await holdings(network, { code: "XLM" }, signer.address)).spendableXlm;
     this.log = opts.log ?? ((e) => console.log(JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
+  }
+
+  /** Whether every stored challenge has been read since the start. */
+  get ready(): boolean {
+    return this.cursor !== undefined && this.unread === undefined;
   }
 
   private beat(): void {
     this.lastProgress = Date.now();
   }
 
-  /** Read every account's stored state, ids 1, 2, ... until one is missing. */
-  async seedAll(): Promise<number> {
-    const n = this.opts.seedConcurrency ?? 8;
-    let next = 1n;
-    let done = false;
-    let seeded = 0;
-    const worker = async () => {
-      while (!done) {
-        const id = next++;
-        try {
-          seed(this.tracks, id, await this.venue.state(id));
-          seeded++;
-          this.beat();
-        } catch (e) {
-          if (e instanceof OrbitError && e.code === "AccountNotFound") done = true;
-          else throw e;
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: n }, worker));
-    return seeded;
-  }
-
-  /** Read all new events (seeding first if there is no cursor). Returns how many were applied. */
-  async catchUp(): Promise<number> {
-    if (!this.cursor) {
-      // Events from this ledger on are read after the seed; any overlap with
-      // the seeded state is harmless because applying events is idempotent.
-      const latest = await this.reader.server.getLatestLedger();
-      const seeded = await this.seedAll();
-      const page = await this.reader.read({ startLedger: latest.sequence }, 1);
-      this.log({ seeded, fromLedger: latest.sequence });
-      for (const e of page.events) apply(this.tracks, e, this.programs);
-      this.cursor = page.cursor;
-      this.now = page.latestTime;
-    }
+  /**
+   * Read the events since the last pass, a bounded number of pages. Returns
+   * how many were applied. Without a cursor it begins at the latest ledger,
+   * and everything stored is to be read once (again).
+   */
+  async follow(): Promise<number> {
     let applied = 0;
-    for (;;) {
+    for (let i = 0; i < PAGES_PER_PASS; i++) {
+      const from = this.cursor === undefined ? { startLedger: (await this.events.server.getLatestLedger()).sequence } : { cursor: this.cursor };
       let page;
       try {
-        page = await this.reader.read({ cursor: this.cursor! });
+        page = await this.events.read(from);
       } catch (e) {
-        // A cursor past the RPC's retention cannot be resumed: seed again next pass.
-        this.cursor = undefined;
+        if (this.cursor !== undefined && cursorLost(e, this.cursor)) {
+          this.cursor = undefined;
+          this.log({ at: this.now, alert: "events-lost", error: message(e) });
+        }
         throw e;
       }
+      if (this.cursor === undefined) this.unread = { next: 1n };
       this.beat();
       for (const e of page.events) apply(this.tracks, e, this.programs);
       applied += page.events.length;
       this.cursor = page.cursor;
       this.now = page.latestTime;
-      if (page.events.length === 0) return applied;
+      if (isLastPage(page)) break;
     }
+    return applied;
   }
 
-  /** One pass: catch up, read missing lags, advance what is due, free failed reserves. */
-  async tick(): Promise<{ events: number; advanced: number }> {
-    const events = await this.catchUp();
-    const backoff = this.opts.backoffSecs ?? 4;
-    for (const account of needsInfo(this.tracks, this.now).slice(0, READS_PER_PASS)) {
-      const t = this.tracks.get(account)!;
-      try {
-        const info = await this.venue.info(account);
-        t.finalityLag = info.finality_lag;
-        t.oracle = info.oracle;
-        t.manager = info.manager;
-        t.foreign = !this.programs.has(info.manager);
-        this.beat();
-      } catch (e) {
-        failed(t, this.now, backoff);
-        this.log({ at: this.now, account, step: "info", error: message(e) });
-      }
+  /**
+   * Read the next stored challenges of our programs, and the accounts they run
+   * on. What is read must be at least as new as the events applied so far: an
+   * RPC node that is behind the one that served them would bring back an order
+   * that is gone, and later events would not take it away. Newer is fine,
+   * since events the stored state already reflects change nothing.
+   */
+  async readStored(): Promise<void> {
+    if (!this.unread || this.cursor === undefined) return;
+    const events = ledgerOf(this.cursor);
+    const check = (ledger: number) => {
+      if (ledger < events) throw new Error(`storage read as of ledger ${ledger}, but events as of ${events}`);
+      this.beat();
+    };
+    if (this.unread.end === undefined) {
+      const { ledger, next } = await this.ledger.nextAccount();
+      check(ledger);
+      this.unread.end = next;
     }
-    // Archive new feed ticks first: the venue processes nothing past the archive.
+    const { end } = this.unread;
+    for (let i = 0; i < CHUNKS_PER_PASS && this.unread.next < end; i++) {
+      const { next } = this.unread;
+      const ids = Array.from({ length: Math.min(CHUNK, Number(end - next)) }, (_, k) => next + BigInt(k));
+      const challenges = await this.ledger.challenges([...this.programs.keys()], ids);
+      check(challenges.ledger);
+      const current = challenges.found.filter((f) => f.challenge.stage !== Stage.Failed).map((f) => f.challenge.account);
+      const accounts = await this.ledger.accounts(current);
+      check(accounts.ledger);
+      for (const { challenge } of challenges.found) seedChallenge(this.tracks, challenge.id, challenge);
+      for (const { id, info, state } of accounts.found) if (this.tracks.has(id)) seed(this.tracks, id, state, info, this.now);
+      this.unread.next += BigInt(ids.length);
+    }
+    if (this.unread.next < end) return;
+    this.unread = undefined;
+    this.log({ at: this.now, accounts: Number(end - 1n), followed: this.tracks.size });
+  }
+
+  /** Read the terms of accounts opened since the start that have work now. */
+  private async readTerms(): Promise<void> {
+    const accounts = needsInfo(this.tracks).slice(0, CHUNK);
+    if (accounts.length === 0) return;
+    for (const { id, info } of (await this.ledger.accounts(accounts)).found) terms(this.tracks.get(id)!, info);
+    this.beat();
+  }
+
+  /**
+   * One pass: archive new prices, catch up with events, advance what is due,
+   * free failed reserves. Fails if a read of the RPC did, but only after doing
+   * all that did not depend on it.
+   */
+  async tick(): Promise<{ events: number; advanced: number }> {
+    // First of all, since prices are the one thing that can be lost; and the
+    // venue processes nothing past the archive.
     await this.record();
+    await this.checkBalance();
+    const events = await this.follow();
+    const errors: unknown[] = [];
+    const backoff = this.opts.backoffSecs ?? 4;
+    for (const read of [() => this.readStored(), () => this.readTerms()]) await read().catch((e: unknown) => errors.push(e));
     await this.lookUpChallenges();
+    const count = await this.advanceDue(backoff);
+    await this.releaseFailed(backoff);
+    if (errors.length > 0) throw errors[0];
+    return { events, advanced: count };
+  }
+
+  private async advanceDue(backoff: number): Promise<number> {
     let count = 0;
     const list = due(this.tracks, {
       now: this.now,
       sweepSecs: this.opts.sweepSecs,
-      maxSweeps: this.opts.maxSweeps ?? 5,
+      maxSweeps: this.opts.maxSweeps ?? MAX_BATCH,
     });
     const size = Math.max(1, Math.min(this.opts.batch ?? MAX_BATCH, MAX_BATCH));
+    const until = Date.now() + ADVANCE_MS_PER_PASS;
     for (const batch of batches(list, this.tracks, size)) {
+      // The rest goes first in the next pass, with newer prices and orders.
+      if (Date.now() > until) break;
       if (batch.length > 1) {
         try {
           const done = await this.venue.advanceMany(batch.map((b) => b.account));
@@ -204,31 +250,23 @@ export class Keeper {
       }
       for (const { account, reason } of batch) count += await this.advanceOne(account, reason, backoff);
     }
-    await this.releaseFailed(backoff);
-    return { events, advanced: count };
+    return count;
   }
 
-  /** Find the challenges of accounts known only from their stored state. */
+  /** Find the challenges of accounts whose opening we saw but not their challenge, because a replaced program opened them. */
   private async lookUpChallenges(): Promise<void> {
-    for (const account of needsChallenge(this.tracks, this.now).slice(0, READS_PER_PASS)) {
-      const t = this.tracks.get(account)!;
-      // Found with another account of the same trader.
-      if (t.lookedUp || t.left) continue;
+    for (const account of needsChallenge(this.tracks, this.now).slice(0, LOOKUPS_PER_PASS)) {
+      const t = this.tracks.get(account);
+      // Found, or found to be done with, along with another account of the same trader.
+      if (!t || t.challenge !== undefined) continue;
+      t.lookUpAt = this.now + LOOKUP_RETRY_SECS;
+      const program = t.manager !== undefined ? this.programs.get(t.manager) : undefined;
+      if (!program || t.owner === undefined) continue;
       try {
-        const info = await this.venue.info(account);
-        t.manager = info.manager;
-        const program = this.programs.get(info.manager);
-        t.foreign = !program;
-        if (program) {
-          for (const id of await program.challengesOf(info.owner)) {
-            seedChallenge(this.tracks, id, await program.challenge(id));
-            this.beat();
-          }
-        }
-        t.lookedUp = true;
+        const ids = await program.challengesOf(t.owner);
+        for (const { challenge } of (await this.ledger.challenges([program.contractId], ids)).found) seedChallenge(this.tracks, challenge.id, challenge);
         this.beat();
       } catch (e) {
-        t.lookUpAt = this.now + LOOKUP_RETRY_SECS;
         this.log({ at: this.now, account, step: "challenge", error: message(e), retryAt: t.lookUpAt });
       }
     }
@@ -236,15 +274,14 @@ export class Keeper {
 
   /** Record halted challenges as failed so their reserve returns to the vault. */
   private async releaseFailed(backoff: number): Promise<void> {
-    await this.lookUpChallenges();
     for (const { account, challenge } of releasable(this.tracks, this.now)) {
       const t = this.tracks.get(account)!;
       try {
-        const stage = await this.programOf(t).release(challenge);
-        t.released = stage === Stage.Failed;
+        const released = (await this.programOf(t).release(challenge)) === Stage.Failed;
+        if (released) this.tracks.delete(account);
         // Not failed although the account halted: unexpected, so back off.
-        if (!t.released) failed(t, this.now, backoff);
-        this.log({ at: this.now, account, challenge, released: t.released });
+        else failed(t, this.now, backoff);
+        this.log({ at: this.now, account, challenge, released });
       } catch (e) {
         failed(t, this.now, backoff);
         this.log({ at: this.now, account, challenge, step: "release", error: message(e), retryAt: t.retryAt });
@@ -317,18 +354,37 @@ export class Keeper {
     }
   }
 
+  /** Say in time that the keeper's key runs out of XLM: without any, nothing is archived. */
+  private async checkBalance(): Promise<void> {
+    if (this.now - this.balanceCheckedAt < BALANCE_EVERY_SECS) return;
+    try {
+      const xlm = await this.balance();
+      this.balanceCheckedAt = this.now;
+      if (xlm < LOW_BALANCE) this.log({ at: this.now, alert: "low-balance", address: this.signer.address, xlm: formatUnits(xlm) });
+    } catch (e) {
+      this.log({ at: this.now, step: "balance", error: message(e) });
+    }
+  }
 }
 
-/**
- * Most accounts looked up one by one per pass. Anyone can open accounts, so
- * after a restart many strangers' accounts must not hold up the orders that
- * are due.
- */
-export const READS_PER_PASS = 100;
+/** Most event pages (of 200) per pass, so that somebody's flood of events does not hold up the prices. */
+export const PAGES_PER_PASS = 20;
+/** Venue accounts per step of reading what is stored: a step is one request per program, and up to two for the accounts. */
+export const CHUNK = 200;
+/** Most such steps per pass. */
+export const CHUNKS_PER_PASS = 10;
+/** Most accounts whose challenge is looked up per pass. */
+const LOOKUPS_PER_PASS = 20;
+/** Longest time spent on advancing accounts in one pass, ms. */
+const ADVANCE_MS_PER_PASS = 60_000;
 /** Seconds the archive's head may trail the clock before the keeper warns (feed stalled or archive not kept up). */
 export const ARCHIVE_BEHIND_ALERT_SECS = 3_600;
 /** Seconds between repeated archive-behind alerts. */
 export const ARCHIVE_BEHIND_REPEAT_SECS = 600;
+/** Seconds between two looks at the keeper's own balance. */
+export const BALANCE_EVERY_SECS = 600;
+/** XLM below which the keeper warns. With two archives it spent about 50 a day (December 2026), so this lasts ten days. */
+export const LOW_BALANCE = 500n * 10_000_000n;
 
 function message(e: unknown): string {
   return String((e as Error)?.message ?? e);
