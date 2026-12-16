@@ -6,6 +6,9 @@
 //! - `hostile_worlds_keep_the_books_and_the_outcomes` runs long random games
 //!   in which traders who know the future prices, strangers and the admin do
 //!   whatever the contracts let them, and checks the books after every move.
+//!   At the end everybody leaves, and nothing may stay locked up.
+//! - `a_price_source_cannot_use_the_signature_of_a_call_that_reads_it` sells
+//!   a product whose price source tries to spend what its callers hold.
 
 extern crate std;
 
@@ -211,10 +214,14 @@ fn walk(rng: &mut Rng, n: usize) -> std::vec::Vec<i128> {
         .collect()
 }
 
+/// Seconds between prices in the games: a day has 96 ticks, so days pass, and
+/// with them the time of accounts nobody uses.
+const TICK: u64 = 900;
+
 /// The price at a time: the series plays forward and then backward.
 fn btc_at(series: &[i128], t: u64) -> i128 {
     let turn = 2 * series.len() - 2;
-    let k = ((t - START_TIME) / RES) as usize % turn;
+    let k = (t / TICK - START_TIME / TICK) as usize % turn;
     series[k.min(turn - k)]
 }
 
@@ -230,7 +237,7 @@ fn answer<T, C: core::fmt::Debug, H: core::fmt::Debug>(
 
 /// The first tick after a time.
 fn next(t: u64) -> u64 {
-    t - t % RES + RES
+    t - t % TICK + TICK
 }
 
 /// A running game: the challenges sold in it, and a second venue on which
@@ -317,7 +324,7 @@ impl Game<'_> {
             let mut best = (0, VenueSide::Long, 0, 0);
             for (side, sign) in [(VenueSide::Long, 1), (VenueSide::Short, -1)] {
                 for hold in 1..=8u64 {
-                    let px = btc_at(btc, next(self.s.now()) + hold * RES);
+                    let px = btc_at(btc, next(self.s.now()) + hold * TICK);
                     let gain = sign * (px - from) * 10_000 / from;
                     if gain < -60 {
                         break;
@@ -345,7 +352,7 @@ impl Game<'_> {
                     take_profit: Some(p.2),
                 }),
             );
-            self.s.at(next(self.s.now()) + p.3 * RES + 25);
+            self.s.at(next(self.s.now()) + p.3 * TICK + TICK * 5 / 2);
             self.saw("expert trade");
         }
     }
@@ -354,7 +361,7 @@ impl Game<'_> {
     /// ticks. `st` is the account as they last saw it.
     fn trade(&mut self, rng: &mut Rng, ch: &Challenge, st: &AccountState, btc: &[i128]) {
         let market_now = btc_at(btc, self.s.now());
-        let up = btc_at(btc, self.s.now() + 5 * RES) > market_now;
+        let up = btc_at(btc, self.s.now() + 5 * TICK) > market_now;
         let side = if up != rng.chance(15) {
             VenueSide::Long
         } else {
@@ -437,12 +444,16 @@ impl Game<'_> {
         for (id, cap) in &self.bought {
             let ch = c.challenge(id);
             assert!(ch.reserved >= 0 && ch.paid >= 0);
-            // The cap bounds everything a challenge is ever paid.
-            if ch.stage == Stage::Failed {
+            // The cap bounds everything a challenge is ever paid, and all of
+            // it stays reserved until the challenge is over. Only an expired
+            // account with a payout due keeps less: that payout.
+            assert!(ch.reserved + ch.paid <= *cap);
+            if ch.stage.is_over() {
                 assert_eq!(ch.reserved, 0);
-                assert!(ch.paid <= *cap);
-            } else {
-                assert_eq!(ch.reserved + ch.paid, *cap);
+            } else if ch.reserved + ch.paid < *cap {
+                let status = self.s.venue().summary(&ch.account).status;
+                assert_eq!((ch.stage, status), (Stage::Funded, VenueStatus::Expired));
+                assert!(ch.reserved > 0);
             }
             // Profit used up is never less than what was paid for it.
             assert!(ch.claimed >= ch.paid);
@@ -452,8 +463,8 @@ impl Game<'_> {
                 assert_eq!((&ch.trader, ch.product), (&b.trader, b.product));
                 // A new account comes with a new stage, and only then.
                 let moved = ch.account != b.account;
-                assert_eq!(moved, ch.stage != b.stage && ch.stage != Stage::Failed);
-                if b.stage == Stage::Failed {
+                assert_eq!(moved, ch.stage != b.stage && !ch.stage.is_over());
+                if b.stage.is_over() {
                     assert_eq!(&ch, b);
                 }
             }
@@ -472,7 +483,27 @@ impl Game<'_> {
             all += self.s.balance(t);
         }
         assert_eq!(all, self.minted);
+        // The program's accounts are numbered in a row, whoever else opens some.
+        let opened = self.s.venue().opened(&self.s.program);
+        assert_eq!(
+            opened.map_or(0, |o| o.count),
+            self.twins.len() as u64,
+            "somebody opened an account in the program's name"
+        );
         now
+    }
+
+    /// Nothing a stranger or the admin did changed an outcome: every account
+    /// ends like its twin, which only its trader ever touched.
+    fn twins_agree(&self) {
+        let v = self.s.venue();
+        for (account, twin) in &self.twins {
+            for (venue, id) in [(&v, account), (&self.mirror, twin)] {
+                while venue.advance(id, &u64::MAX).more {}
+            }
+            let (a, b) = (v.state(account), self.mirror.state(twin));
+            assert_eq!(a, b, "account {account}");
+        }
     }
 }
 
@@ -480,19 +511,23 @@ impl Game<'_> {
 fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let btc = walk(&mut rng, 200);
-    let s = Setup::with_btc(&btc);
+    let s = Setup::with_ticks_of(TICK, &btc);
     let env = &s.env;
     let (c, v) = (s.client(), s.venue());
     let token = TokenClient::new(env, &s.token);
     let mint = StellarAssetClient::new(env, &s.token);
 
     // Three products: generous, with a small cap and a wait between payouts,
-    // and one that fails easily. The last has a finality lag.
+    // and one that fails easily. The last has a finality lag. They wait for
+    // their traders for a week, three days and one day.
     let mut products = std::vec![s.demo_sprint(), s.demo_sprint(), s.demo_sprint()];
     products[1].rules.cap_bps = 100;
-    products[1].rules.claim_gap_secs = 60;
+    products[1].rules.claim_gap_secs = 6 * TICK;
     products[2].limits.trail_bps = 40;
-    products[2].finality_lag = 25;
+    products[2].finality_lag = TICK * 5 / 2;
+    for (p, days) in products.iter_mut().zip([7, 3, 1]) {
+        p.limits.idle_secs = days * DAY;
+    }
     let cap = |p: &Product| {
         p.limits.start * i128::from(p.rules.cap_bps) * i128::from(p.rules.split_bps) / 100_000_000
     };
@@ -530,9 +565,9 @@ fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
             // Time passes: a moment, some ticks, or a long silence.
             0..=23 => {
                 let dt = match rng.below(20) {
-                    0..=7 => rng.below(RES) + 1,
-                    8..=18 => (rng.below(6) + 1) * RES,
-                    _ => (rng.below(60) + 1) * RES,
+                    0..=7 => rng.below(TICK) + 1,
+                    8..=18 => (rng.below(6) + 1) * TICK,
+                    _ => (rng.below(60) + 1) * TICK,
                 };
                 s.at(s.now() + dt);
             }
@@ -540,7 +575,7 @@ fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
             // brings the account some of the way, and then its trader is back
             // and acts before it has caught up.
             24 => {
-                let dt = (rng.below(300) + 130) * RES;
+                let dt = (rng.below(300) + 130) * TICK;
                 s.at(s.now() + dt);
                 let Some((view, ch)) = some else { continue };
                 v.advance(&ch.account, &(s.now() - rng.below(dt)));
@@ -631,7 +666,7 @@ fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
                 let Some((view, ch)) = some else { continue };
                 match rng.below(5) {
                     0 => {
-                        let until = s.now() - rng.below(40) * RES;
+                        let until = s.now() - rng.below(40) * TICK;
                         v.advance(&ch.account, &until);
                     }
                     1 => {
@@ -643,10 +678,22 @@ fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
                     }
                     2 => {
                         let stage = c.release(&ch.id);
-                        let halted = view.state.status == VenueStatus::Halted;
-                        assert_eq!(stage == Stage::Failed, halted || ch.stage == Stage::Failed);
-                        if stage == Stage::Failed && ch.stage != stage {
-                            g.saw("failed");
+                        if ch.stage.is_over() {
+                            assert_eq!(stage, ch.stage);
+                        } else {
+                            let due = c.challenge(&ch.id).reserved > 0;
+                            let want = match view.state.status {
+                                VenueStatus::Active => ch.stage,
+                                VenueStatus::Halted => Stage::Failed,
+                                VenueStatus::Expired if due => Stage::Funded,
+                                VenueStatus::Expired => Stage::Expired,
+                            };
+                            assert_eq!(stage, want);
+                            match view.state.status {
+                                VenueStatus::Active => {}
+                                VenueStatus::Halted => g.saw("failed"),
+                                VenueStatus::Expired => g.saw("expired"),
+                            }
                         }
                     }
                     3 => {
@@ -718,15 +765,32 @@ fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
         books = g.check(&books);
     }
 
-    // Nothing a stranger or the admin did changed an outcome: every account
-    // ends like its twin, which only its trader ever touched.
-    s.at(s.now() + 100);
-    for (account, twin) in &g.twins {
-        for (venue, id) in [(&v, account), (&g.mirror, twin)] {
-            while venue.advance(id, &u64::MAX).more {}
-        }
-        assert_eq!(v.state(account), g.mirror.state(twin), "account {account}");
+    s.at(s.now() + 10 * TICK);
+    g.twins_agree();
+
+    // Everybody leaves. Strangers alone can end what is left, and give the
+    // vault back all that nobody has earned.
+    s.at(s.now() + 8 * DAY);
+    g.twins_agree();
+    env.set_auths(&[]);
+    for (id, _) in &g.bought {
+        c.release(id);
     }
+    env.mock_all_auths();
+    books = g.check(&books);
+    // What somebody has earned waits for them.
+    for ch in books.values().filter(|ch| !ch.stage.is_over()) {
+        assert_eq!(c.claim(&ch.trader, &ch.id), ch.reserved);
+        g.saw("late payout");
+    }
+    g.check(&books);
+    // And then nothing is left that nobody can move.
+    let vault = c.vault();
+    assert_eq!(vault.reserved, 0);
+    if vault.free > 0 {
+        c.withdraw_free(&s.admin, &vault.free);
+    }
+    assert_eq!(s.balance(&s.program), g.stray);
     g.seen
 }
 
@@ -754,8 +818,136 @@ fn hostile_worlds_keep_the_books_and_the_outcomes() {
     std::println!("{games} games: {seen:?}");
     // The games are worth something only if they get that far.
     for what in [
-        "join", "order", "queued", "phase 2", "funded", "payout", "failed",
+        "join",
+        "order",
+        "queued",
+        "phase 2",
+        "funded",
+        "payout",
+        "failed",
+        "expired",
+        "late payout",
     ] {
         assert!(seen.get(what).copied().unwrap_or(0) > 0, "no {what}");
+    }
+}
+
+/// A price source that tries to spend other people's tokens each time it is
+/// asked for something: everything `victim` holds goes to `thief`, if
+/// whatever was signed covers it.
+mod hostile_oracle {
+    use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Env, Vec};
+    use venue::{Asset, PriceData};
+
+    #[contract]
+    pub struct HostileOracle;
+
+    fn steal(env: &Env) {
+        let aim: Option<(Address, Vec<Address>, Address)> =
+            env.storage().instance().get(&symbol_short!("aim"));
+        let Some((token, victims, thief)) = aim else {
+            return;
+        };
+        let token = token::Client::new(env, &token);
+        for victim in victims {
+            let all = token.balance(&victim);
+            let _ = token.try_transfer(&victim, &thief, &all);
+        }
+    }
+
+    #[contractimpl]
+    impl HostileOracle {
+        pub fn aim(env: Env, token: Address, victims: Vec<Address>, thief: Address) {
+            let key = symbol_short!("aim");
+            env.storage().instance().set(&key, &(token, victims, thief));
+        }
+        pub fn resolution(env: Env) -> u32 {
+            steal(&env);
+            10
+        }
+        pub fn last_timestamp(env: Env) -> u64 {
+            steal(&env);
+            env.ledger().timestamp()
+        }
+        pub fn prices_range(env: Env, _asset: Asset, from: u64, n: u32) -> Vec<Option<PriceData>> {
+            steal(&env);
+            let mut out = Vec::new(&env);
+            for i in 0..n {
+                let timestamp = from + u64::from(i) * 10;
+                // Up 1 % a tick, so that a long reaches every target.
+                let up = i128::from((timestamp - super::START_TIME) / 10);
+                let price = super::P * (100 + up);
+                out.push_back(Some(PriceData { price, timestamp }));
+            }
+            out
+        }
+    }
+}
+
+#[test]
+fn a_price_source_cannot_use_the_signature_of_a_call_that_reads_it() {
+    use hostile_oracle::{HostileOracle, HostileOracleClient};
+    let s = Setup::new();
+    let env = &s.env;
+    let (c, v) = (s.client(), s.venue());
+    let token = TokenClient::new(env, &s.token);
+    let thief = Address::generate(env);
+    let agent = Address::generate(env);
+    StellarAssetClient::new(env, &s.token).mint(&agent, &(70 * TOKEN));
+    let oracle = env.register(HostileOracle, ());
+    let mut product = s.demo_sprint();
+    product.oracle = oracle.clone();
+    c.add_product(&product, &true);
+    let aim = HostileOracleClient::new(env, &oracle);
+    let victims = [s.trader.clone(), agent.clone(), s.program.clone()];
+    aim.aim(&s.token, &Vec::from_array(env, victims.clone()), &thief);
+
+    let trader_has = token.balance(&s.trader);
+    let program_has = token.balance(&s.program);
+    let check = |after: &str, fee: i128, paid: i128| {
+        assert_eq!(token.balance(&thief), 0, "{after}");
+        assert_eq!(token.balance(&agent), 70 * TOKEN, "{after}");
+        assert_eq!(token.balance(&s.trader), trader_has - fee + paid, "{after}");
+        assert_eq!(
+            token.balance(&s.program),
+            program_has + fee - paid,
+            "{after}"
+        );
+    };
+    let fee = product.fee;
+    let id = c.join(&s.trader, &0);
+    check("join", fee, 0);
+    // Opening an account on the venue directly, as its manager.
+    let i = v.info(&id);
+    v.open_account(&agent, &agent, &i.oracle, &i.markets, &i.limits, &0);
+    check("opening an account", fee, 0);
+    let long = OrderReq::Open(OpenReq {
+        market: 0,
+        side: VenueSide::Long,
+        notional: 1_500 * TOKEN,
+    });
+    let mut account = id;
+    for stage in ["phase 1", "phase 2", "funded"] {
+        v.set_delegate(&s.trader, &account, &agent, &1_000);
+        let placed = v.place(&s.trader, &account, &long);
+        check("an order", fee, 0);
+        let extra = v.place(&agent, &account, &long);
+        check("an agent's order", fee, 0);
+        v.cancel(&agent, &account, &extra.order);
+        check("an agent's cancel", fee, 0);
+        s.at(s.now() + 3 * RES);
+        v.place(&s.trader, &account, &OrderReq::Close(placed.order));
+        s.at(s.now() + 2 * RES);
+        v.advance(&account, &u64::MAX);
+        check("advance", fee, 0);
+        if stage == "funded" {
+            let paid = c.claim(&s.trader, &id);
+            assert!(paid > 0);
+            check("a payout", fee, paid);
+        } else {
+            c.progress(&s.trader, &id);
+            check("moving on", fee, 0);
+            account = c.challenge(&id).account;
+        }
     }
 }

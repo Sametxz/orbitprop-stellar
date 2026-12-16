@@ -474,6 +474,7 @@ fn open(s: &Setup, venue: &Address, owner: &Address) -> u64 {
         fee_ppm: 450,
         max_positions: 5,
         max_fill_delay_ticks: 3,
+        idle_secs: 0,
     };
     VenueClient::new(&s.env, venue).open_account(
         &Address::generate(&s.env),
@@ -608,6 +609,46 @@ fn an_archive_hole_is_the_same_for_every_account() {
     let (a, b) = crash(false);
     assert_eq!(a, b);
     assert_eq!(a.status, venue::Status::Halted);
+}
+
+/// When the feed is gone for good, anyone can take the archive past it, and a
+/// trader gets out of their position at the last price there was.
+#[test]
+fn a_feed_that_is_gone_for_good_keeps_nobody_in() {
+    for how in [Fault::Prices, Fault::Clock, Fault::Decimals, Fault::Future] {
+        let s = Setup::new(10);
+        s.publish(0);
+        let venue = s.env.register(Venue, ());
+        let v = VenueClient::new(&s.env, &venue);
+        let owner = Address::generate(&s.env);
+        s.at(tick(1) + 200);
+        let id = open(&s, &venue, &owner);
+        let buy = OrderReq::Open(OpenReq {
+            market: 0,
+            side: Side::Long,
+            notional: 100 * TOKEN,
+        });
+        let position = v.place(&owner, &id, &buy).order;
+        s.publish(9);
+        s.record_all();
+        let last = s.adapter().last_timestamp();
+        s.src().break_it(&how);
+
+        // Its trader closes a day after the last price, and nothing can be
+        // known about that tick until the feed is given up two days later.
+        s.at(last + 86_400);
+        v.place(&owner, &id, &OrderReq::Close(position));
+        while v.advance(&id, &u64::MAX).more {}
+        assert_eq!(v.state(&id).cursor, last);
+        s.at(last + 86_400 + GIVE_UP_SECS + 2 * RES);
+        s.record_all();
+        while v.advance(&id, &u64::MAX).more {}
+        let st = v.state(&id);
+        assert!(st.positions.is_empty() && st.orders.is_empty());
+        let exit = s.adapter().price(&btc(), &last).unwrap().price;
+        let gain = 100 * TOKEN * (exit - px(2)) / px(2);
+        assert_eq!(st.balance, 1_000 * TOKEN + gain - 2 * 450_000);
+    }
 }
 
 /// On a random walk, a bot that sees only past trades must not make money.
@@ -755,6 +796,7 @@ fn wasm_adapter_path_fits_the_cpu_budget() {
         fee_ppm: 450,
         max_positions: 5,
         max_fill_delay_ticks: 3,
+        idle_secs: 0,
     };
     let id = v.open_account(
         &Address::generate(&env),

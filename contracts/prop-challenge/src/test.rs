@@ -51,6 +51,11 @@ impl Setup {
 
     /// BTC follows `btc` from START_TIME; ETH is flat.
     pub fn with_btc(btc: &[i128]) -> Self {
+        Self::with_ticks_of(RES, btc)
+    }
+
+    /// The same with `res` seconds between prices.
+    pub fn with_ticks_of(res: u64, btc: &[i128]) -> Self {
         let env = Env::new_with_config(EnvTestConfig {
             capture_snapshot_at_drop: false,
         });
@@ -64,7 +69,7 @@ impl Setup {
                 admin.clone(),
                 OracleAsset::Other(symbol_short!("USD")),
                 14u32,
-                RES as u32,
+                res as u32,
             ),
         );
         let oc = DemoOracleClient::new(&env, &oracle);
@@ -123,7 +128,8 @@ impl Setup {
     }
 
     /// A fast product: account 1000, fee 10, targets +1 % / +2 %,
-    /// 80 % split, cap 10 %, buffer 1 %, no claim gap.
+    /// 80 % split, cap 10 %, buffer 1 %, no claim gap; it ends after 30 days
+    /// without an order.
     pub fn demo_sprint(&self) -> Product {
         Product {
             name: symbol_short!("sprint"),
@@ -147,6 +153,7 @@ impl Setup {
                 fee_ppm: 450,
                 max_positions: 5,
                 max_fill_delay_ticks: 3,
+                idle_secs: 30 * DAY,
             },
             rules: Rules {
                 p1_bps: 100,
@@ -222,11 +229,15 @@ fn add_product_is_admin_only_and_validated() {
     assert_eq!((entry.active, entry.sold), (true, 0));
     assert_eq!(c.products().len(), 1);
 
-    let bad: [fn(&mut Product); 11] = [
+    let bad: [fn(&mut Product); 14] = [
         |p| p.fee = 0,
         |p| p.limits.trail_bps = 10_000,
         |p| p.limits.start = orbit_core::engine::MAX_START + 1,
         |p| p.finality_lag = 86_401,
+        // Without an idle limit an abandoned challenge would hold its reserve.
+        |p| p.limits.idle_secs = 0,
+        |p| p.limits.idle_secs = MIN_IDLE_SECS - 1,
+        |p| p.limits.idle_secs = MAX_IDLE_SECS + 1,
         |p| p.rules.p1_bps = 0,
         |p| p.rules.p1_bps = 10_001,
         |p| p.rules.p2_bps = 10_001,
@@ -364,25 +375,6 @@ fn inactive_or_unknown_products_cannot_be_bought() {
 }
 
 #[test]
-fn sold_products_are_frozen() {
-    let s = Setup::new();
-    let c = s.client();
-    c.add_product(&s.demo_sprint(), &true);
-    let mut cheaper = s.demo_sprint();
-    cheaper.fee = 5 * TOKEN;
-    c.update_product(&0, &cheaper);
-    assert_eq!(c.product(&0).product.fee, 5 * TOKEN);
-
-    c.join(&s.trader, &0);
-    let mut changed = s.demo_sprint();
-    changed.rules.split_bps = 9_000;
-    assert_eq!(
-        c.try_update_product(&0, &changed),
-        Err(Ok(Error::ProductLocked))
-    );
-}
-
-#[test]
 fn join_without_funds_fails_and_changes_nothing() {
     let s = Setup::new();
     let c = s.client();
@@ -407,6 +399,11 @@ fn admin_withdraws_only_free_funds() {
         Err(Ok(Error::InsufficientFree))
     );
     assert_eq!(c.try_withdraw_free(&to, &0), Err(Ok(Error::InvalidAmount)));
+    // To the vault itself it would be lost: no longer free, but still there.
+    assert_eq!(
+        c.try_withdraw_free(&s.program, &free),
+        Err(Ok(Error::BadReceiver))
+    );
     c.withdraw_free(&to, &free);
     assert_eq!(s.env.auths()[0].0, s.admin);
     assert_eq!(s.balance(&to), free);
@@ -879,8 +876,8 @@ fn accounts_opened_by_others_never_count() {
     s.round_trip(id, 2);
     c.progress(&s.trader, &id);
     let phase2 = c.challenge(&id).account;
-    // Accounts opened in between only move the number on.
-    assert!(phase2 > own);
+    // Accounts opened by others do not even move the number on.
+    assert_eq!((phase2, own > venue::IDS_PER_MANAGER), (id + 1, true));
     assert_eq!(v.info(&phase2).manager, s.program);
     assert_eq!(
         c.try_progress(&s.trader, &phase2),
@@ -897,4 +894,209 @@ fn release_does_nothing_while_the_account_is_active() {
     assert_eq!(c.release(&id), Stage::Phase1);
     assert_eq!(c.vault().reserved, CAP);
     assert_eq!(c.try_release(&99), Err(Ok(Error::ChallengeNotFound)));
+}
+
+/// A challenge nobody uses ends, and the vault gets its reserve back. Anyone
+/// may record it.
+#[test]
+fn an_abandoned_challenge_gives_its_reserve_back() {
+    let s = Setup::new();
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    let expires_in = |e: &Evaluation| s.metric(e, "expires_in");
+    let e = c.evaluate(&id);
+    assert_eq!(expires_in(&e).value, i128::from(30 * DAY));
+    assert_eq!(expires_in(&e).unit, Unit::Seconds);
+    // An order two days later starts the count again.
+    s.at(START_TIME + 2 * DAY);
+    let order = OrderReq::Limit(venue::PricedReq {
+        market: 0,
+        side: VenueSide::Long,
+        notional: TOKEN,
+        price: P,
+    });
+    let placed = s.venue().place(&s.trader, &id, &order);
+    s.venue().cancel(&s.trader, &id, &placed.order);
+    s.at(START_TIME + 32 * DAY - 1);
+    assert_eq!(expires_in(&c.evaluate(&id)).value, 1);
+    assert_eq!(c.release(&id), Stage::Phase1);
+    assert_eq!(c.vault().reserved, CAP);
+
+    s.at(START_TIME + 32 * DAY);
+    let e = c.evaluate(&id);
+    assert_eq!(e.stage, Stage::Expired);
+    assert!(s.actions_are(&e, &["release"]));
+    assert_eq!(c.challenge(&id).stage, Stage::Phase1);
+    assert_eq!(c.release(&id), Stage::Expired);
+    assert!(s.env.auths().is_empty(), "anyone may record it");
+    let ch = c.challenge(&id);
+    assert_eq!((ch.stage, ch.reserved), (Stage::Expired, 0));
+    let vault = c.vault();
+    assert_eq!((vault.free, vault.reserved), (SEED + 10 * TOKEN, 0));
+    // It stays over, and recording it again changes nothing.
+    assert_eq!(c.release(&id), Stage::Expired);
+    assert_eq!(c.progress(&s.trader, &id), Stage::Expired);
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::BadStage)));
+    assert!(s.actions_are(&c.evaluate(&id), &[]));
+    assert_eq!((c.challenge(&id), c.vault()), (ch, vault));
+}
+
+/// The target alone is not enough: a trader who reached it and never moved on
+/// has abandoned the challenge too.
+#[test]
+fn a_passed_phase_nobody_moves_on_from_expires() {
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    s.round_trip(id, 2);
+    assert!(s.actions_are(&c.evaluate(&id), &["progress"]));
+    s.at(s.now() + 30 * DAY);
+    assert_eq!(c.progress(&s.trader, &id), Stage::Expired);
+    assert_eq!(c.vault().reserved, 0);
+}
+
+/// What a funded trader has earned is theirs, also after the account expired:
+/// only the rest of the reserve goes back.
+#[test]
+fn a_payout_that_is_due_outlives_the_account() {
+    let s = Setup::with_btc(&path(100, 200));
+    let (c, v) = (s.client(), s.venue());
+    let mut p = s.demo_sprint();
+    p.limits.idle_secs = DAY;
+    p.rules.claim_gap_secs = 3 * DAY;
+    c.add_product(&p, &true);
+    let id = c.join(&s.trader, &0);
+    let funded = s.fund(id);
+    let funded_at = c.challenge(&id).funded_at;
+    s.round_trip(funded, 4);
+    let owed = s.metric(&c.evaluate(&id), "claimable").value;
+    assert!(owed > 0 && owed < CAP);
+
+    // The account expires before the first payout may be taken.
+    s.at(s.now() + DAY);
+    assert_eq!(v.summary(&funded).status, VenueStatus::Expired);
+    let e = c.evaluate(&id);
+    assert_eq!(e.stage, Stage::Funded);
+    assert_eq!(s.metric(&e, "claimable").value, owed);
+    assert!(s.actions_are(&e, &["release"]));
+    assert_eq!(c.release(&id), Stage::Funded);
+    assert_eq!(c.challenge(&id).reserved, owed);
+    let vault = c.vault();
+    assert_eq!(vault.reserved, owed);
+    assert_eq!(vault.free, SEED + 10 * TOKEN - owed);
+    // A second call finds nothing more to do.
+    assert_eq!(c.release(&id), Stage::Funded);
+    assert_eq!(c.vault(), vault);
+    assert!(s.actions_are(&c.evaluate(&id), &[]));
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::ClaimTooEarly)));
+
+    // Much later it is still there, to the last token.
+    s.at(funded_at + 300 * DAY);
+    assert!(s.actions_are(&c.evaluate(&id), &["claim"]));
+    let before = s.balance(&s.trader);
+    assert_eq!(c.claim(&s.trader, &id), owed);
+    assert_eq!(s.balance(&s.trader), before + owed);
+    let ch = c.challenge(&id);
+    assert_eq!((ch.stage, ch.reserved, ch.paid), (Stage::Expired, 0, owed));
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::BadStage)));
+    assert_eq!(s.balance(&s.program), c.vault().free);
+}
+
+/// Profit is owed only once payouts are open. An account that expires before
+/// that owes nothing, however much it made, so its whole reserve goes back.
+#[test]
+fn an_account_that_expires_before_payouts_open_owes_nothing() {
+    let s = Setup::with_btc(&path(100, 200));
+    let (c, v) = (s.client(), s.venue());
+    let mut p = s.demo_sprint();
+    p.limits.idle_secs = DAY;
+    p.limits.trail_bps = 1_000; // payouts open at +10 %
+    c.add_product(&p, &true);
+    let id = c.join(&s.trader, &0);
+    let funded = s.fund(id);
+    s.round_trip(funded, 4);
+    let sm = v.summary(&funded);
+    assert!(sm.balance > 1_030 * TOKEN && sm.floor < 1_000 * TOKEN);
+
+    s.at(s.now() + DAY);
+    let e = c.evaluate(&id);
+    assert_eq!(e.stage, Stage::Expired);
+    assert!(s.actions_are(&e, &["release"]));
+    assert_eq!(c.release(&id), Stage::Expired);
+    let (ch, vault) = (c.challenge(&id), c.vault());
+    assert_eq!((ch.stage, ch.reserved, ch.paid), (Stage::Expired, 0, 0));
+    assert_eq!((vault.free, vault.reserved), (SEED + 10 * TOKEN, 0));
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::BadStage)));
+}
+
+/// A day's loss can halt a funded account that is still well above its start.
+/// What it had earned and not claimed is lost with it.
+#[test]
+fn a_halt_takes_what_was_not_claimed() {
+    let s = Setup::with_btc(&path(100, 200));
+    let (c, v) = (s.client(), s.venue());
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    let funded = s.fund(id);
+    s.round_trip(funded, 10);
+    assert!(s.metric(&c.evaluate(&id), "claimable").value > 40 * TOKEN);
+
+    // The next day starts from that profit and loses more than 3 % of it: the
+    // replay runs back and forth, and rises again by then.
+    s.at(s.now() + DAY + 110 * RES);
+    s.open_btc(funded, VenueSide::Short);
+    s.at(s.now() + 12 * RES);
+    let sm = v.summary(&funded);
+    assert_eq!(sm.status, VenueStatus::Halted);
+    assert!(sm.balance > 1_030 * TOKEN && sm.floor == 1_000 * TOKEN);
+    let e = c.evaluate(&id);
+    assert_eq!(e.stage, Stage::Failed);
+    assert!(s.actions_are(&e, &["release"]));
+    assert_eq!(c.claim(&s.trader, &id), 0);
+    let (ch, vault) = (c.challenge(&id), c.vault());
+    assert_eq!((ch.stage, ch.reserved, ch.paid), (Stage::Failed, 0, 0));
+    assert_eq!((vault.free, vault.reserved), (SEED + 10 * TOKEN, 0));
+}
+
+/// A claim nobody prepared with `release` does both: it frees the rest of the
+/// reserve and pays. Open positions count at the price they closed at.
+#[test]
+fn a_claim_after_the_account_expired_pays_what_its_positions_closed_at() {
+    let s = Setup::with_btc(&path(100, 200));
+    let (c, v) = (s.client(), s.venue());
+    let mut p = s.demo_sprint();
+    p.limits.idle_secs = DAY;
+    c.add_product(&p, &true);
+    let id = c.join(&s.trader, &0);
+    let funded = s.fund(id);
+    s.round_trip(funded, 4);
+    let flat = v.summary(&funded).balance;
+    s.venue().place(
+        &s.trader,
+        &funded,
+        &OrderReq::Open(OpenReq {
+            market: 1,
+            side: VenueSide::Long,
+            notional: 100 * TOKEN,
+        }),
+    );
+    s.at(s.now() + DAY);
+    // Far behind: neither call may decide anything yet.
+    assert_eq!(c.try_claim(&s.trader, &id), Err(Ok(Error::AccountBehind)));
+    assert_eq!(c.release(&id), Stage::Funded);
+    assert!(s.actions_are(&c.evaluate(&id), &["advance"]));
+    while v.advance(&funded, &u64::MAX).more {}
+    let sm = v.summary(&funded);
+    assert_eq!((sm.status, sm.positions), (VenueStatus::Expired, 0));
+    assert_eq!(sm.balance, flat - 2 * 450_000, "ETH is flat: two fees");
+    let owed = (sm.balance - 1_010 * TOKEN) * 8_000 / 10_000;
+    assert!(s.actions_are(&c.evaluate(&id), &["release", "claim"]));
+    assert_eq!(c.claim(&s.trader, &id), owed);
+    let ch = c.challenge(&id);
+    assert_eq!((ch.stage, ch.reserved), (Stage::Expired, 0));
+    let vault = c.vault();
+    assert_eq!((vault.reserved, vault.total_paid), (0, owed));
+    assert_eq!(s.balance(&s.program), vault.free);
 }

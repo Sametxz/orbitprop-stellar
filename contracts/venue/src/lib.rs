@@ -6,7 +6,8 @@
 //! calls programs.
 //!
 //! - `open_account`: a manager (a program) opens an account for an owner with
-//!   its risk limits as data.
+//!   its risk limits as data. Each manager's accounts are numbered in a row of
+//!   their own (`opened`), so nobody else's change the number of its next one.
 //! - `place` / `cancel`: the trader's intents: market, limit and stop entries,
 //!   closes and brackets (stop loss / take profit). Each first advances the account
 //!   (settle-on-touch, bounded). If the account then stands at the last final
@@ -21,6 +22,12 @@
 //!   for several accounts in one call, sharing one tick and event budget.
 //! - `view`: the account as of now, computed in memory without writing.
 //!   `summary` is the same, reduced to the numbers a manager decides on.
+//!
+//! **Signatures.** Whoever opens an account names its price source, and that is
+//! a contract like any other: called while a signature is being used, it could
+//! ask for more under the same one, such as moving the signer's tokens. So
+//! every function that takes a signature asks for it after its last call to a
+//! price source, and the signature covers this one call and nothing else.
 //!
 //! **Finality.** A tick `t` is processed only once `t + finality_lag <= now`,
 //! where `finality_lag` is how long the account's oracle takes to publish a
@@ -59,6 +66,9 @@ const RANGE_CHUNK: u32 = 32;
 pub const MAX_FINALITY_LAG: u64 = 86_400;
 /// Longest delegation, in ledgers (about 30 days).
 pub const MAX_DELEGATE_LEDGERS: u32 = 30 * DAY_LEDGERS;
+/// Account numbers each manager has to itself: the first one's accounts are
+/// 1, 2, ...; the second one's 1000000001, 1000000002, ...
+pub const IDS_PER_MANAGER: u64 = 1_000_000_000;
 
 // ---- Oracle interface (SEP-40 shape; `prices_range` is the demo extension) ----
 
@@ -100,7 +110,10 @@ pub enum Side {
 #[repr(u32)]
 pub enum Status {
     Active = 0,
+    /// A loss limit was broken.
     Halted = 1,
+    /// Its trader did nothing for `idle_secs`.
+    Expired = 2,
 }
 
 #[contracttype]
@@ -113,6 +126,8 @@ pub enum CancelReason {
     Halt = 3,
     /// The position the order belonged to was closed.
     PositionGone = 4,
+    /// The account expired.
+    Expired = 5,
 }
 
 #[contracttype]
@@ -142,6 +157,9 @@ pub struct Limits {
     pub fee_ppm: u32,
     pub max_positions: u32,
     pub max_fill_delay_ticks: u32,
+    /// Seconds after its trader's last accepted intent at which the account
+    /// expires; 0 for never.
+    pub idle_secs: u64,
 }
 
 /// Fixed facts about an account.
@@ -263,9 +281,12 @@ pub struct PositionData {
     pub side: Side,
     pub notional: i128,
     pub entry: i128,
+    /// The last price its market had up to the cursor, and that price's tick.
+    pub mark: i128,
+    pub marked_at: u64,
 }
 
-/// Mutable account state.
+/// Mutable account state. Positions and orders are in id order.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountState {
@@ -282,6 +303,8 @@ pub struct AccountState {
     pub orders: Vec<OrderData>,
     /// Intents waiting for the cursor, oldest first.
     pub intents: Vec<IntentData>,
+    /// Ledger time of the last accepted intent, or of the opening.
+    pub touched_at: u64,
 }
 
 #[contracttype]
@@ -289,10 +312,20 @@ pub struct AccountState {
 pub struct AdvanceReport {
     pub ticks: u32,
     pub fills: u32,
-    pub halted: bool,
+    /// The account's status after the call.
+    pub status: Status,
     /// More ticks remain before `until`; call again.
     pub more: bool,
     pub cursor: u64,
+}
+
+/// The accounts one manager has opened: `count` of them, numbered from
+/// `first` without gaps.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Opened {
+    pub first: u64,
+    pub count: u64,
 }
 
 /// An account as of `as_of`, computed in memory.
@@ -300,8 +333,8 @@ pub struct AdvanceReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountView {
     pub state: AccountState,
-    /// Equity at the cursor tick; `None` if a needed price is missing.
-    pub equity: Option<i128>,
+    /// Equity at the cursor, with every position at its mark.
+    pub equity: i128,
     pub used_margin: i128,
     /// False if the cursor could not reach the last final tick in one call.
     pub settled: bool,
@@ -317,8 +350,8 @@ pub struct AccountView {
 pub struct AccountSummary {
     pub status: Status,
     pub balance: i128,
-    /// Equity at the cursor tick; `None` if a needed price is missing.
-    pub equity: Option<i128>,
+    /// Equity at the cursor, with every position at its mark.
+    pub equity: i128,
     pub hwm: i128,
     pub floor: i128,
     /// Balance at the start of the current risk day.
@@ -330,6 +363,9 @@ pub struct AccountSummary {
     pub cursor: u64,
     /// False if the cursor could not reach the last final tick in one call.
     pub settled: bool,
+    /// When the account expires if its trader does nothing until then;
+    /// `u64::MAX` if it does not.
+    pub expires_at: u64,
 }
 
 #[contracterror]
@@ -361,6 +397,8 @@ pub enum Error {
     BadDelegate = 18,
     /// More than `MAX_BATCH` accounts in one `advance_many` call.
     BatchTooLarge = 19,
+    /// The trader did nothing for too long; the account has expired.
+    Expired = 20,
 }
 
 impl From<EngineError> for Error {
@@ -380,6 +418,7 @@ impl From<EngineError> for Error {
             EngineError::QueueFull => Error::QueueFull,
             EngineError::InvalidPrice => Error::InvalidPrice,
             EngineError::BracketsCrossed => Error::BracketsCrossed,
+            EngineError::Expired => Error::Expired,
         }
     }
 }
@@ -433,7 +472,7 @@ pub struct IntentRejected {
 pub struct OrderFilled {
     #[topic]
     pub account: u64,
-    /// 0 when a halt closed the position.
+    /// 0 when the position closed because the account halted or expired.
     pub order: u32,
     pub position: u32,
     pub market: u32,
@@ -466,6 +505,15 @@ pub struct AccountHalted {
     pub breach: Breach,
 }
 
+#[contractevent(topics = ["account_expired"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountExpired {
+    #[topic]
+    pub account: u64,
+    pub tick: u64,
+    pub equity: i128,
+}
+
 #[contractevent(topics = ["delegate_set"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DelegateSet {
@@ -496,7 +544,10 @@ pub struct TickGap {
 #[contracttype]
 #[derive(Clone)]
 enum DataKey {
-    NextAccount,
+    /// How many managers have opened accounts.
+    Managers,
+    /// What one of them has opened.
+    Manager(Address),
     Info(u64),
     State(u64),
     Delegate(u64),
@@ -517,7 +568,6 @@ impl Venue {
         limits: Limits,
         finality_lag: u64,
     ) -> Result<u64, Error> {
-        manager.require_auth();
         if markets.is_empty()
             || markets.len() as usize > MAX_MARKETS
             || finality_lag > MAX_FINALITY_LAG
@@ -538,13 +588,10 @@ impl Venue {
         };
         let config = config_of(&info)?;
         let account = Account::open(&config, now)?;
+        // Asked for only now: see "Signatures" above.
+        manager.require_auth();
 
-        let inst = env.storage().instance();
-        let id: u64 = inst.get(&DataKey::NextAccount).unwrap_or(1);
-        inst.set(
-            &DataKey::NextAccount,
-            &id.checked_add(1).ok_or(Error::Math)?,
-        );
+        let id = next_id(&env, &manager)?;
         extend_instance(&env);
         save_info(&env, id, &info);
         save_state(&env, id, &account);
@@ -695,12 +742,17 @@ impl Venue {
         Ok(out)
     }
 
+    /// The accounts `manager` has opened; `None` if it has opened none.
+    pub fn opened(env: Env, manager: Address) -> Option<Opened> {
+        env.storage().persistent().get(&DataKey::Manager(manager))
+    }
+
     /// The account as of now, advanced in memory. Writes nothing.
     pub fn view(env: Env, account: u64) -> Result<AccountView, Error> {
-        let (info, config, acc, equity, settled) = current(&env, account)?;
+        let (info, config, acc, settled) = current(&env, account)?;
         Ok(AccountView {
             state: state_of(&env, &acc),
-            equity,
+            equity: acc.equity()?,
             used_margin: acc.used_margin(&config)?,
             settled,
             as_of: env.ledger().timestamp(),
@@ -710,14 +762,11 @@ impl Venue {
 
     /// `view` reduced to a few numbers. Writes nothing.
     pub fn summary(env: Env, account: u64) -> Result<AccountSummary, Error> {
-        let (_, _, acc, equity, settled) = current(&env, account)?;
+        let (_, config, acc, settled) = current(&env, account)?;
         Ok(AccountSummary {
-            status: match acc.status {
-                CoreStatus::Active => Status::Active,
-                CoreStatus::Halted => Status::Halted,
-            },
+            status: acc.status.into(),
             balance: acc.balance,
-            equity,
+            equity: acc.equity()?,
             hwm: acc.risk.hwm,
             floor: acc.risk.floor,
             sod: acc.risk.sod,
@@ -726,6 +775,7 @@ impl Venue {
             intents: acc.intents.iter().flatten().count() as u32,
             cursor: acc.cursor,
             settled,
+            expires_at: acc.expires_at(&config),
         })
     }
 
@@ -742,14 +792,10 @@ impl Venue {
 
 // ---- Helpers ----
 
-/// The owner, or the account's delegate while it may act.
-fn authorize(env: &Env, account: u64, info: &AccountInfo, caller: &Address) -> Result<(), Error> {
-    let delegated = || live_delegate(env, account).is_some_and(|d| d.key == *caller);
-    if *caller != info.owner && !delegated() {
-        return Err(Error::NotOwner);
-    }
-    caller.require_auth();
-    Ok(())
+/// Whether `caller` may trade on the account: the owner, or its delegate
+/// while it may act. Says nothing about a signature.
+fn may_trade(env: &Env, account: u64, info: &AccountInfo, caller: &Address) -> bool {
+    *caller == info.owner || live_delegate(env, account).is_some_and(|d| d.key == *caller)
 }
 
 fn live_delegate(env: &Env, account: u64) -> Option<Delegate> {
@@ -760,13 +806,9 @@ fn live_delegate(env: &Env, account: u64) -> Option<Delegate> {
     (env.ledger().sequence() <= d.until_ledger).then_some(d)
 }
 
-/// The account advanced in memory as far as one call allows, with its equity
-/// at the cursor and whether it reached the last final tick.
-#[allow(clippy::type_complexity)]
-fn current(
-    env: &Env,
-    account: u64,
-) -> Result<(AccountInfo, Config, Account, Option<i128>, bool), Error> {
+/// The account advanced in memory as far as one call allows, and whether it
+/// reached the last final tick.
+fn current(env: &Env, account: u64) -> Result<(AccountInfo, Config, Account, bool), Error> {
     let info = load_info(env, account)?;
     let config = config_of(&info)?;
     let mut acc = load_state(env, account)?;
@@ -781,9 +823,7 @@ fn current(
         Budget::full(),
         false,
     )?;
-    let mut prices = Prices::new(env, &info, acc.cursor);
-    let equity = acc.equity_at(acc.cursor, &mut |m, t| prices.get(m, t))?;
-    Ok((info, config, acc, equity, !report.more))
+    Ok((info, config, acc, !report.more))
 }
 
 /// Ticks and events one call may still spend.
@@ -826,7 +866,7 @@ fn advance_one(
         AdvanceReport {
             ticks: report.ticks,
             fills: report.fills,
-            halted: report.halted,
+            status: acc.status.into(),
             more: report.more,
             cursor: acc.cursor,
         },
@@ -886,7 +926,8 @@ fn run(
 }
 
 /// Settle-on-touch for a trader intent: advance as far as one call allows,
-/// then submit the intent as of the last final tick. Saves the state.
+/// then submit the intent as of the last final tick, ask for the caller's
+/// signature and save the state.
 fn touch(
     env: &Env,
     caller: &Address,
@@ -895,7 +936,9 @@ fn touch(
     req: IntentReq,
 ) -> Result<Submitted, Error> {
     let info = load_info(env, account)?;
-    authorize(env, account, &info, caller)?;
+    if !may_trade(env, account, &info, caller) {
+        return Err(Error::NotOwner);
+    }
     let config = config_of(&info)?;
     let mut acc = load_state(env, account)?;
     let now = env.ledger().timestamp();
@@ -911,6 +954,8 @@ fn touch(
         true,
     )?;
     let submitted = acc.submit(&config, kind, now, valid_at)?;
+    // Asked for only now: see "Signatures" above.
+    caller.require_auth();
     save_state(env, account, &acc);
     if let Submitted::Queued { active_from } = submitted {
         IntentQueued {
@@ -1063,6 +1108,7 @@ fn config_of(info: &AccountInfo) -> Result<Config, Error> {
         resolution: info.resolution,
         markets: n,
         leverage,
+        idle_secs: l.idle_secs,
     };
     config.validate()?;
     Ok(config)
@@ -1117,6 +1163,12 @@ fn publish(env: &Env, account: u64, e: CoreEvent) {
             breach: breach.into(),
         }
         .publish(env),
+        CoreEvent::Expired { tick, equity } => AccountExpired {
+            account,
+            tick,
+            equity,
+        }
+        .publish(env),
         CoreEvent::PriceMissing { market, tick } => TickGap {
             account,
             market,
@@ -1154,6 +1206,35 @@ const BUMP_THRESHOLD: u32 = 30 * DAY_LEDGERS;
 fn extend_instance(env: &Env) {
     let max = env.storage().max_ttl();
     env.storage().instance().extend_ttl(BUMP_THRESHOLD, max);
+}
+
+/// Number the manager's next account.
+fn next_id(env: &Env, manager: &Address) -> Result<u64, Error> {
+    let key = DataKey::Manager(manager.clone());
+    let store = env.storage().persistent();
+    let opened: Opened = match store.get(&key) {
+        Some(o) => o,
+        None => {
+            let inst = env.storage().instance();
+            let managers: u64 = inst.get(&DataKey::Managers).unwrap_or(0);
+            let next = managers.checked_add(1).ok_or(Error::Math)?;
+            inst.set(&DataKey::Managers, &next);
+            let first = managers
+                .checked_mul(IDS_PER_MANAGER)
+                .and_then(|n| n.checked_add(1))
+                .ok_or(Error::Math)?;
+            Opened { first, count: 0 }
+        }
+    };
+    let id = opened.first.checked_add(opened.count).ok_or(Error::Math)?;
+    let count = opened.count.checked_add(1).ok_or(Error::Math)?;
+    if count >= IDS_PER_MANAGER {
+        return Err(Error::Math);
+    }
+    let first = opened.first;
+    store.set(&key, &Opened { first, count });
+    store.extend_ttl(&key, BUMP_THRESHOLD, env.storage().max_ttl());
+    Ok(id)
 }
 
 fn save_info(env: &Env, id: u64, info: &AccountInfo) {
@@ -1196,17 +1277,19 @@ fn load_state(env: &Env, id: u64) -> Result<Account, Error> {
 
 fn state_of(env: &Env, acc: &Account) -> AccountState {
     let mut positions = Vec::new(env);
-    for p in acc.positions.iter().flatten() {
+    for p in acc.positions_by_id() {
         positions.push_back(PositionData {
             id: p.id,
             market: p.market,
             side: p.side.into(),
             notional: p.notional,
             entry: p.entry,
+            mark: p.mark,
+            marked_at: p.marked_at,
         });
     }
     let mut orders = Vec::new(env);
-    for o in acc.orders.iter().flatten() {
+    for o in acc.orders_by_id() {
         orders.push_back(OrderData {
             id: o.id,
             req: order_req(&o.kind),
@@ -1215,10 +1298,7 @@ fn state_of(env: &Env, acc: &Account) -> AccountState {
         });
     }
     AccountState {
-        status: match acc.status {
-            CoreStatus::Active => Status::Active,
-            CoreStatus::Halted => Status::Halted,
-        },
+        status: acc.status.into(),
         balance: acc.balance,
         hwm: acc.risk.hwm,
         floor: acc.risk.floor,
@@ -1242,6 +1322,7 @@ fn state_of(env: &Env, acc: &Account) -> AccountState {
             }
             v
         },
+        touched_at: acc.touched_at,
     }
 }
 
@@ -1260,6 +1341,8 @@ fn account_of(s: &AccountState) -> Result<Account, Error> {
             side: p.side.into(),
             notional: p.notional,
             entry: p.entry,
+            mark: p.mark,
+            marked_at: p.marked_at,
         });
     }
     let mut orders = [None; MAX_ORDERS];
@@ -1275,6 +1358,7 @@ fn account_of(s: &AccountState) -> Result<Account, Error> {
         status: match s.status {
             Status::Active => CoreStatus::Active,
             Status::Halted => CoreStatus::Halted,
+            Status::Expired => CoreStatus::Expired,
         },
         balance: s.balance,
         risk: RiskState {
@@ -1301,7 +1385,18 @@ fn account_of(s: &AccountState) -> Result<Account, Error> {
             }
             v
         },
+        touched_at: s.touched_at,
     })
+}
+
+impl From<CoreStatus> for Status {
+    fn from(s: CoreStatus) -> Self {
+        match s {
+            CoreStatus::Active => Status::Active,
+            CoreStatus::Halted => Status::Halted,
+            CoreStatus::Expired => Status::Expired,
+        }
+    }
 }
 
 impl From<Side> for CoreSide {
@@ -1330,6 +1425,7 @@ impl From<CoreCancel> for CancelReason {
             CoreCancel::Margin => CancelReason::Margin,
             CoreCancel::Halt => CancelReason::Halt,
             CoreCancel::PositionGone => CancelReason::PositionGone,
+            CoreCancel::Expired => CancelReason::Expired,
         }
     }
 }

@@ -8,10 +8,10 @@
 //!   next tick strictly after `now` ([`next_tick`]). Nobody trades at a known price.
 //! - **Cursor.** `advance` walks the account's `cursor` over every tick in
 //!   order; no tick is skipped while the account holds positions or live orders.
-//! - **Tick order (T2).** day roll -> market orders -> stop loss and take
-//!   profit -> limit and stop entries -> mark to market and risk test. Within
-//!   each stage orders go in id order. A breach halts the account and closes
-//!   everything at that tick.
+//! - **Tick order (T2).** day roll and the price of every open position ->
+//!   market orders -> stop loss and take profit -> limit and stop entries ->
+//!   risk test. Within each stage orders go in id order. A breach halts the
+//!   account and closes everything at that tick.
 //! - **Fill price (T3).** Market, stop entries and stop losses fill at the tick
 //!   price. Limit entries and take profits fill at exactly their price, never
 //!   better, even when the tick price is better.
@@ -20,9 +20,18 @@
 //!   order that opened it). Placing brackets replaces the position's earlier
 //!   brackets from the same tick on. When a position closes, the orders that
 //!   belong to it are cancelled with `PositionGone`.
-//! - **Missing data (T5).** If a price a market order needs is missing the
-//!   order waits; after `max_fill_delay_ticks` more ticks it is cancelled with
-//!   `NoPrice`. Conditional orders (limit, stop, brackets) just wait.
+//! - **Missing data (T5).** If its market has no price a market order waits;
+//!   after `max_fill_delay_ticks` more ticks it is cancelled with `NoPrice`.
+//!   Conditional orders (limit, stop, brackets) just wait. A position keeps the
+//!   last price its market had (its mark), and equity, margin and the risk test
+//!   use that, so a market without prices never switches the loss limits off.
+//!   After [`STALE_SECS`] without a price a position can be closed at its
+//!   mark, so a market that is gone for good keeps nobody in.
+//! - **Idle accounts (T8).** With `idle_secs` set, an account whose trader has
+//!   had no intent accepted for that long expires at the next tick: positions
+//!   close at their marks, orders are cancelled and nothing can be placed any
+//!   more. An intent made after that time is refused, so it does not matter
+//!   whether anybody had advanced the account.
 //! - **Bounded work (T6).** `advance` stops after `max_ticks` processed ticks or
 //!   when the event budget is nearly spent, and reports `more`. Idle stretches
 //!   (no positions, no active orders) are skipped for free.
@@ -54,8 +63,12 @@ pub const MAX_POSITIONS: usize = 5;
 pub const MAX_ORDERS: usize = 12;
 /// Most trader intents waiting for the account to catch up.
 pub const MAX_INTENTS: usize = 4;
-/// `cancel_from` of an order nobody has cancelled.
+/// `cancel_from` of an order nobody has cancelled, and when an account that
+/// does not expire does.
 pub const NEVER: u64 = u64::MAX;
+/// After this many seconds without a price a position can be closed at the
+/// last one. Long enough to wait for a feed that is only late.
+pub const STALE_SECS: u64 = 86_400;
 /// Largest start balance.
 pub const MAX_START: i128 = 1_000_000_000_000_000; // 1e15
 /// Largest order notional.
@@ -100,6 +113,8 @@ pub enum EngineError {
     InvalidPrice,
     /// A stop loss on the wrong side of the take profit.
     BracketsCrossed,
+    /// Made too long after the account's last intent; it has expired.
+    Expired,
 }
 
 impl From<MathError> for EngineError {
@@ -124,6 +139,9 @@ pub struct Config {
     pub markets: u32,
     /// Leverage per market; entries past `markets` are ignored.
     pub leverage: [u32; MAX_MARKETS],
+    /// Seconds after its last accepted intent at which the account expires;
+    /// 0 for never.
+    pub idle_secs: u64,
 }
 
 impl Config {
@@ -152,7 +170,10 @@ impl Config {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Active,
+    /// A loss limit was broken.
     Halted,
+    /// Its trader did nothing for `idle_secs`.
+    Expired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,6 +304,9 @@ pub struct Position {
     pub side: Side,
     pub notional: i128,
     pub entry: i128,
+    /// The last price its market had, and the tick that price is of.
+    pub mark: i128,
+    pub marked_at: u64,
 }
 
 /// A trader intent.
@@ -330,6 +354,8 @@ pub struct Account {
     pub orders: [Option<Order>; MAX_ORDERS],
     /// Queued intents, oldest first, packed at the front.
     pub intents: [Option<Intent>; MAX_INTENTS],
+    /// Ledger time of the last accepted intent, or of the opening.
+    pub touched_at: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -340,11 +366,14 @@ pub enum CancelReason {
     Halt,
     /// The position the order belonged to was closed.
     PositionGone,
+    /// The account expired.
+    Expired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// An order filled, or (with `order == 0`) a position was closed by a halt.
+    /// An order filled, or (with `order == 0`) a position was closed because
+    /// the account halted or expired.
     Filled {
         order: u32,
         position: u32,
@@ -368,6 +397,8 @@ pub enum Event {
         equity: i128,
         breach: Breach,
     },
+    /// The account's trader did nothing for too long.
+    Expired { tick: u64, equity: i128 },
     /// An order could not be processed at `tick` because a price was missing.
     PriceMissing { market: u32, tick: u64 },
     /// A queued intent placed an order.
@@ -391,7 +422,6 @@ pub struct Report {
     pub ticks: u32,
     pub events: u32,
     pub fills: u32,
-    pub halted: bool,
     /// The target was not reached; call again.
     pub more: bool,
 }
@@ -399,6 +429,14 @@ pub struct Report {
 /// The tick a time falls in.
 pub const fn tick_of(t: u64, resolution: u64) -> u64 {
     t - t % resolution
+}
+
+/// First tick at or after `t`.
+const fn tick_from(t: u64, resolution: u64) -> u64 {
+    match t % resolution {
+        0 => t,
+        rest => t.saturating_add(resolution - rest),
+    }
 }
 
 /// First tick strictly after `now`: when an intent made at `now` takes effect.
@@ -421,7 +459,28 @@ impl Account {
             positions: [None; MAX_POSITIONS],
             orders: [None; MAX_ORDERS],
             intents: [None; MAX_INTENTS],
+            touched_at: now,
         })
+    }
+
+    /// When the account expires if its trader does nothing until then;
+    /// [`NEVER`] if it does not.
+    pub fn expires_at(&self, config: &Config) -> u64 {
+        match config.idle_secs {
+            0 => NEVER,
+            idle => self.touched_at.saturating_add(idle),
+        }
+    }
+
+    /// Whether the account takes an intent made at `now`.
+    fn accepts(&self, config: &Config, now: u64) -> Result<(), EngineError> {
+        if self.status != Status::Active {
+            return Err(EngineError::NotActive);
+        }
+        if now >= self.expires_at(config) {
+            return Err(EngineError::Expired);
+        }
+        Ok(())
     }
 
     pub fn position(&self, id: u32) -> Option<&Position> {
@@ -430,6 +489,16 @@ impl Account {
 
     pub fn order(&self, id: u32) -> Option<&Order> {
         self.orders.iter().flatten().find(|o| o.id == id)
+    }
+
+    /// Open positions in id order, whatever slots they are in.
+    pub fn positions_by_id(&self) -> impl Iterator<Item = &Position> {
+        position_slots_by_id(&self.positions).filter_map(|slot| self.positions[slot].as_ref())
+    }
+
+    /// Live orders in id order, whatever slots they are in.
+    pub fn orders_by_id(&self) -> impl Iterator<Item = &Order> {
+        order_slots_by_id(&self.orders).filter_map(|slot| self.orders[slot].as_ref())
     }
 
     pub fn open_positions(&self) -> usize {
@@ -548,9 +617,7 @@ impl Account {
         kind: OrderKind,
         now: u64,
     ) -> Result<(u32, u64), EngineError> {
-        if self.status != Status::Active {
-            return Err(EngineError::NotActive);
-        }
+        self.accepts(config, now)?;
         kind.check(config)?;
         match kind {
             OrderKind::Open { .. } | OrderKind::Limit { .. } | OrderKind::Stop { .. } => {
@@ -615,6 +682,7 @@ impl Account {
             active_from,
             cancel_from: NEVER,
         });
+        self.touched_at = now;
         Ok((id, active_from))
     }
 
@@ -627,6 +695,7 @@ impl Account {
         order_id: u32,
         now: u64,
     ) -> Result<Option<Event>, EngineError> {
+        self.accepts(config, now)?;
         let slot = self
             .orders
             .iter()
@@ -637,6 +706,7 @@ impl Account {
             return Err(EngineError::CancelPending);
         }
         let from = next_tick(now, config.resolution)?;
+        self.touched_at = now;
         if from <= order.active_from {
             self.orders[slot] = None;
             return Ok(Some(Event::Cancelled {
@@ -712,7 +782,7 @@ impl Account {
 
         while self.cursor < target {
             self.apply_due_intents(config, &mut |e| emit(e, &mut report));
-            if self.status == Status::Halted {
+            if self.status != Status::Active {
                 // Nothing can change any more.
                 self.cursor = target;
                 break;
@@ -728,10 +798,12 @@ impl Account {
                     .map(|o| o.active_from.min(o.cancel_from))
                     .min()
                     .unwrap_or(NEVER);
-                // Stop where the next queued intent is due, too.
+                // Stop where the next queued intent is due, too, and before the
+                // tick at which the account expires.
                 let first_intent = self.intents[0].map_or(NEVER, |i| tick_of(i.valid_at, res));
+                let expiry = tick_from(self.expires_at(config), res);
                 let jump_to = target
-                    .min(first_action.saturating_sub(res))
+                    .min(first_action.min(expiry).saturating_sub(res))
                     .min(first_intent);
                 if jump_to > self.cursor {
                     self.risk = risk::day_roll(&self.risk, jump_to, self.balance);
@@ -754,7 +826,6 @@ impl Account {
             report.ticks += 1;
         }
         self.apply_due_intents(config, &mut |e| emit(e, &mut report));
-        report.halted = self.status == Status::Halted;
         Ok(report)
     }
 
@@ -770,19 +841,36 @@ impl Account {
         P: FnMut(u32, u64) -> Option<i128>,
         S: FnMut(Event),
     {
-        // 1. Day roll.
+        // 1. Day roll, and the price of every open position whose market has one.
         self.risk = risk::day_roll(&self.risk, t, self.balance);
-
-        // 2. Market orders, 3. brackets, 4. limit and stop entries; each in id order.
-        for stage in 0..3 {
-            self.process_orders(config, stage, t, prices, emit)?;
+        for pos in self.positions.iter_mut().flatten() {
+            if let Some(price) = usable(prices(pos.market, t)) {
+                pos.mark = price;
+                pos.marked_at = t;
+            }
         }
 
-        // 5. Mark to market and risk test. Skipped if a price is missing.
-        if let Some(equity) = self.equity_at(t, prices)? {
-            if let Some(breach) = risk::test(&self.risk, &config.risk, equity, self.balance, t)? {
-                self.halt(config, t, equity, breach, prices, emit)?;
+        // 2. Market orders, 3. brackets, 4. limit and stop entries; each in id
+        // order. None acts any more on an account that expires here.
+        let expires = t >= self.expires_at(config);
+        if !expires {
+            for stage in 0..3 {
+                self.process_orders(config, stage, t, prices, emit)?;
             }
+        }
+
+        // 5. Risk test, also of an account that expires.
+        let equity = self.equity()?;
+        if let Some(breach) = risk::test(&self.risk, &config.risk, equity, self.balance, t)? {
+            emit(Event::Halted {
+                tick: t,
+                equity,
+                breach,
+            });
+            self.end(config, Status::Halted, CancelReason::Halt, t, emit)?;
+        } else if expires {
+            emit(Event::Expired { tick: t, equity });
+            self.end(config, Status::Expired, CancelReason::Expired, t, emit)?;
         }
         Ok(())
     }
@@ -857,21 +945,15 @@ impl Account {
                     emit,
                 )?,
                 OrderKind::Close { position } => {
-                    self.fill_close(config, &order, position, t, prices, emit)?
+                    self.fill_close(config, &order, position, t, emit)?
                 }
                 OrderKind::Brackets {
                     position,
                     stop_loss,
                     take_profit,
-                } => self.fill_brackets(
-                    config,
-                    &order,
-                    position,
-                    (stop_loss, take_profit),
-                    t,
-                    prices,
-                    emit,
-                )?,
+                } => {
+                    self.fill_brackets(config, &order, position, (stop_loss, take_profit), t, emit)?
+                }
             };
             match outcome {
                 Outcome::Keep => {}
@@ -921,14 +1003,13 @@ impl Account {
         P: FnMut(u32, u64) -> Option<i128>,
         S: FnMut(Event),
     {
-        // A market order waits for prices with a deadline; a conditional one
-        // simply is not triggered.
-        let missing = |m| match entry {
-            Entry::Market => Outcome::Wait(m),
-            _ => Outcome::Keep,
-        };
         let Some(mark) = usable(prices(market, t)) else {
-            return Ok(missing(market));
+            // A market order waits for a price with a deadline; a conditional
+            // one simply is not triggered.
+            return Ok(match entry {
+                Entry::Market => Outcome::Wait(market),
+                _ => Outcome::Keep,
+            });
         };
         let long = side == Side::Long;
         let fill = match entry {
@@ -937,11 +1018,7 @@ impl Account {
             Entry::Stop(px) if (long && mark >= px) || (!long && mark <= px) => mark,
             Entry::Limit(_) | Entry::Stop(_) => return Ok(Outcome::Keep),
         };
-        // The margin test needs every open position marked at this tick.
-        let Some(equity) = self.equity_at(t, prices)? else {
-            let m = self.first_unpriced_market(t, prices).unwrap_or(market);
-            return Ok(missing(m));
-        };
+        let equity = self.equity()?;
         let slot = match self.positions.iter().position(Option::is_none) {
             Some(s) if self.open_positions() < config.max_positions as usize => s,
             _ => return Ok(Outcome::Cancel(CancelReason::Margin)),
@@ -966,6 +1043,8 @@ impl Account {
             side,
             notional,
             entry: fill,
+            mark,
+            marked_at: t,
         });
         emit(Event::Filled {
             order: order.id,
@@ -984,20 +1063,15 @@ impl Account {
 
     /// Stop loss first (at the tick price), then take profit (at its price).
     #[allow(clippy::too_many_arguments)]
-    fn fill_brackets<P, S>(
+    fn fill_brackets<S: FnMut(Event)>(
         &mut self,
         config: &Config,
         order: &Order,
         position_id: u32,
         (stop_loss, take_profit): (Option<i128>, Option<i128>),
         t: u64,
-        prices: &mut P,
         emit: &mut S,
-    ) -> Result<Outcome, EngineError>
-    where
-        P: FnMut(u32, u64) -> Option<i128>,
-        S: FnMut(Event),
-    {
+    ) -> Result<Outcome, EngineError> {
         let Some(slot) = self.position_slot(position_id) else {
             // Waiting for its entry to fill, unless that entry is gone.
             let pending = self
@@ -1012,9 +1086,10 @@ impl Account {
         let Some(pos) = self.positions[slot] else {
             return Ok(Outcome::Keep);
         };
-        let Some(mark) = usable(prices(pos.market, t)) else {
-            return Ok(Outcome::Keep);
-        };
+        if pos.marked_at != t {
+            return Ok(Outcome::Keep); // no price at this tick
+        }
+        let mark = pos.mark;
         let long = pos.side == Side::Long;
         let fill = match (stop_loss, take_profit) {
             (Some(sl), _) if (long && mark <= sl) || (!long && mark >= sl) => mark,
@@ -1061,19 +1136,16 @@ impl Account {
         }
     }
 
-    fn fill_close<P, S>(
+    /// At the tick price, or at the last one of a market without prices for
+    /// [`STALE_SECS`].
+    fn fill_close<S: FnMut(Event)>(
         &mut self,
         config: &Config,
         order: &Order,
         position_id: u32,
         t: u64,
-        prices: &mut P,
         emit: &mut S,
-    ) -> Result<Outcome, EngineError>
-    where
-        P: FnMut(u32, u64) -> Option<i128>,
-        S: FnMut(Event),
-    {
+    ) -> Result<Outcome, EngineError> {
         // A close of a position that is gone was already dropped with it;
         // this is only a fallback.
         let Some(slot) = self.position_slot(position_id) else {
@@ -1082,10 +1154,11 @@ impl Account {
         let Some(pos) = self.positions[slot] else {
             return Ok(Outcome::Cancel(CancelReason::PositionGone));
         };
-        let Some(price) = usable(prices(pos.market, t)) else {
+        let age = t.saturating_sub(pos.marked_at);
+        if age > 0 && age < STALE_SECS {
             return Ok(Outcome::Wait(pos.market));
-        };
-        self.realize(config, slot, order.id, price, t, emit)?;
+        }
+        self.realize(config, slot, order.id, pos.mark, t, emit)?;
         self.drop_orders_of(pos.id, order.id, t, emit);
         Ok(Outcome::Done)
     }
@@ -1127,40 +1200,27 @@ impl Account {
         Ok(())
     }
 
-    /// Breach: close every position at tick `t`, cancel every order, stop.
-    fn halt<P, S>(
+    /// Stop for good at tick `t`: close every position at its mark and cancel
+    /// every order.
+    fn end<S: FnMut(Event)>(
         &mut self,
         config: &Config,
+        status: Status,
+        reason: CancelReason,
         t: u64,
-        equity: i128,
-        breach: Breach,
-        prices: &mut P,
         emit: &mut S,
-    ) -> Result<(), EngineError>
-    where
-        P: FnMut(u32, u64) -> Option<i128>,
-        S: FnMut(Event),
-    {
-        self.status = Status::Halted;
-        emit(Event::Halted {
-            tick: t,
-            equity,
-            breach,
-        });
+    ) -> Result<(), EngineError> {
+        self.status = status;
         for slot in position_slots_by_id(&self.positions) {
-            let Some(pos) = self.positions[slot] else {
-                continue;
-            };
-            // `equity_at` succeeded at this tick, so every price exists.
-            let price =
-                usable(prices(pos.market, t)).ok_or(EngineError::Math(MathError::InvalidInput))?;
-            self.realize(config, slot, 0, price, t, emit)?;
+            if let Some(pos) = self.positions[slot] {
+                self.realize(config, slot, 0, pos.mark, t, emit)?;
+            }
         }
         for slot in order_slots_by_id(&self.orders) {
             if let Some(order) = self.orders[slot].take() {
                 emit(Event::Cancelled {
                     order: order.id,
-                    reason: CancelReason::Halt,
+                    reason,
                     tick: t,
                 });
             }
@@ -1168,19 +1228,13 @@ impl Account {
         Ok(())
     }
 
-    /// Equity with every position marked at tick `t`, or `None` if a price is missing.
-    pub fn equity_at<P>(&self, t: u64, prices: &mut P) -> Result<Option<i128>, EngineError>
-    where
-        P: FnMut(u32, u64) -> Option<i128>,
-    {
+    /// Equity at the cursor, with every position at its mark.
+    pub fn equity(&self) -> Result<i128, EngineError> {
         let mut equity = self.balance;
         for pos in self.positions.iter().flatten() {
-            let Some(price) = usable(prices(pos.market, t)) else {
-                return Ok(None);
-            };
-            equity = equity.saturating_add(pnl(pos.side, pos.notional, pos.entry, price)?);
+            equity = equity.saturating_add(pnl(pos.side, pos.notional, pos.entry, pos.mark)?);
         }
-        Ok(Some(clamp_value(equity)))
+        Ok(clamp_value(equity))
     }
 
     /// Margin locked by open positions.
@@ -1196,17 +1250,6 @@ impl Account {
                 .ok_or(MathError::Overflow)?;
         }
         Ok(total)
-    }
-
-    fn first_unpriced_market<P>(&self, t: u64, prices: &mut P) -> Option<u32>
-    where
-        P: FnMut(u32, u64) -> Option<i128>,
-    {
-        self.positions
-            .iter()
-            .flatten()
-            .find(|p| usable(prices(p.market, t)).is_none())
-            .map(|p| p.market)
     }
 }
 
@@ -1298,6 +1341,7 @@ mod tests {
             resolution: RES,
             markets: 2,
             leverage: [5, 2, 1, 1],
+            idle_secs: 0,
         }
     }
 
@@ -1646,12 +1690,8 @@ mod tests {
         // A position marked at the largest usable price does not overflow either.
         let top = |_: u32, _: u64| Some(MAX_PRICE);
         collect(&mut acc, &cfg, T0 + 5 * RES, top);
-        assert!(
-            acc.equity_at(T0 + 5 * RES, &mut |_, _| Some(MAX_PRICE))
-                .unwrap()
-                .unwrap()
-                <= MAX_VALUE
-        );
+        assert_eq!(acc.positions.iter().flatten().count(), 1);
+        assert!(acc.equity().unwrap() <= MAX_VALUE);
     }
 
     /// The fee of an open must be covered on top of its margin.
@@ -1676,8 +1716,7 @@ mod tests {
         acc.place(&cfg, open_long(990_099), T0 + RES).unwrap();
         collect(&mut acc, &cfg, T0 + 2 * RES, flat);
         assert_eq!(acc.open_positions(), 1);
-        let equity = acc.equity_at(T0 + 2 * RES, &mut flat).unwrap().unwrap();
-        assert!(equity >= acc.used_margin(&cfg).unwrap());
+        assert!(acc.equity().unwrap() >= acc.used_margin(&cfg).unwrap());
     }
 
     /// An intent made while the account is behind waits in the queue and is
@@ -2039,5 +2078,215 @@ mod tests {
                 tick: T0 + RES
             }]
         );
+    }
+
+    /// One market without prices must not switch the loss limits off.
+    #[test]
+    fn a_market_without_prices_does_not_switch_the_loss_limits_off() {
+        let cfg = config();
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.place(&cfg, open_long(4_000_000), T0).unwrap();
+        let dust = OrderKind::Open {
+            market: 1,
+            side: Side::Long,
+            notional: 1,
+        };
+        acc.place(&cfg, dust, T0).unwrap();
+        // From tick 2 on market 0 is 10 % down (equity 598_199, floor 980_000)
+        // and market 1 has no price.
+        let px = |m: u32, t: u64| {
+            if t < T0 + 2 * RES {
+                flat(m, t)
+            } else {
+                (m == 0).then_some(90_000)
+            }
+        };
+        collect(&mut acc, &cfg, T0 + 40 * RES, px);
+        assert_eq!(
+            acc.status,
+            Status::Halted,
+            "{} positions open",
+            acc.open_positions()
+        );
+    }
+
+    /// A market that never has a price again: a close waits and is cancelled
+    /// while the feed may only be late, and works at the last price after that.
+    #[test]
+    fn a_position_in_a_market_that_is_gone_can_be_closed() {
+        let cfg = config();
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        let short = OrderKind::Open {
+            market: 1,
+            side: Side::Short,
+            notional: 100_000,
+        };
+        acc.place(&cfg, short, T0).unwrap();
+        let last = T0 + 5 * RES;
+        let gone = |m: u32, t: u64| match m {
+            0 => flat(m, t),
+            _ => (t <= last).then_some(10_000 - ((t - T0) / RES) as i128 * 10),
+        };
+        collect(&mut acc, &cfg, last + 3 * RES, gone);
+        let close = OrderKind::Close { position: 1 };
+        acc.place(&cfg, close, last + 3 * RES).unwrap();
+        let ev = collect(&mut acc, &cfg, last + STALE_SECS - 2 * RES, gone);
+        assert_eq!(ev.len(), 4);
+        assert!(matches!(
+            ev[3],
+            Event::Cancelled {
+                order: 2,
+                reason: CancelReason::NoPrice,
+                ..
+            }
+        ));
+        // Other markets go on, with this position at its last price.
+        // (in at 9_990, last seen at 9_950).
+        assert_eq!(acc.equity().unwrap(), 1_000_000 - 45 + 400);
+        acc.place(&cfg, open_long(1_000), last + STALE_SECS - 2 * RES)
+            .unwrap();
+        // A day after the last price.
+        acc.place(&cfg, close, last + STALE_SECS - RES).unwrap();
+        let ev = collect(&mut acc, &cfg, last + STALE_SECS, gone);
+        assert_eq!(
+            fills(&ev),
+            [
+                (3, 3, 100_000, last + STALE_SECS - RES, false),
+                (4, 1, 9_950, last + STALE_SECS, true)
+            ]
+        );
+        assert_eq!(acc.status, Status::Active);
+    }
+
+    /// An account nobody uses expires: positions close, orders go, and nothing
+    /// can be placed any more.
+    #[test]
+    fn an_idle_account_expires() {
+        let mut cfg = config();
+        cfg.idle_secs = 20 * RES + 5;
+        // Flat: the long way is skipped, the tick at which it expires is not.
+        let mut acc = Account::open(&cfg, T0 + 3).unwrap();
+        assert_eq!(acc.expires_at(&cfg), T0 + 20 * RES + 8);
+        assert!(collect(&mut acc, &cfg, T0 + 20 * RES, flat).is_empty());
+        assert_eq!(acc.status, Status::Active);
+        let equity = 1_000_000;
+        let tick = T0 + 21 * RES;
+        let expired = [Event::Expired { tick, equity }];
+        assert_eq!(collect(&mut acc, &cfg, T0 + 900 * RES, flat), expired);
+        assert_eq!((acc.status, acc.cursor), (Status::Expired, T0 + 900 * RES));
+        assert_eq!(
+            acc.place(&cfg, open_long(1), T0 + 900 * RES),
+            Err(EngineError::NotActive)
+        );
+
+        // With a position and orders; its last intent is the cancel.
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.place(&cfg, open_long(100_000), T0).unwrap();
+        acc.place(&cfg, brackets(1, Some(90_000), None), T0)
+            .unwrap();
+        acc.place(&cfg, entry(limit, Side::Long, 50_000), T0)
+            .unwrap();
+        collect(&mut acc, &cfg, T0 + 10 * RES, flat);
+        acc.cancel(&cfg, 3, T0 + 10 * RES).unwrap();
+        acc.place(&cfg, entry(limit, Side::Long, 60_000), T0 + 10 * RES)
+            .unwrap();
+        let ev = collect(&mut acc, &cfg, T0 + 30 * RES, flat);
+        assert_eq!((ev.len(), acc.status), (1, Status::Active));
+        let tick = T0 + 31 * RES;
+        let up = |m, t| flat(m, t).map(|p| if t == tick { p + p / 10 } else { p });
+        let ev = collect(&mut acc, &cfg, T0 + 40 * RES, up);
+        assert_eq!(
+            ev[0],
+            Event::Expired {
+                tick,
+                equity: 1_000_000 - 45 + 10_000
+            }
+        );
+        assert_eq!(fills(&ev), [(0, 1, 110_000, tick, true)]);
+        let cancelled = |order| Event::Cancelled {
+            order,
+            reason: CancelReason::Expired,
+            tick,
+        };
+        assert_eq!(ev[2..], [cancelled(2), cancelled(4)]);
+        assert_eq!(
+            (acc.status, acc.balance),
+            (Status::Expired, 1_000_000 - 90 + 10_000)
+        );
+    }
+
+    /// The loss limits hold to the end: an account that breaks one at the tick
+    /// at which it would expire has failed.
+    #[test]
+    fn a_breach_at_the_last_tick_is_a_breach() {
+        let mut cfg = config();
+        cfg.idle_secs = 5 * RES;
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        acc.place(&cfg, open_long(1_000_000), T0).unwrap();
+        let tick = T0 + 5 * RES;
+        let crash = |m, t| flat(m, t).map(|p| if t >= tick { p / 2 } else { p });
+        let ev = collect(&mut acc, &cfg, T0 + 9 * RES, crash);
+        assert!(matches!(
+            ev[1],
+            Event::Halted {
+                breach: Breach::Trailing,
+                ..
+            }
+        ));
+        assert_eq!((acc.status, acc.open_positions()), (Status::Halted, 0));
+    }
+
+    /// An intent made too late is refused, whoever advanced the account and
+    /// when; one made in time counts even if it waits in the queue, and one
+    /// that fails does not.
+    #[test]
+    fn only_accepted_intents_made_in_time_keep_an_account_alive() {
+        let mut cfg = config();
+        cfg.idle_secs = 10 * RES;
+        let open = IntentKind::Place(open_long(1_000));
+        let nothing = IntentKind::Cancel(9);
+        let late = T0 + 10 * RES;
+        // Prices are final three ticks late: the account has not expired yet,
+        // but its time is up.
+        let mut acc = Account::open(&cfg, T0).unwrap();
+        collect(&mut acc, &cfg, late - 3 * RES, flat);
+        assert_eq!(
+            acc.submit(&cfg, open, late, late - 3 * RES),
+            Err(EngineError::Expired)
+        );
+        assert!(acc.submit(&cfg, open, late - 1, late - 3 * RES).is_ok());
+        assert_eq!(acc.touched_at, late - 1);
+
+        // The same from the queue of an account nobody has advanced.
+        let run = |intents: &[(IntentKind, u64)]| {
+            let mut acc = Account::open(&cfg, T0).unwrap();
+            for (kind, at) in intents {
+                let queued = acc.submit(&cfg, *kind, *at, *at).unwrap();
+                assert!(matches!(queued, Submitted::Queued { .. }));
+            }
+            let ev = collect(&mut acc, &cfg, T0 + 15 * RES, flat);
+            (acc.status, ev)
+        };
+        assert_eq!(run(&[(open, late - 1)]).0, Status::Active);
+        // A cancel of nothing is no sign of life.
+        let (status, ev) = run(&[(nothing, late - 1)]);
+        assert_eq!(status, Status::Expired);
+        assert!(matches!(
+            ev[0],
+            Event::Rejected {
+                error: EngineError::OrderNotFound,
+                ..
+            }
+        ));
+        let (status, ev) = run(&[(open, late)]);
+        assert_eq!(status, Status::Expired);
+        assert!(matches!(ev[0], Event::Expired { .. }));
+        assert!(matches!(
+            ev[1],
+            Event::Rejected {
+                error: EngineError::NotActive,
+                ..
+            }
+        ));
     }
 }

@@ -64,7 +64,6 @@ impl Competition {
 
     /// Open a competition account for `trader`, who signs.
     pub fn enter(env: Env, trader: Address) -> Result<u64, Error> {
-        trader.require_auth();
         let c = config(&env)?;
         let account = VenueClient::new(&env, &c.venue).open_account(
             &env.current_contract_address(),
@@ -74,6 +73,8 @@ impl Competition {
             &c.limits,
             &0,
         );
+        // After the price source was read, so it cannot use the signature.
+        trader.require_auth();
         let mut entries = entries(&env);
         entries.push_back(account);
         env.storage().instance().set(&DataKey::Entries, &entries);

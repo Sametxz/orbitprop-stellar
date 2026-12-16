@@ -86,11 +86,32 @@ impl Setup {
             fee_ppm: 450,
             max_positions: 5,
             max_fill_delay_ticks: 3,
+            idle_secs: 0,
         }
     }
 
     fn open(&self) -> u64 {
         self.open_with(0, 2)
+    }
+
+    /// Open one that expires after `idle_secs`, as `manager`.
+    fn open_as(&self, manager: &Address, idle_secs: u64) -> u64 {
+        let btc = MarketSpec {
+            asset: Asset::Other(symbol_short!("BTC")),
+            leverage: 5,
+        };
+        let limits = Limits {
+            idle_secs,
+            ..Self::limits()
+        };
+        self.client().open_account(
+            manager,
+            &self.owner,
+            &self.oracle,
+            &vec![&self.env, btc],
+            &limits,
+            &0,
+        )
     }
 
     /// Open with a finality lag and the first `n` of BTC, ETH and SOL
@@ -240,7 +261,7 @@ fn market_order_fills_at_the_next_tick_price() {
     let v = c.view(&id);
     assert!(v.settled);
     assert_eq!(v.state.cursor, START_TIME + 2 * RES);
-    assert_eq!(v.equity, Some(1_000 * TOKEN - 9_000_000 + 20 * TOKEN));
+    assert_eq!(v.equity, 1_000 * TOKEN - 9_000_000 + 20 * TOKEN);
     assert_eq!(v.used_margin, 400 * TOKEN);
     // summary is the same view in a few numbers.
     let sm = c.summary(&id);
@@ -258,6 +279,7 @@ fn market_order_fills_at_the_next_tick_price() {
             intents: 0,
             cursor: START_TIME + 2 * RES,
             settled: true,
+            expires_at: u64::MAX,
         }
     );
     // view and summary wrote nothing.
@@ -292,7 +314,7 @@ fn breach_halts_the_account() {
     c.place(&s.owner, &id, &long_btc(3_000));
     s.at(START_TIME + 5 * RES);
     let r = c.advance(&id, &u64::MAX);
-    assert!(r.halted);
+    assert_eq!(r.status, Status::Halted);
     let st = c.state(&id);
     assert_eq!(st.status, Status::Halted);
     assert_eq!(st.positions.len(), 0);
@@ -570,6 +592,245 @@ fn keepers_change_timing_not_outcomes() {
     let without = scenario(false);
     assert_eq!(with_keeper.positions.len(), 0);
     assert_eq!(with_keeper, without);
+}
+
+/// A stranger who opens accounts must not change the number of our next one:
+/// a purchase signed for that number would fail.
+#[test]
+fn each_manager_numbers_its_own_accounts() {
+    let s = Setup::new(&flat(300), &flat(300));
+    let c = s.client();
+    assert_eq!(c.opened(&s.manager), None);
+    assert_eq!((s.open(), s.open()), (1, 2));
+    let strangers = [Address::generate(&s.env), Address::generate(&s.env)];
+    for (k, stranger) in (1..).zip(&strangers) {
+        for n in 1..=3 {
+            assert_eq!(s.open_as(stranger, 0), k * IDS_PER_MANAGER + n);
+        }
+        let first = k * IDS_PER_MANAGER + 1;
+        assert_eq!(c.opened(stranger), Some(Opened { first, count: 3 }));
+    }
+    assert_eq!(s.open(), 3);
+    let ours = Opened { first: 1, count: 3 };
+    assert_eq!(c.opened(&s.manager), Some(ours));
+    assert_eq!(c.info(&3).manager, s.manager);
+    assert_eq!(c.info(&(IDS_PER_MANAGER + 1)).manager, strangers[0]);
+    assert_eq!(c.try_info(&4), Err(Ok(Error::AccountNotFound)));
+}
+
+/// A manager that has used up its numbers gets no more of them, rather than
+/// one of the next manager's.
+#[test]
+fn a_full_row_of_numbers_does_not_run_into_the_next() {
+    let s = Setup::new(&flat(300), &flat(300));
+    let nearly = Opened {
+        first: s.open(),
+        count: IDS_PER_MANAGER - 2,
+    };
+    s.env.as_contract(&s.venue, || {
+        let key = DataKey::Manager(s.manager.clone());
+        s.env.storage().persistent().set(&key, &nearly);
+    });
+    assert_eq!(s.open(), IDS_PER_MANAGER - 1);
+    let i = s.client().info(&1);
+    assert_eq!(
+        s.client()
+            .try_open_account(&s.manager, &s.owner, &i.oracle, &i.markets, &i.limits, &0),
+        Err(Ok(Error::Math))
+    );
+    let next = Address::generate(&s.env);
+    assert_eq!(s.open_as(&next, 0), IDS_PER_MANAGER + 1);
+}
+
+/// The stored state is the same whoever advanced the account and when, down
+/// to the order of its entries.
+#[test]
+fn the_stored_state_does_not_show_who_advanced() {
+    let run = |keeper: bool| {
+        let s = Setup::new(&flat(300), &flat(300));
+        let id = s.open();
+        let c = s.client();
+        let far = OrderReq::Limit(priced(0, Side::Long, 1, 50 * P));
+        for _ in 0..3 {
+            c.place(&s.owner, &id, &far);
+        }
+        // The first has been active for a tick, so it goes at the next one.
+        s.at(START_TIME + RES);
+        c.cancel(&s.owner, &id, &1);
+        s.at(START_TIME + 3 * RES);
+        if keeper {
+            c.advance(&id, &u64::MAX);
+        }
+        c.place(&s.owner, &id, &far);
+        c.state(&id)
+    };
+    let st = run(true);
+    let ids: std::vec::Vec<u32> = st.orders.iter().map(|o| o.id).collect();
+    assert_eq!(ids, [2, 3, 4]);
+    assert_eq!(run(false), st);
+
+    // Positions too: the first one's place is free when a third opens, all by
+    // orders that were there from the start.
+    let run = |keeper: bool| {
+        let px = path(100, 100, 300);
+        let s = Setup::new(&px, &flat(300));
+        let id = s.open();
+        let c = s.client();
+        let at = |ticks: u64| px[((START_TIME - s.t0) / RES + ticks) as usize];
+        c.place(&s.owner, &id, &long_btc(10));
+        c.place(&s.owner, &id, &long_btc(10));
+        let first = BracketsReq {
+            position: 1,
+            stop_loss: None,
+            take_profit: Some(at(3)),
+        };
+        c.place(&s.owner, &id, &OrderReq::Brackets(first));
+        let third = priced(0, Side::Long, 10, at(6));
+        c.place(&s.owner, &id, &OrderReq::Stop(third));
+        if keeper {
+            s.at(START_TIME + 5 * RES);
+            c.advance(&id, &u64::MAX);
+        }
+        s.at(START_TIME + 8 * RES);
+        c.advance(&id, &u64::MAX);
+        c.state(&id)
+    };
+    let st = run(true);
+    let ids: std::vec::Vec<u32> = st.positions.iter().map(|p| p.id).collect();
+    assert_eq!(ids, [2, 4]);
+    assert_eq!(run(false), st);
+}
+
+/// An account nobody uses ends, whoever notices, and takes no order from the
+/// second its time is up.
+#[test]
+fn an_idle_account_expires_for_good() {
+    let idle = 50 * RES + 5;
+    let s = Setup::new(&path(100, 10, 300), &flat(300));
+    let c = s.client();
+    let id = s.open_as(&s.manager, idle);
+    assert_eq!(c.summary(&id).expires_at, START_TIME + idle);
+    // An order keeps it alive.
+    let placed = START_TIME + 30 * RES + 2;
+    s.at(placed);
+    c.place(&s.owner, &id, &long_btc(100));
+    let due = placed + idle;
+    let sm = c.summary(&id);
+    assert_eq!((sm.status, sm.expires_at), (Status::Active, due));
+    assert_eq!(c.state(&id).touched_at, placed);
+    s.at(due - 1);
+    assert_eq!(c.summary(&id).positions, 1);
+    // Its time is up, but the next tick has not come yet.
+    s.at(due);
+    assert_eq!(
+        c.try_place(&s.owner, &id, &OrderReq::Close(1)),
+        Err(Ok(Error::Expired))
+    );
+    assert_eq!(c.try_cancel(&s.owner, &id, &1), Err(Ok(Error::Expired)));
+
+    let last = due / RES * RES + RES;
+    s.at(last + 20 * RES);
+    let before = c.view(&id);
+    let r = c.advance(&id, &u64::MAX);
+    assert_eq!((r.status, r.more), (Status::Expired, false));
+    let ended = AccountExpired {
+        account: id,
+        tick: last,
+        equity: before.equity + 450_000, // before the fee of the last fill
+    };
+    let events = s.env.events().all();
+    assert!(events.events().contains(&ended.to_xdr(&s.env, &s.venue)));
+    let st = c.state(&id);
+    assert_eq!(st, before.state);
+    assert_eq!((st.status, st.positions.len()), (Status::Expired, 0));
+    assert!(st.balance > 1_000 * TOKEN, "closed at the last price");
+    for t in [last + 20 * RES, last + 10_000 * RES] {
+        s.at(t);
+        assert_eq!(
+            c.try_place(&s.owner, &id, &long_btc(1)),
+            Err(Ok(Error::NotActive))
+        );
+        assert_eq!(c.advance(&id, &u64::MAX).status, Status::Expired);
+    }
+}
+
+/// A price source that stops: the price of the k-th tick since
+/// `START_TIME` is 100 + k, up to the tick it is told to stop after.
+mod stopping_oracle {
+    use super::{P, RES, START_TIME};
+    use crate::{Asset, PriceData};
+    use soroban_sdk::{contract, contractimpl, symbol_short, Env, Vec};
+
+    #[contract]
+    pub struct StoppingOracle;
+
+    #[contractimpl]
+    impl StoppingOracle {
+        pub fn stop_after(env: Env, tick: u64) {
+            env.storage().instance().set(&symbol_short!("last"), &tick);
+        }
+        pub fn resolution(_env: Env) -> u32 {
+            RES as u32
+        }
+        pub fn last_timestamp(env: Env) -> u64 {
+            env.ledger().timestamp()
+        }
+        pub fn prices_range(env: Env, _asset: Asset, from: u64, n: u32) -> Vec<Option<PriceData>> {
+            let last: u64 = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("last"))
+                .unwrap_or(u64::MAX);
+            let mut out = Vec::new(&env);
+            for i in 0..n {
+                let timestamp = from + u64::from(i) * RES;
+                let price = P * i128::from(100 + (timestamp - START_TIME) / RES);
+                out.push_back((timestamp <= last).then_some(PriceData { price, timestamp }));
+            }
+            out
+        }
+    }
+}
+
+/// When a market has no more prices, a position in it keeps the last one it
+/// had, however often the account is written in between, and after a day its
+/// trader can still get out at that price.
+#[test]
+fn a_position_whose_market_has_stopped_keeps_its_last_price() {
+    use stopping_oracle::{StoppingOracle, StoppingOracleClient};
+    const DAY: u64 = 86_400;
+    let mut s = Setup::new(&flat(2), &flat(2));
+    s.oracle = s.env.register(StoppingOracle, ());
+    let c = s.client();
+    let id = s.open_as(&s.manager, 0);
+    c.place(&s.owner, &id, &long_btc(100));
+    let last = START_TIME + 5 * RES;
+    StoppingOracleClient::new(&s.env, &s.oracle).stop_after(&last);
+
+    let fee = 450_000;
+    let gain = 100 * TOKEN * 4 / 101; // from 101 to 105
+    for ticks in [5, 6, 7, 40] {
+        s.at(START_TIME + ticks * RES);
+        c.advance(&id, &u64::MAX);
+        let p = c.state(&id).positions.get(0).unwrap();
+        assert_eq!((p.entry, p.mark, p.marked_at), (101 * P, 105 * P, last));
+        assert_eq!(c.view(&id).equity, 1_000 * TOKEN - fee + gain);
+        assert_eq!(c.summary(&id).equity, 1_000 * TOKEN - fee + gain);
+    }
+    let close = |at: u64| {
+        s.at(at);
+        while c.advance(&id, &u64::MAX).more {}
+        c.place(&s.owner, &id, &OrderReq::Close(1));
+        s.at(at + 5 * RES);
+        c.advance(&id, &u64::MAX);
+        c.state(&id)
+    };
+    // The price may come back: for a day a close waits for it, and gives up.
+    let st = close(last + DAY - 5 * RES);
+    assert_eq!((st.positions.len(), st.orders.len()), (1, 0));
+    let st = close(last + DAY);
+    assert_eq!((st.positions.len(), st.orders.len()), (0, 0));
+    assert_eq!(st.balance, 1_000 * TOKEN - 2 * fee + gain);
 }
 
 #[test]
@@ -1053,11 +1314,11 @@ fn the_heaviest_calls_stay_under_the_event_size_limit() {
     let r = c.advance(&a, &u64::MAX);
     let (n, bytes) = event_bytes(&s);
     std::println!(
-        "advance into the crash: {n} events, {bytes} bytes; halted {}",
-        r.halted
+        "advance into the crash: {n} events, {bytes} bytes; {:?}",
+        r.status
     );
     // The scenario must reach the halt, the call that emits the most.
-    assert!(r.halted);
+    assert_eq!(r.status, Status::Halted);
     assert!(n >= 10 && bytes < LIMIT / 2, "{n} events, {bytes} bytes");
 
     s.env.cost_estimate().budget().reset_unlimited();

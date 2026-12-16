@@ -35,6 +35,7 @@ fn limits() -> Limits {
         fee_ppm: 450,
         max_positions: 5,
         max_fill_delay_ticks: 3,
+        idle_secs: 30 * 86_400,
     }
 }
 
@@ -87,6 +88,7 @@ impl Setup {
                 fee_ppm: l.fee_ppm,
                 max_positions: l.max_positions,
                 max_fill_delay_ticks: l.max_fill_delay_ticks,
+                idle_secs: l.idle_secs,
             },
             rules: Rules {
                 p1_bps: 100,
