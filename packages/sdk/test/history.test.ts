@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, Stage, balanceCurve, challengeAccounts, challengeTotals, topTraders, tradeStats, tradesOf, unfilledOf, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
+import { Side, Stage, balanceCurve, challengeAccounts, challengeTotals, topTraders, tradeStats, tradesOf, unfilledOf, withEarlier, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
 import { CancelReason, type OrderReq } from "@orbitprop/contracts/venue";
 
 const fill = (f: Partial<TimedFill>): TimedFill => ({
@@ -113,4 +113,19 @@ test("entries that never filled say why; the trader's own cancels are left out",
   assert.equal(cancelled(CancelReason.PositionGone), undefined);
   assert.equal(unfilledOf(event("IntentRejected", { at: 700n, error: 16 }), orders)!.reason, "InvalidPrice");
   assert.equal(unfilledOf(event("OrderPlaced", { order: 5 }), orders), undefined);
+});
+
+test("a chart takes the prices from before an archive began from the one it replaced, and keeps its gaps", () => {
+  const at = (marks: Array<bigint | undefined>) => ({ from: 3_000n, resolution: 300n, marks });
+  const u = undefined;
+  // The own archive begins at the third tick and has a gap at the fifth.
+  const joined = withEarlier(at([u, u, 30n, 40n, u, 60n]), [at([u, 2n, 3n, 4n, 5n]), at([1n, 1n])]);
+  assert.deepEqual(joined.marks, [1n, 2n, 30n, 40n, u, 60n]);
+  assert.equal(joined.own, 3_600n);
+  // Nothing of its own yet: all of it is from before.
+  const before = withEarlier(at([u, u]), [at([1n, 2n, 3n])]);
+  assert.deepEqual(before.marks, [1n, 2n, 3n]);
+  assert.equal(before.own, 3_900n);
+  assert.equal(withEarlier(at([u, u]), [at([u])]).own, undefined);
+  assert.deepEqual(withEarlier(at([7n, u]), []), { ...at([7n, u]), own: 3_000n });
 });

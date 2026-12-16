@@ -3,7 +3,7 @@
 
 import { CancelReason, Error as VenueError, Side, type OrderReq } from "@orbitprop/contracts/venue";
 import type { EventMeta, OrbitEvent } from "./events.js";
-import type { Deployment, Network } from "./net.js";
+import { reflectorAdapters, type Deployment, type Network } from "./net.js";
 import { accountEvents, fillOf, rangeReader, readMarks, type Fill, type Marks } from "./verify.js";
 import type { Asset } from "./oracle.js";
 
@@ -212,12 +212,16 @@ export async function priceHistory(
   const span = BigInt(TICKS_PER_READ) * resolution;
   const starts: bigint[] = [];
   for (let t = start; t <= to; t += span) starts.push(t);
-  const parts = await Promise.all(
-    starts.map((t) => {
+  const parts: Marks[] = [];
+  const next = starts.entries();
+  // A few reads at a time: public RPCs turn a burst of them away.
+  const worker = async () => {
+    for (const [i, t] of next) {
       const end = t + span - resolution;
-      return readMarks(read, asset, t, end < to ? end : to, resolution);
-    }),
-  );
+      parts[i] = await readMarks(read, asset, t, end < to ? end : to, resolution);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, starts.length) }, worker));
   // A part past the oracle's newest tick comes back short: pad it, so that
   // every price keeps its place.
   const marks = parts.flatMap((p, i) =>
@@ -226,5 +230,53 @@ export async function priceHistory(
   return { from: start, resolution, marks };
 }
 
+/** Prices for a chart, and the first tick that the account's own oracle has among them. */
+export interface ChartMarks extends Marks {
+  own?: bigint;
+}
+
+/**
+ * {@link priceHistory} for a chart. A Reflector adapter's archive begins when
+ * it was deployed; prices from before that come from the adapters it replaced,
+ * which archived the same feed. Nothing here is priced by those: they only
+ * show how the market got to where the account's own oracle begins.
+ */
+export async function chartHistory(
+  network: Network,
+  deployment: Deployment,
+  oracle: string,
+  asset: Asset,
+  from: bigint,
+  to: bigint,
+  resolution: bigint,
+): Promise<ChartMarks> {
+  const own = await priceHistory(network, deployment, oracle, asset, from, to, resolution);
+  const missing = own.marks.findIndex((p) => p !== undefined);
+  const adapters = reflectorAdapters(deployment);
+  const replaced = adapters.slice(adapters.indexOf(oracle) + 1);
+  if (missing === 0 || !adapters.includes(oracle) || replaced.length === 0) return withEarlier(own, []);
+  // A price before `from` means the archive had begun: what is missing is a gap, and stays one.
+  const before = own.from - BigInt(TICKS_PER_READ) * resolution;
+  const prior = before > 0n ? await priceHistory(network, deployment, oracle, asset, before, own.from - resolution, resolution) : undefined;
+  if (prior?.marks.some((p) => p !== undefined)) return withEarlier(own, []);
+  const end = missing < 0 ? to : own.from + BigInt(missing - 1) * resolution;
+  return withEarlier(own, await Promise.all(replaced.map((id) => priceHistory(network, deployment, id, asset, own.from, end, resolution))));
+}
+
+/** `own` with the ticks before its first price taken from the first of `earlier` that has them. */
+export function withEarlier(own: Marks, earlier: Marks[]): ChartMarks {
+  const first = own.marks.findIndex((p) => p !== undefined);
+  const head = first < 0 ? Math.max(own.marks.length, ...earlier.map((e) => e.marks.length)) : first;
+  const marks = [
+    ...Array.from({ length: head }, (_, i) => earlier.map((e) => e.marks[i]).find((p) => p !== undefined)),
+    ...own.marks.slice(head),
+  ];
+  // Without a price of its own, everything here is from before it.
+  const begins = first >= 0 ? first : marks.some((p) => p !== undefined) ? marks.length : undefined;
+  return { ...own, marks, own: begins === undefined ? undefined : own.from + BigInt(begins) * own.resolution };
+}
+
+/** `prices_range` calls that one price history has under way at most. */
+const READS_AT_ONCE = 8;
 /** Ticks one `prices_range` call returns at most. */
 const TICKS_PER_READ = 32;

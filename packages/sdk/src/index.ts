@@ -15,3 +15,5 @@ export * from "./verify.js";
 export * from "./uptodate.js";
 export * from "./profile.js";
 export * from "./history.js";
+export * from "./unwritten.js";
+export * from "./equity.js";
