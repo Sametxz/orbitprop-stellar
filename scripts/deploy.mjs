@@ -226,8 +226,8 @@ function checkProduct(key, p) {
   int("max_positions", 1, 5);
   int("max_fill_delay_ticks", 0, 100);
   if (p.finality_lag !== undefined) int("finality_lag", 0, 86_400);
-  int("p1_bps", 1, 9_999);
-  int("p2_bps", p.p1_bps + 1, 10_000);
+  int("p1_bps", 1, 10_000);
+  int("p2_bps", 1, 10_000);
   int("split_bps", 1, 10_000);
   int("cap_bps", 1, 10_000);
   int("buffer_bps", 0, 10_000);

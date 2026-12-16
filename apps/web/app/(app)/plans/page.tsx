@@ -87,9 +87,9 @@ export default async function PlansPage() {
           <div className="aside-plan">
             <h3 className="t3">Sprint, a demo</h3>
             <p>
-              A {tokens(sprint.product.limits.start)} simulated account on replayed prices, one every 10 seconds, with targets of{" "}
-              {percent(sprint.product.rules.p1_bps)} and {percent(sprint.product.rules.p2_bps)}. It takes minutes, so you can see a challenge from
-              purchase to payout. Fee {tokens(sprint.product.fee)}, maximum reward {tokens(sprint.cap)} {asset}: less than the fee, because its
+              The same path on a {tokens(sprint.product.limits.start)} simulated account and replayed prices, one every 10 seconds: phase 1 at{" "}
+              +{percent(sprint.product.rules.p1_bps)}, phase 2 on a new account at +{percent(sprint.product.rules.p2_bps)}, then a funded one. It can take
+              minutes, so you can see a challenge from purchase to payout. Fee {tokens(sprint.product.fee)}, maximum reward {tokens(sprint.cap)} {asset}: less than the fee, because its
               prices are public.
             </p>
             {onSale(sprint, books.vault) && (
@@ -109,7 +109,7 @@ export default async function PlansPage() {
             </div>
             <div>
               <dt>Phase 2</dt>
-              <dd>Reach +{percent(rules.rules.p2_bps)} in total on the same account.</dd>
+              <dd>Start again on a new account and reach +{percent(rules.rules.p2_bps)}.</dd>
             </div>
             <div>
               <dt>Daily loss limit</dt>

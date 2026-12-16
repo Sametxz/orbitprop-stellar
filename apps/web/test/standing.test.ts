@@ -7,7 +7,7 @@ const UNIT = 10_000_000n;
 const k = (n: number) => BigInt(n) * UNIT;
 const product = {
   limits: { start: k(25_000), daily_bps: 500, trail_bps: 1_000 },
-  rules: { p1_bps: 800, p2_bps: 1_300 },
+  rules: { p1_bps: 500, p2_bps: 800 },
 } as unknown as Product;
 const fresh = { balance: k(25_000), equity: k(25_000), floor: k(22_500), sod: k(25_000) };
 
@@ -20,8 +20,8 @@ test("the nearer floor ends the challenge", () => {
 });
 
 test("each stage names what it asks for next", () => {
-  assert.equal(standing(product, Stage.Phase1, fresh).target, k(27_000));
-  assert.equal(standing(product, Stage.Phase2, fresh).target, k(28_250));
+  assert.equal(standing(product, Stage.Phase1, fresh).target, k(26_250));
+  assert.equal(standing(product, Stage.Phase2, fresh).target, k(27_000));
   const funded = standing(product, Stage.Funded, fresh);
   assert.deepEqual([funded.target, funded.targetName], [k(27_500), "Payouts open"]);
   // Once the floor is locked at the start, payouts are open and stay open.

@@ -2,13 +2,14 @@ import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Stage } from "@orbitprop/sdk";
+import { Stage, challengeAccounts } from "@orbitprop/sdk";
 import { Share } from "@/components/app/Share";
 import { assetName, displayName, percent } from "@/lib/catalog";
 import { readChallenge } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { explorer } from "@/lib/explorer";
 import { day, tokens } from "@/lib/format";
+import { STAGES } from "@/lib/standing";
 
 const DEMO = "Demo plan: its prices were public in advance.";
 
@@ -48,8 +49,8 @@ export default async function CertificatePage({ params }: Props) {
         <p className="t3">OrbitProp {name} challenge</p>
         <h1>Funded.</h1>
         <p className="lead">
-          Passed +{percent(product.rules.p1_bps)} and +{percent(product.rules.p2_bps)} on a simulated account of {tokens(product.limits.start, 0)}{" "}
-          without falling below its loss limits.{demo && ` ${DEMO}`}
+          Made +{percent(product.rules.p1_bps)} on one simulated account of {tokens(product.limits.start, 0)} and +{percent(product.rules.p2_bps)} on the
+          next, without falling below their loss limits.{demo && ` ${DEMO}`}
         </p>
         <dl>
           <div>
@@ -85,9 +86,11 @@ export default async function CertificatePage({ params }: Props) {
         </dl>
         <div className="row">
           <Share title={`Funded on the OrbitProp ${name} challenge`} />
-          <Link className="link" href={`/verify?account=${c.account}`}>
-            Verify the account
-          </Link>
+          {challengeAccounts(c).map((p) => (
+            <Link key={p.stage} className="link" href={`/verify?account=${p.account}`}>
+              Verify {p.stage === Stage.Funded ? "the funded account" : STAGES[p.stage].toLowerCase()}
+            </Link>
+          ))}
         </div>
         <p className="small soft">
           This page is read from the contract each time it opens. Trading is simulated, on Stellar {network.name}; test assets have no value.

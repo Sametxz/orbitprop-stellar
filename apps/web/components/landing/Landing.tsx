@@ -3,7 +3,7 @@ import { percent, type Plan } from "@/lib/catalog";
 import { questions } from "@/lib/faq";
 import { SiteFooter, type FooterContract } from "@/components/SiteFooter";
 import { SiteNav } from "@/components/SiteNav";
-import { DAYS, dailyLimits, equityLine, moonPhase, trailingFloor } from "./chart";
+import { DAYS, EXAMPLE, HEIGHT, PHASE1, PHASE2, POINTS_PER_DAY, TOP, WIDTH, dailyLimits, dayFloors, equityLine, fromTop, moonPhase, trailingFloor } from "./chart";
 import { LandingScript } from "./LandingScript";
 import { Proofs, type Attempt } from "./Proofs";
 import { Sizes } from "./Sizes";
@@ -214,13 +214,16 @@ function Sealed() {
   );
 }
 
-/** Axis labels of the example chart: value in %, distance from the top in %. */
-const AXIS = [
-  [113, 7.407],
-  [108, 25.926],
-  [100, 55.556],
-  [90, 92.593],
-] as const;
+/** Axis labels of the example chart, in % of the start. */
+const AXIS = [100 + EXAMPLE.p2, 100 + EXAMPLE.p1, 100, 100 - EXAMPLE.trail];
+const RUNS = [PHASE1, PHASE2];
+const VIEW = `0 0 ${WIDTH} ${HEIGHT}`;
+/** Where phase 2's account opens, in points from the left. */
+const TURN = PHASE2.day * POINTS_PER_DAY;
+/** The example's last day. */
+const END = PHASE2.equity.at(-1)!;
+/** Moves a dot drawn at the plot's top left corner to a point of the plot. */
+const point = (x: number, equity: number) => ({ transform: `translate(${((100 * x) / WIDTH).toFixed(3)}%,${fromTop(equity)}%)` });
 
 function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
   const r = first?.product.rules;
@@ -231,8 +234,8 @@ function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
         <div className="grid rules-head">
           <h2>Reach two targets. Stay above two floors.</h2>
           <p>
-            One account trades BTC, ETH, SOL and XLM from the first order to the second target. Fall below either floor and the challenge ends. Here is
-            an example that passes.
+            Phase 1, phase 2 and the funded stage each start on a fresh account. Fall below either floor and the challenge ends. Here is an example that
+            passes both phases.
           </p>
         </div>
         <div className="axis-row">
@@ -256,45 +259,69 @@ function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
         <figure
           className="chart"
           id="chart"
-          aria-label="Example account over 12 days. Equity starts at 100%, passes the phase 1 target of 108% on day 6 and the phase 2 target of 113% on day 12, and stays above both loss floors throughout: a daily limit 5% below the balance each day starts with, and a max-loss floor that starts at 90%, follows the highest balance up and stops at 100%."
+          aria-label="Example over 12 days. The phase 1 account starts at 100% and reaches its target of 105% on day 4. Phase 2 opens a new account at 100%, which reaches its target of 108% on day 12. Both stay above both loss floors throughout: a daily limit 5% below the balance each day starts with, and a max-loss floor that starts at 90% on each account, follows the highest balance up and stops at 100%."
         >
           <div className="y" id="yaxis">
-            {AXIS.map(([y, top]) => (
-              <span key={y} data-y={y} style={{ top: `${top}%` }}>
+            {AXIS.map((y) => (
+              <span key={y} data-y={y} style={{ top: `${fromTop(y)}%` }}>
                 {y}%
               </span>
             ))}
           </div>
           <div className="plot">
             <div className="clip">
-              <svg viewBox="0 0 96 27" preserveAspectRatio="none" aria-hidden="true">
-                <path d={`${trailingFloor}V27H0Z`} fill="#7A3222" />
-                <path d={trailingFloor} fill="none" stroke="#E08A63" strokeWidth="2" />
-                <path d={dailyLimits} fill="none" stroke="#E3CFAF" strokeWidth="2" />
+              <svg viewBox={VIEW} preserveAspectRatio="none" aria-hidden="true">
+                {RUNS.map((run) => (
+                  <Fragment key={run.day}>
+                    <path d={`${trailingFloor(run)}V${HEIGHT}H${run.day * POINTS_PER_DAY}Z`} fill="#7A3222" />
+                    <path d={trailingFloor(run)} fill="none" stroke="#E08A63" strokeWidth="2" />
+                    <path d={dailyLimits(run)} fill="none" stroke="#E3CFAF" strokeWidth="2" />
+                  </Fragment>
+                ))}
               </svg>
             </div>
-            <svg viewBox="0 0 96 27" preserveAspectRatio="none" aria-hidden="true">
-              <polyline id="equity" points={equityLine} fill="none" stroke="#F6F1EA" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />
+            <svg viewBox={VIEW} preserveAspectRatio="none" aria-hidden="true">
+              {RUNS.map((run) => (
+                <polyline
+                  key={run.day}
+                  className="equity"
+                  points={equityLine(run)}
+                  fill="none"
+                  stroke="#F6F1EA"
+                  strokeWidth="3"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              ))}
             </svg>
             <div className="cover" id="cover" />
             <div className="clip" aria-hidden="true">
-              <div className="ahead" id="ahead">
+              <div className="ahead" id="ahead" data-floors={dayFloors.join(" ")}>
                 <i />
               </div>
             </div>
-            <svg viewBox="0 0 96 27" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M0 2H96M0 7H96" fill="none" stroke="#F6F1EA" strokeOpacity=".3" />
+            <svg viewBox={VIEW} preserveAspectRatio="none" aria-hidden="true">
+              <path
+                d={`M0 ${TOP - 100 - EXAMPLE.p1}H${TURN}M${TURN} ${TOP - 100 - EXAMPLE.p2}H${WIDTH}M${TURN} 0V${HEIGHT}`}
+                fill="none"
+                stroke="#F6F1EA"
+                strokeOpacity=".3"
+              />
             </svg>
-            <div className="ring6" id="ok1" style={{ transform: "translate(50%,24.815%)" }} />
-            <div className="dot" id="dot" style={{ transform: "translate(100%,6.667%)" }} />
+            <div className="ring6" id="ok1" style={point(TURN, PHASE1.equity.at(-1)!)} />
+            <div className="dot" id="dot" style={point(WIDTH, END)} />
             <span className="mark m-ok1" id="ok1t">
-              Phase 1 passed, day 6
+              Passed, day 4
             </span>
             <span className="mark m-ok2" id="ok2t">
-              Phase 2 passed, day 12
+              Passed, day 12
             </span>
-            <span className="mark m-p2">Phase 2 target, +13% in total</span>
-            <span className="mark m-p1">Phase 1 target, +8%</span>
+            <span className="mark m-acc1">Phase 1</span>
+            <span className="mark m-acc2">
+              Phase 2<span className="long">, new account</span>
+            </span>
+            <span className="mark m-p1">Target +{EXAMPLE.p1}%</span>
+            <span className="mark m-p2">Target +{EXAMPLE.p2}%</span>
             <span className="mark m-start">Start</span>
             <span className="mark m-daily">
               <span>Daily limit: 5%</span>{" "}
@@ -327,13 +354,13 @@ function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
         {r && l && (
           <div className="phases">
             <p>
-              <b>Phase 1.</b> Make {percent(r.p1_bps)}.
+              <b>Phase 1.</b> Make {percent(r.p1_bps)} on your first account.
             </p>
             <p>
-              <b>Phase 2.</b> Keep the same account and reach {percent(r.p2_bps)} in total.
+              <b>Phase 2.</b> Start again on a new account of the same size and make {percent(r.p2_bps)}.
             </p>
             <p>
-              <b>Funded.</b> Trade a fresh simulated account. <code>claim()</code> pays you {percent(r.split_bps)} of its simulated profit above the
+              <b>Funded.</b> Trade a third, also fresh and simulated. <code>claim()</code> pays you {percent(r.split_bps)} of its simulated profit above the
               first {percent(r.buffer_bps)}, until your payouts add up to the maximum reserved for you. The first payout opens once the closed balance
               has reached +{percent(l.trail_bps)}.
             </p>

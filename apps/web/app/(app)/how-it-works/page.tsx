@@ -60,8 +60,11 @@ export default async function HowItWorksPage() {
         </Part>
         <Part title="You pass">
           <p>
-            When the balance is at the target you sign to move on. The program reads your account from the venue and checks the target itself.{" "}
-            {plan && `After phase 2, at +${percent(plan.product.rules.p2_bps)}, it opens your funded account.`} Nobody reviews or approves it.
+            When the balance is at the target you sign to move on. The program reads your account from the venue, checks the target itself and opens
+            your next account in the same transaction, back at the starting balance.{" "}
+            {plan &&
+              `Phase 1 asks for +${percent(plan.product.rules.p1_bps)}, phase 2 for +${percent(plan.product.rules.p2_bps)}, and then you are funded.`}{" "}
+            Nobody reviews or approves it.
           </p>
         </Part>
         <Part title="You get paid">

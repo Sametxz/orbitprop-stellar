@@ -3,6 +3,8 @@
 # config/networks.json, test USDC); scripts scale them to 7 decimals.
 # `markets` and `leverage` are parallel lists.
 
+# The demo: every stage on small targets and 10-second prices, so a challenge
+# can go from purchase to a payout within minutes.
 [demo_sprint]
 name = "sprint"
 oracle = "demo_oracle"
@@ -16,14 +18,14 @@ max_positions = 5
 max_fill_delay_ticks = 3
 markets = ["BTC", "ETH", "XLM"]
 leverage = [5, 5, 2]
-p1_bps = 100              # phase 1 profit target (+1 %)
-p2_bps = 200              # phase 2 target, cumulative on the same account (+2 %)
+p1_bps = 50               # phase 1 profit target (+0.5 %)
+p2_bps = 100              # phase 2 target, on a new account (+1 %)
 split_bps = 8000          # trader's share of funded profit
 # The demo oracle's series is public, so every future price is known: the
 # lifetime payout cap (start * 1 % * split = 8) stays below the fee (10), and
 # the deploy script refuses a demo_oracle product where it does not.
 cap_bps = 100             # lifetime payout cap per challenge, reserved at join
-buffer_bps = 100          # only profit above start + 1 % is paid
+buffer_bps = 25           # only profit above start + 0.25 % is paid
 claim_gap_secs = 300      # seconds between payouts
 
 # The plans on real prices: Reflector's public CEX/DEX feed (5-minute ticks)
@@ -32,10 +34,10 @@ claim_gap_secs = 300      # seconds between payouts
 # for the archive, so a late tick delays processing but never skips it. (On
 # the local network the adapter wraps the demo oracle instead.)
 #
-# All four sizes share their rules: phase 1 at +8 %, phase 2 at +13 % in total
-# on the same account, 5 % daily loss limit, 10 % trailing max loss, an 80 %
-# share of funded profit above a 1 % buffer, and a week between payouts. The
-# lifetime payout cap, start * 10 % * 80 %, is reserved at join.
+# All four sizes share their rules: phase 1 at +5 %, phase 2 at +8 % on a new
+# account, then a new funded account; 5 % daily loss limit, 10 % trailing max
+# loss, an 80 % share of funded profit above a 1 % buffer, and a week between
+# payouts. The lifetime payout cap, start * 10 % * 80 %, is reserved at join.
 [10k]
 name = "10K"
 oracle = "reflector"
@@ -49,8 +51,8 @@ max_positions = 5
 max_fill_delay_ticks = 3
 markets = ["BTC", "ETH", "SOL", "XLM"]
 leverage = [5, 5, 2, 2]
-p1_bps = 800
-p2_bps = 1300
+p1_bps = 500
+p2_bps = 800
 split_bps = 8000
 cap_bps = 1000
 buffer_bps = 100
@@ -69,8 +71,8 @@ max_positions = 5
 max_fill_delay_ticks = 3
 markets = ["BTC", "ETH", "SOL", "XLM"]
 leverage = [5, 5, 2, 2]
-p1_bps = 800
-p2_bps = 1300
+p1_bps = 500
+p2_bps = 800
 split_bps = 8000
 cap_bps = 1000
 buffer_bps = 100
@@ -89,8 +91,8 @@ max_positions = 5
 max_fill_delay_ticks = 3
 markets = ["BTC", "ETH", "SOL", "XLM"]
 leverage = [5, 5, 2, 2]
-p1_bps = 800
-p2_bps = 1300
+p1_bps = 500
+p2_bps = 800
 split_bps = 8000
 cap_bps = 1000
 buffer_bps = 100
@@ -109,8 +111,8 @@ max_positions = 5
 max_fill_delay_ticks = 3
 markets = ["BTC", "ETH", "SOL", "XLM"]
 leverage = [5, 5, 2, 2]
-p1_bps = 800
-p2_bps = 1300
+p1_bps = 500
+p2_bps = 800
 split_bps = 8000
 cap_bps = 1000
 buffer_bps = 100

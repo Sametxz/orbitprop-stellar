@@ -14,7 +14,7 @@ const entry = (name: string, start: bigint, oracle: string): ProductEntry =>
       oracle,
       fee: 10n * ONE,
       limits: { start: start * ONE, daily_bps: 500, trail_bps: 1000, max_positions: 5 },
-      rules: { p1_bps: 800, p2_bps: 1300, buffer_bps: 100, split_bps: 8000, cap_bps: 1000, claim_gap_secs: 604_800n },
+      rules: { p1_bps: 500, p2_bps: 800, buffer_bps: 100, split_bps: 8000, cap_bps: 1000, claim_gap_secs: 604_800n },
       markets: [
         { asset: { tag: "Other", values: ["SOL"] }, leverage: 2 },
         { asset: { tag: "Other", values: ["BTC"] }, leverage: 5 },

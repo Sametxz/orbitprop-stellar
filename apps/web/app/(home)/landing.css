@@ -351,21 +351,32 @@ h1 span {
   line-height: 20px;
   font-weight: 500;
 }
-.m-p2 {
+.m-acc1,
+.m-acc2 {
+  top: 0;
+}
+.m-acc1 {
   left: 0;
-  bottom: calc(92.593% + 6px);
 }
 .m-p1 {
   left: 0;
-  bottom: calc(74.074% + 6px);
+  bottom: calc(70.833% + 6px);
+}
+/* phase 2 opens on day 5 of 12 */
+.m-acc2,
+.m-p2 {
+  left: calc(33.333% + 10px);
+}
+.m-p2 {
+  bottom: calc(83.333% + 6px);
 }
 .m-start {
   left: 0;
-  top: calc(55.556% + 10px);
+  top: calc(50.000% + 10px);
 }
 .m-daily {
   left: 0;
-  top: calc(74.074% + 10px);
+  top: calc(70.833% + 10px);
   color: var(--cloud);
 }
 .m-max {
@@ -373,13 +384,12 @@ h1 span {
   bottom: 16px;
 }
 .m-ok1 {
-  left: 50%;
-  bottom: calc(75.185% + 17px);
-  transform: translateX(-50%);
+  right: calc(66.667% + 10px);
+  bottom: calc(73.333% + 13px);
 }
 .m-ok2 {
   right: 0;
-  bottom: calc(93.333% + 17px);
+  bottom: calc(84.583% + 17px);
 }
 .days {
   grid-column: 2;
@@ -1507,7 +1517,7 @@ input[type="range"]::-moz-range-thumb {
     display: none;
   }
   .m-daily {
-    top: calc(74.074% + 5px);
+    top: calc(70.833% + 5px);
     width: 100%;
     line-height: 17px;
     font-stretch: 75%;
@@ -1519,7 +1529,7 @@ input[type="range"]::-moz-range-thumb {
     display: block;
   }
   .m-start {
-    top: calc(55.556% + 9px);
+    top: calc(50.000% + 9px);
     font-stretch: 75%;
     letter-spacing: -0.015em;
   }

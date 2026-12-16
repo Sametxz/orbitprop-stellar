@@ -32,7 +32,7 @@ export default async function CheckoutPage(props: Props) {
   const terms: [string, string, string?][] = [
     ["Simulated account", tokens(limits.start)],
     ["Phase 1 target", `+${share(rules.p1_bps)}`, percent(rules.p1_bps)],
-    ["Phase 2 target, in total", `+${share(rules.p2_bps)}`, percent(rules.p2_bps)],
+    ["Phase 2 target, on a new account", `+${share(rules.p2_bps)}`, percent(rules.p2_bps)],
     ["Daily loss limit, first day", share(limits.daily_bps), percent(limits.daily_bps)],
     ["Max loss, at the start", share(limits.trail_bps), percent(limits.trail_bps)],
     ["Your share of profit", percent(rules.split_bps)],

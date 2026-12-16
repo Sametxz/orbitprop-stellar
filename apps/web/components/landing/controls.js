@@ -307,28 +307,35 @@ export function start(plans, code) {
         one = [$('#ok1'), $('#ok1t')],
         two = $('#ok2t');
       if (!below(plot)) return;
-      const pts = $('#equity')
-          .getAttribute('points')
-          .trim()
-          .split(' ')
-          .map((p) => p.split(',').map(Number)),
-        N = pts.length - 1;
-      let peak = 0;
-      const floor = pts.map((p) => {
-        peak = Math.max(peak, 115 - p[1]);
-        return (115 - 0.9 * peak) / 0.27;
-      });
+      /* one line per account: phase 2 starts where phase 1 ends, back at the start balance */
+      const lines = $$('.equity', plot).map((l) =>
+          l
+            .getAttribute('points')
+            .trim()
+            .split(' ')
+            .map((p) => p.split(',').map(Number)),
+        ),
+        pts = lines.flat(),
+        N = pts.length - 1,
+        turn = lines[0].length - 1,
+        box = $('svg', plot).viewBox.baseVal,
+        floors = ahead.dataset.floors.split(' ').map(Number),
+        floor = pts.map((p, i) => {
+          const x = i === turn ? p[0] - 1 : p[0];
+          return floors[Math.min(floors.length - 1, Math.floor((x / box.width) * floors.length))];
+        });
       let W = plot.clientWidth;
       addEventListener('resize', () => {
         W = plot.clientWidth;
       });
       const show = (i) => {
         /* the cover is 6px wider than the plot, so that it also hides the round end of the line */
-        cover.style.transform = `scaleX(${1 - ((i / N) * W) / (W + 6)})`;
-        dot.style.transform = `translate(${pts[i][0] / 0.96}%,${pts[i][1] / 0.27}%)`;
-        ahead.style.transform = `translateX(${(i / N) * 100}%)`;
+        const x = pts[i][0] / box.width;
+        cover.style.transform = `scaleX(${1 - (x * W) / (W + 6)})`;
+        dot.style.transform = `translate(${x * 100}%,${(pts[i][1] / box.height) * 100}%)`;
+        ahead.style.transform = `translateX(${x * 100}%)`;
         flat.style.transform = `translateY(${floor[i]}%)`;
-        one.forEach((e) => e.classList.toggle('later', i < 48));
+        one.forEach((e) => e.classList.toggle('later', i < turn));
         two.classList.toggle('later', i < N);
       };
       show(0);

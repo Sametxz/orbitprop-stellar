@@ -42,12 +42,13 @@ export default async function RulesPage() {
       <Doc tone="light">
         <Part title="Passing">
           <p>
-            Phase 1 asks for a balance of <b>{t(l.start + bps(l.start, r.p1_bps))}</b>, {percent(r.p1_bps)} above the start. Phase 2 continues on the
-            same account to <b>{t(l.start + bps(l.start, r.p2_bps))}</b>, {percent(r.p2_bps)} above the start.
+            Phase 1 asks for a balance of <b>{t(l.start + bps(l.start, r.p1_bps))}</b>, {percent(r.p1_bps)} above the start. Phase 2 opens a new
+            account of {t(l.start)} and asks for <b>{t(l.start + bps(l.start, r.p2_bps))}</b>, {percent(r.p2_bps)} above the start. Profit from phase 1
+            does not carry over, and its losses do not either: both loss limits start again with the new account.
           </p>
           <p>
-            The target counts your balance, not open profit. Close every position, cancel every order, then sign once to move on. There is no time
-            limit and no minimum number of days.
+            The target counts your balance, not open profit. Close every position, cancel every order, then sign once to move on. The account you
+            leave no longer counts for the challenge. There is no time limit and no minimum number of days.
           </p>
         </Part>
         <Part title="Max loss">
@@ -72,7 +73,7 @@ export default async function RulesPage() {
         </Part>
         <Part title="Funded">
           <p>
-            Passing phase 2 opens a fresh account of {t(l.start)} with the same loss limits. You get {percent(r.split_bps)} of its profit above the
+            Passing phase 2 opens a third account, again at {t(l.start)} with the same loss limits. You get {percent(r.split_bps)} of its profit above the
             first {percent(r.buffer_bps)}, paid in {asset} from the reserve set aside when you bought, up to <b>{tokens(example.cap)}</b> in total.
           </p>
           <p>

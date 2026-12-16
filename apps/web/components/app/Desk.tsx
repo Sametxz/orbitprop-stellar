@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Side, Stage, type OrderData, type Product } from "@orbitprop/sdk";
+import { Fragment, useEffect, useState } from "react";
+import { Side, Stage, challengeAccounts, type OrderData, type Product } from "@orbitprop/sdk";
 import { assetName, displayName, percent } from "@/lib/catalog";
 import { assetLabel, clock, dateTime, price, short, signed, tokens } from "@/lib/format";
 import { STAGES, standing } from "@/lib/standing";
@@ -143,6 +143,13 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
             Prices come from {setup.info.oracle !== deployment.contracts.demo_oracle?.id ? "Reflector through the price adapter" : "a demo replay that is public in advance"}, one every{" "}
             {setup.info.resolution.toString()} seconds{setup.info.finality_lag > 0n && `, each final ${setup.info.finality_lag.toString()} seconds later`}.
             The account is computed up to {clock(view.state.cursor)}. <Link href={`/verify?account=${c.account}`}>Verify this account yourself</Link>
+            {challengeAccounts(c)
+              .filter((p) => p.account !== c.account)
+              .map((p) => (
+                <Fragment key={p.stage}>
+                  , or <Link href={`/verify?account=${p.account}`}>the one {STAGES[p.stage].toLowerCase()} ran on</Link>
+                </Fragment>
+              ))}
           </p>
 
           <div aria-live="polite" className="messages">
@@ -298,7 +305,8 @@ function Progress({ a, live, product }: { a: Account; live: AccountLive; product
               a.act("Moving to the next stage…", async () => {
                 const next = await program.progress(a.id);
                 if (next === Stage.Failed) return "The account had been halted before this, so the challenge has ended.";
-                return next === Stage.Funded ? "You are funded. This is your fresh account." : "You are in phase 2, on the same account.";
+                const now = next === Stage.Funded ? "You are funded." : "You are in phase 2.";
+                return `${now} This is your new account, back at the start. One-click trading and an agent’s access stayed with the old one.`;
               })
             }
           >

@@ -80,7 +80,14 @@ export function Sizes({ sizes, sprint, first, largest, code }: { sizes: Plan[]; 
                 <td data-v="fee">{whole(fee)}</td>
               </tr>
               {row("p1", "Phase 1 target", `+${percent(r.p1_bps)}`, r.p1_bps)}
-              {row("p2", "Phase 2 target, in total", `+${percent(r.p2_bps)}`, r.p2_bps)}
+              {row(
+                "p2",
+                <>
+                  Phase 2 target<span className="wide">, on a new account</span>
+                </>,
+                `+${percent(r.p2_bps)}`,
+                r.p2_bps,
+              )}
               {row("daily", "Daily loss limit (first day)", percent(l.daily_bps), l.daily_bps)}
               {row(
                 "loss",
