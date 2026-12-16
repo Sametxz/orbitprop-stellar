@@ -16,11 +16,12 @@ dist/
 
 # Environment & Secrets (NEVER commit secrets!)
 .orbit/
-.env
-.env.local
-.env.*.local
+.env*
+!.env.example
 *.key
 *.pem
+# May hold an agent's key.
+.mcp.json
 
 # OS & Editor
 .DS_Store
@@ -35,5 +36,5 @@ planning/
 # Local deployments (recreated often)
 deployments/local.json
 
-# Claude Code local settings
-.claude/settings.local.json
+# Claude Code
+.claude/

@@ -1,3 +1,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# A version published less than three days ago is not taken: most packages that
+# somebody took over were found out and withdrawn within that time (minutes).
+minimumReleaseAge: 4320

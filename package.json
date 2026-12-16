@@ -38,7 +38,8 @@
       "@creit.tech/stellar-wallets-kit>@twind/preset-tailwind": "-",
       "@creit.tech/stellar-wallets-kit>@walletconnect/sign-client": "-",
       "@creit.tech/stellar-wallets-kit>@walletconnect/types": "-",
-      "@creit.tech/stellar-wallets-kit>htm": "-"
+      "@creit.tech/stellar-wallets-kit>htm": "-",
+      "semver@>=7.0.0 <7.8.6": "7.8.6"
     }
   }
 }

@@ -19,6 +19,7 @@ overrides:
   '@creit.tech/stellar-wallets-kit>@walletconnect/sign-client': '-'
   '@creit.tech/stellar-wallets-kit>@walletconnect/types': '-'
   '@creit.tech/stellar-wallets-kit>htm': '-'
+  semver@>=7.0.0 <7.8.6: 7.8.6
 
 importers:
 
@@ -1094,11 +1095,6 @@ packages:
   scheduler@0.28.0:
     resolution: {integrity: sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==}
 
-  semver@7.7.1:
-    resolution: {integrity: sha512-hlq8tAfn0m/61p4BVRcPzIGr6LKiMwo4VM6dGi6pt4qcRkmNzTcWq6eCEjEh+qXjkMDvPlOFFSGwQjoEa6gyMA==}
-    engines: {node: '>=10'}
-    hasBin: true
-
   semver@7.8.6:
     resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
@@ -1485,7 +1481,7 @@ snapshots:
   '@stellar/freighter-api@6.0.0':
     dependencies:
       buffer: 6.0.3
-      semver: 7.7.1
+      semver: 7.8.6
 
   '@stellar/js-xdr@5.0.0': {}
 
@@ -2041,10 +2037,7 @@ snapshots:
 
   scheduler@0.28.0: {}
 
-  semver@7.7.1: {}
-
-  semver@7.8.6:
-    optional: true
+  semver@7.8.6: {}
 
   send@1.2.1:
     dependencies:

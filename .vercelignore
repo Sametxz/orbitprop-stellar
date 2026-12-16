@@ -10,5 +10,8 @@ target
 **/dist
 *.log
 deployments/local.json
-.env*
+**/.env*
+**/*.key
+**/*.pem
+.mcp.json
 .vercel
