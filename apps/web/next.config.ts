@@ -11,6 +11,9 @@ const config: NextConfig = {
   // The landing page and the app have a root layout each, so unknown
   // addresses get a page of their own (app/global-not-found.tsx).
   experimental: { globalNotFound: true },
+  // No page resizes pictures on the server, so nobody else can make it do so.
+  images: { unoptimized: true },
+  poweredByHeader: false,
   // The server reads config/ and deployments/ at request time (lib/config.ts);
   // hosted builds must ship those files next to the traced server code.
   outputFileTracingRoot: root,
