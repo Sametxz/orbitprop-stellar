@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { quietWait } from "../src/index.js";
+import { quietWait, unpinned } from "../src/index.js";
 
 test("a write waits only when a tick becomes final within the landing time", () => {
   // 10 s ticks, no lag: tick 100 is final at 100, the next at 110.
@@ -21,4 +21,12 @@ test("a write waits only when a tick becomes final within the landing time", () 
   // Degenerate inputs never wait.
   assert.equal(quietWait(5n, 10n, 60n), 0n);
   assert.equal(quietWait(5n, 0n, 0n), 0n);
+});
+
+test("an account with final ticks left is reported as such, although the call was pinned", () => {
+  const report = { cursor: 1_280n, fills: 1, halted: false, more: false, ticks: 128 };
+  assert.deepEqual(unpinned(report, { ...report, more: true }), { ...report, more: true });
+  assert.equal(unpinned(report, report).more, false);
+  assert.equal(unpinned({ ...report, more: true }, report).more, true);
+  assert.equal(unpinned(report).more, false);
 });
