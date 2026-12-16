@@ -997,4 +997,6 @@ fn bump_instance(env: &Env) {
 }
 
 #[cfg(test)]
+mod attack_test;
+#[cfg(test)]
 mod test;

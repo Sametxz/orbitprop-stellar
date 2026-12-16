@@ -4,7 +4,7 @@ use super::*;
 use demo_oracle::{Asset as OracleAsset, DemoOracle, DemoOracleClient};
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Ledger as _},
+    testutils::{Address as _, EnvTestConfig, Ledger as _},
     token::{StellarAssetClient, TokenClient},
     vec,
 };
@@ -13,27 +13,27 @@ use venue::{
     VenueClient as VenueTestClient,
 };
 
-const RES: u64 = 10;
-const START_TIME: u64 = 1_765_000_000;
-const P: i128 = 100_000_000_000_000; // 1.0 at 14 decimals
-const TOKEN: i128 = 10_000_000; // 1 token at 7 decimals
+pub const RES: u64 = 10;
+pub const START_TIME: u64 = 1_765_000_000;
+pub const P: i128 = 100_000_000_000_000; // 1.0 at 14 decimals
+pub const TOKEN: i128 = 10_000_000; // 1 token at 7 decimals
 /// Free funds the admin puts in the vault at setup.
-const SEED: i128 = 1_000 * TOKEN;
+pub const SEED: i128 = 1_000 * TOKEN;
 /// Its payout cap: 1000 * 10 % * 80 %.
 const CAP: i128 = 80 * TOKEN;
 
-struct Setup {
-    env: Env,
-    admin: Address,
-    trader: Address,
-    oracle: Address,
-    venue: Address,
-    token: Address,
-    program: Address,
+pub struct Setup {
+    pub env: Env,
+    pub admin: Address,
+    pub trader: Address,
+    pub oracle: Address,
+    pub venue: Address,
+    pub token: Address,
+    pub program: Address,
 }
 
 /// `n` prices from 100, changing by `step_bps` per tick.
-fn path(step_bps: i128, n: usize) -> std::vec::Vec<i128> {
+pub fn path(step_bps: i128, n: usize) -> std::vec::Vec<i128> {
     let mut px = 100 * P;
     (0..n)
         .map(|_| {
@@ -45,13 +45,15 @@ fn path(step_bps: i128, n: usize) -> std::vec::Vec<i128> {
 }
 
 impl Setup {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_btc(&path(0, 200))
     }
 
     /// BTC follows `btc` from START_TIME; ETH is flat.
-    fn with_btc(btc: &[i128]) -> Self {
-        let env = Env::default();
+    pub fn with_btc(btc: &[i128]) -> Self {
+        let env = Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
         env.mock_all_auths();
         env.ledger().set_timestamp(START_TIME);
 
@@ -100,29 +102,29 @@ impl Setup {
         }
     }
 
-    fn client(&self) -> PropChallengeClient<'_> {
+    pub fn client(&self) -> PropChallengeClient<'_> {
         PropChallengeClient::new(&self.env, &self.program)
     }
 
-    fn venue(&self) -> VenueTestClient<'_> {
+    pub fn venue(&self) -> VenueTestClient<'_> {
         VenueTestClient::new(&self.env, &self.venue)
     }
 
-    fn balance(&self, who: &Address) -> i128 {
+    pub fn balance(&self, who: &Address) -> i128 {
         TokenClient::new(&self.env, &self.token).balance(who)
     }
 
-    fn now(&self) -> u64 {
+    pub fn now(&self) -> u64 {
         self.env.ledger().timestamp()
     }
 
-    fn at(&self, t: u64) {
+    pub fn at(&self, t: u64) {
         self.env.ledger().set_timestamp(t);
     }
 
     /// A fast product: account 1000, fee 10, targets +1 % / +2 %,
     /// 80 % split, cap 10 %, buffer 1 %, no claim gap.
-    fn demo_sprint(&self) -> Product {
+    pub fn demo_sprint(&self) -> Product {
         Product {
             name: symbol_short!("sprint"),
             oracle: self.oracle.clone(),
@@ -158,7 +160,7 @@ impl Setup {
         }
     }
 
-    fn open_btc(&self, account: u64, side: VenueSide) {
+    pub fn open_btc(&self, account: u64, side: VenueSide) {
         self.venue().place(
             &self.trader,
             &account,
@@ -173,7 +175,7 @@ impl Setup {
     /// From a tick boundary: open a 1000-token BTC long, hold it `hold`
     /// ticks and close it; stops at the tick where the close fills, so the
     /// account is flat as of now without an `advance`.
-    fn round_trip(&self, account: u64, hold: u64) {
+    pub fn round_trip(&self, account: u64, hold: u64) {
         let t = self.now();
         assert_eq!(t % RES, 0);
         self.open_btc(account, VenueSide::Long);
@@ -185,7 +187,7 @@ impl Setup {
     }
 
     /// Pass both phases (BTC must rise 1 % a tick); returns the funded account.
-    fn fund(&self, challenge: u64) -> u64 {
+    pub fn fund(&self, challenge: u64) -> u64 {
         let c = self.client();
         self.round_trip(challenge, 2);
         assert_eq!(c.progress(&self.trader, &challenge), Stage::Phase2);
