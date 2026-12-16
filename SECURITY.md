@@ -28,6 +28,27 @@ anyone can check it. Here is who can affect what.
 | Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with a wallet without your approval in that wallet | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
 | RPC providers (SDF; Ankr when SDF's is down or unhealthy) | Answer reads and simulations, possibly wrongly; be down (the web server, and the keeper after repeated failures, then use the other; a page, the MCP server and the scripts keep the RPC they started with) | Forge a signed transaction; take over from a working SDF RPC (a fallback is used only when SDF's fails its health and passphrase check, never for reporting a later ledger) | Run the SDK checks against another RPC |
 
+## Accounts of a challenge
+
+- Every stage (phase 1, phase 2, funded) runs on its own venue account that
+  starts at the plan's size. Only the program opens it, only when the
+  account before it is up to date, flat and at its target, and only with the
+  trader's signature. Profit is never carried over, and a passed account no
+  longer counts: what happens on it afterwards changes nothing.
+- The venue has no admin and cannot tell who should own an account, so
+  anyone can open accounts in anyone's name. The program never accepts
+  those: it uses only the accounts it opened itself.
+- A delegate key is set per account. It does not follow the challenge to the
+  next account; the owner sets it again.
+- Account numbers come from one counter. If others open accounts between a
+  purchase's simulation and its ledger, the number moves on. The SDK leaves
+  room for 4 such accounts; with more, the transaction fails without taking
+  the fee and has to be signed again.
+- **Idle challenges.** A challenge has no time limit, and its payout reserve
+  stays locked until it fails or is paid out. Nobody, the admin included,
+  can end an idle one, so abandoned challenges keep part of the vault
+  locked.
+
 ## Prices and time
 
 - A tick counts once it is final: `tick + finality_lag <= now` (120 s for
