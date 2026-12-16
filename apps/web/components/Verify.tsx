@@ -346,10 +346,10 @@ function CheckAccount({ network, deployment }: { network: Network; deployment: D
       <details className="after">
         <summary>What this checks, and what it does not</summary>
         <p>
-          Each fill matches its order’s market, side and size. Market orders, closes, stops and stop losses fill at the published price; limits and
-          take profits at their own price, once the published one reaches it. No earlier price since the order counted would have filled it, nothing
-          filled after a cancel, and no waiting order was skipped. Fees match the plan, a close realizes exactly the profit from its entry, and the
-          balance on chain equals the start plus profits minus fees.
+          Each fill matches its order’s market, side and size. Market orders and closes fill at the first published price that counts for them, stops
+          and stop losses at the one after the price that reached them, limits and take profits at their own price once a published one reaches it.
+          Nothing filled later than that or after a cancel, and no waiting order was skipped. Fees match the plan, a close realizes exactly the profit
+          from its entry, and the balance on chain equals the start plus profits minus fees.
         </p>
         <p>
           If the account was opened within the last week, its equity is worked out again at every price and held against both loss limits: it has to end

@@ -72,6 +72,10 @@ export function questions(links: { venue?: string; prices?: string; code: string
       a: "An order fills at the first price timed after it. Reflector has one every five minutes: the average of the trades in the five minutes from its time on, so no trade made before your order is in it, and nobody can know it in advance. It counts once it is final, a minute after those five. You therefore learn a market order’s fill 6 to 11 minutes after you send it, or within about 20 seconds on Sprint. A stop loss sent with it already counts at the price it fills at. Filling at the last price on chain would be faster and unfair: that price can be old, and whoever watches an exchange sees by how much. We replayed eleven days of Chainlink’s prices on Stellar testnet: a simple bot that was filled at once won 88% of its trades and passed both phases in 92% of its attempts.",
     },
     {
+      q: "Why does a stop fill at the price after the one that reached it?",
+      a: "Because a price here is an average of five minutes of trades. When it says that your stop was reached, the market has on average gone further already, so a fill at that price would be better than anyone could get. In our tests a bot that did nothing but place stops around a price moving at random earned more than its fees that way. So no order here is picked by the price it gets: a stop that is reached becomes a market order, and the price after that fills it. A limit order and a take profit fill at your own price, never at a better one.",
+    },
+    {
       q: "What if the prices stop?",
       a: "Orders in that market wait, and an open position counts at the last price there was, so missing prices alone cannot end a challenge. Once a market has had no price for a day you can close a position there at the last one. If Reflector stopped for good, challenges on its prices could not go on, and no fee is returned.",
     },

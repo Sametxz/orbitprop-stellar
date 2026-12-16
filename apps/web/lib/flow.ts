@@ -114,7 +114,10 @@ export function follow(f: Flow, r: Reading): Flow {
   if (ask.kind === "open") {
     const at = r.state.positions.find((p) => p.id === order)?.entry ?? r.history?.fills.find((x) => x.position === order && !x.closing)?.price;
     if (at !== undefined) return { ...g, phase: "filled", price: at };
-    if (ask.type !== "market" && g.phase !== "resting" && r.state.orders.some((o) => o.id === order)) return { ...g, phase: "resting" };
+    const there = r.state.orders.find((o) => o.id === order);
+    // A stop that a price has reached is a market order: the next price fills it.
+    if (there?.triggered) return g.phase === "waiting" && g.from === there.active_from ? g : { ...g, phase: "waiting", from: there.active_from };
+    if (there && ask.type !== "market" && g.phase !== "resting") return { ...g, phase: "resting" };
   }
   switch (r.history?.cancelled.get(order)) {
     case undefined:

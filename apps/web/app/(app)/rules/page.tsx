@@ -104,7 +104,9 @@ export default async function RulesPage() {
           <ul>
             <li>A market order fills at the next price.</li>
             <li>A limit order and a take profit fill at exactly their own price, once the market reaches it.</li>
-            <li>A stop order and a stop loss fill at the first price past theirs, which can be worse than the one you set.</li>
+            <li>
+              A stop order and a stop loss wait until a price reaches theirs, and fill at the price after that one. It can be worse than the one you set.
+            </li>
             <li>A price timed before your cancel can still fill the order, even if it arrives after it.</li>
             <li>
               If a price is missing, orders in that market wait, and an open position counts at the last price there was. A market order is cancelled
@@ -116,7 +118,8 @@ export default async function RulesPage() {
         <Part title="Size and cost">
           <p>
             Leverage is {leverageGroups(example.product).join(" and ")}. You can hold {l.max_positions} positions at once, long or short, in{" "}
-            {markets.length} markets. An order your free margin does not cover when it fills is cancelled.
+            {markets.length} markets. An order is cancelled if your free margin does not cover it when its turn comes. That margin is counted at the
+            prices before the one it would fill at. If several limit orders wait, the earlier ones keep theirs first, whether their price is reached or not.
           </p>
           <p>
             Every fill costs {l.fee_ppm / 10_000}% of its size, taken from the simulated balance: {tokens(fee)} on a position of 10,000, once to open

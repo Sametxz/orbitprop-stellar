@@ -22,7 +22,7 @@ const site = new Shared(60_000);
 /** Anyone can ask for any address or number, so these are few and the stalest go first. */
 const traders = new Shared(60_000, 200);
 const challenges = new Shared(5_000, 200);
-/** A product is frozen once a challenge was sold on it. */
+/** A product never changes. */
 const sold = new Shared(3_600_000);
 
 const program = (network: Network, deployment: Deployment) => new PropChallenge(network, deployment.contracts.prop_challenge.id);

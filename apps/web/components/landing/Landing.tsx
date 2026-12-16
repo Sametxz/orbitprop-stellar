@@ -62,7 +62,7 @@ export function Landing(props: LandingProps) {
               <span>A prop firm</span> <span>that can’t change</span> <span>its mind.</span>
             </h1>
             <p className="sub">
-              Crypto trading challenges whose rules are frozen once sold, with your maximum reward set aside when you buy. Simulated trading on
+              Crypto trading challenges whose rules nobody can change, with your maximum reward set aside when you buy. Simulated trading on
               Stellar testnet; test assets have no value.
             </p>
             {first && (
@@ -373,7 +373,7 @@ function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
 
 function Compare() {
   const rows: [question: string, theirs: string, why: string, ours: string, because: ReactNode][] = [
-    ["Can the rules change after I pay?", "Often.", "Rules live on the firm’s server.", "No.", "A plan is frozen once it is sold."],
+    ["Can the rules change after I pay?", "Often.", "Rules live on the firm’s server.", "No.", "Nobody can change a plan, only take it off sale."],
     ["Who decides if I passed?", "The firm.", "Usually on its own system.", "The contract.", "From your orders and public prices."],
     ["Is my reward set aside?", "Rarely published.", "A few show a reserve wallet.", "Yes.", "The full maximum, at purchase."],
     [

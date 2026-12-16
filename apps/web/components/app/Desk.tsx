@@ -350,7 +350,13 @@ function levelsOf(o: {
       const at = read(now[key]);
       if (at !== undefined) out.push({ id: `${key}:${w.id}`, price: at, title: `${title}, once filled`, color, dashed: true });
     }
-    out.push({ id: `order:${w.id}`, price: r.price, title: `${r.side === Side.Long ? "Buy" : "Sell"} ${w.req.tag.toLowerCase()}`, color: INK.text, dashed: true });
+    out.push({
+      id: `order:${w.id}`,
+      price: r.price,
+      title: `${r.side === Side.Long ? "Buy" : "Sell"} ${w.req.tag.toLowerCase()}${w.triggered ? ", reached" : ""}`,
+      color: INK.text,
+      dashed: true,
+    });
   }
   const end = floorPrice(market, state.positions, o.live.marks.get(market), equity, o.floor);
   if (end !== undefined) out.push({ id: "end", price: end, title: "Challenge ends", color: INK.floor, dashed: false });

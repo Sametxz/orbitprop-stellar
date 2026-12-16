@@ -284,7 +284,7 @@ export function Ticket(props: {
                 ? "Fills at the next price, not at the one on screen."
                 : kind === "limit"
                   ? "Fills at exactly your price, once the market reaches it."
-                  : "Fills at the first price at or past yours."}
+                  : "Fills at the price after the one that reaches yours."}
           </p>
         )}
       </div>
@@ -293,6 +293,7 @@ export function Ticket(props: {
       )}
       {(stopLoss || takeProfit) && (
         <p className="small soft">
+          {stopLoss && "Once a price reaches your stop loss, the position closes at the one after it, which can be worse. "}
           {a.separate
             ? "Your wallet signs in its own window, so the stop loss and take profit take a second click."
             : `The stop loss and take profit follow in a second transaction, right after the order${a.asks("open") ? ": your wallet asks twice" : ""}.`}

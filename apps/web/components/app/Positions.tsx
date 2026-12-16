@@ -40,7 +40,7 @@ export function exitsOf(orders: OrderData[], position: number, decimals: number,
 /** The position's stop loss and take profit that are not being replaced or cancelled. */
 export function bracketsOf(orders: OrderData[], position: number) {
   for (const o of orders) {
-    if (o.req.tag === "Brackets" && o.req.values[0].position === position && o.cancel_from === U64_MAX) return { id: o.id, ...o.req.values[0] };
+    if (o.req.tag === "Brackets" && o.req.values[0].position === position && o.cancel_from === U64_MAX) return { id: o.id, reached: o.triggered, ...o.req.values[0] };
   }
   return undefined;
 }
@@ -150,7 +150,7 @@ export function Positions({
                     </span>
                   </td>
                   <td className="num" data-l="Stop loss">
-                    {b?.stop_loss != null ? px(b.stop_loss) : "–"}
+                    {b?.stop_loss != null ? px(b.stop_loss) : "–"} {b?.reached && <span>reached, closes at the next price</span>}
                   </td>
                   <td className="num" data-l="Take profit">
                     {b?.take_profit != null ? px(b.take_profit) : "–"}
@@ -330,12 +330,14 @@ export function Orders({ a, setup, live }: Props) {
     if (r.tag === "Brackets") {
       const b = r.values[0];
       if (orphaned(o)) return [`Exits of ${held(b.position)}`, "all", "never, as that order is gone"];
+      if (o.triggered) return [`Exits of ${held(b.position)}`, "all", `at the next price, as ${px(b.stop_loss!)} was reached`];
       const at = [b.stop_loss != null && `stop loss ${px(b.stop_loss)}`, b.take_profit != null && `take profit ${px(b.take_profit)}`];
       return [`Exits of ${held(b.position)}`, "all", at.filter(Boolean).join(", ")];
     }
     const v = r.values[0];
     const what = `${market(v.market)} ${v.side === Side.Long ? "long" : "short"}`;
     if (r.tag === "Open") return [what, tokens(v.notional), "at the next price"];
+    if (o.triggered) return [what, tokens(v.notional), `at the next price, as ${px(r.values[0].price)} was reached`];
     const below = (r.tag === "Limit") === (v.side === Side.Long);
     return [what, tokens(v.notional), `${r.tag.toLowerCase()}, at ${px(r.values[0].price)} or ${below ? "below" : "above"}`];
   };

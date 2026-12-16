@@ -7,7 +7,7 @@ const buy = { kind: "open", type: "market", market: 0, side: Side.Long, notional
 const flow = (x: Partial<Flow> = {}): Flow => ({ id: 1, ask: buy, title: "Buy BTC", phase: "waiting", nextId: 5, order: 5, from: 100n, since: 0, ...x });
 const open = (id: number, entry = 50n) => ({ id, market: 0, side: Side.Long, notional: 1_000n, entry }) as never;
 const entry = (tag = "Open") => ({ tag, values: [{ market: 0, side: Side.Long, notional: 1_000n, price: 40n }] }) as never;
-const order = (id: number, req: never = entry(), cancel_from = U64_MAX) => ({ id, active_from: 100n, cancel_from, req }) as never;
+const order = (id: number, req: never = entry(), cancel_from = U64_MAX) => ({ id, active_from: 100n, cancel_from, req, triggered: false }) as never;
 const history = (h: Partial<NonNullable<Reading["history"]>> = {}) => ({ fills: [], trades: [], unfilled: [], orders: new Map(), cancelled: new Map(), ...h });
 const read = (state: Partial<Reading["state"]> = {}, h: Partial<NonNullable<Reading["history"]>> = {}): Reading => ({
   state: { orders: [], positions: [], next_id: 6, intents: [], ...state },
@@ -57,6 +57,19 @@ test("a resting order is followed until it fills, is cancelled or the challenge 
   assert.deepEqual([filled.phase, filled.price], ["filled", 40n]);
   assert.deepEqual(told(follow(resting, read({}, end(CancelReason.User)))), ["done", "Cancelled."]);
   assert.match(follow(resting, read({}, end(CancelReason.Halt))).text!, /challenge ended/);
+});
+
+test("a stop that a price has reached waits for the next one", () => {
+  const f = flow({ ask: { ...buy, type: "stop" } });
+  const resting = follow(f, read({ orders: [order(5, entry("Stop"))] }));
+  assert.equal(resting.phase, "resting");
+  const reached = read({ orders: [{ ...(order(5, entry("Stop")) as object), triggered: true, active_from: 400n } as never] });
+  const waiting = follow(resting, reached);
+  assert.deepEqual([waiting.phase, waiting.from], ["waiting", 400n]);
+  assert.equal(follow(waiting, reached), waiting);
+  const filled = follow(waiting, read({ positions: [open(5, 43n)] }));
+  assert.deepEqual([filled.phase, filled.price], ["filled", 43n]);
+  assert.deepEqual(told(follow(waiting, read({}, end(CancelReason.NoPrice)))), ["rejected", "why: no-price"]);
 });
 
 test("what is missing from the events is not taken for an answer", () => {
