@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
+import { PICTURES, PICTURE_PATHS } from "./lib/csp";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -14,17 +15,20 @@ const config: NextConfig = {
   // hosted builds must ship those files next to the traced server code.
   outputFileTracingRoot: root,
   outputFileTracingIncludes: { "/*": ["../../config/*.json", "../../deployments/*.json"] },
-  // The content security policy is set per request, in proxy.ts.
+  // Pages get their content security policy per request, in proxy.ts.
   headers: async () => [
     {
       source: "/:path*",
       headers: [
         { key: "X-Content-Type-Options", value: "nosniff" },
         { key: "X-Frame-Options", value: "DENY" },
+        // A page that opened this one keeps no hold of it. Wallets that sign in a window of their own still can.
+        { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
         { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
       ],
     },
+    ...PICTURE_PATHS.map((source) => ({ source, headers: [{ key: "Content-Security-Policy", value: PICTURES }] })),
   ],
   // Type checking runs in `pnpm lint` (tsc), not inside next build.
   typescript: { ignoreBuildErrors: true },

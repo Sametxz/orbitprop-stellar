@@ -16,12 +16,8 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
+// Everything but files that are no pages. Next.js reads this before the code
+// runs, so the pictures' paths are written out; lib/csp.ts gives those a policy.
 export const config = {
-  matcher: [
-    {
-      source: "/((?!_next/static|_next/image|landing/|icon.svg|opengraph-image).*)",
-      // Data for a link, not a page.
-      missing: [{ type: "header", key: "next-router-prefetch" }],
-    },
-  ],
+  matcher: ["/((?!_next/static/|_next/image|landing/|icon\\.svg$|opengraph-image\\.jpg$).*)"],
 };
