@@ -35,7 +35,7 @@ test("a closing fill becomes a trade with its opening fill", () => {
 test("a trade opened before the events read has no entry", () => {
   const [t] = tradesOf([fill({ order: 2, closing: true, realized: 5n })], new Map());
   assert.equal(t!.entry, undefined);
-  assert.equal(t!.fees, 1n);
+  assert.equal(t!.fees, 2n, "both fills of a position cost the same");
 });
 
 test("why a trade closed: halt, stop loss or take profit, for both sides", () => {

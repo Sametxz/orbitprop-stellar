@@ -168,9 +168,17 @@ export function rpcServer(network: Network): rpc.Server {
   return new rpc.Server(network.rpcUrl, { allowHttp: network.rpcUrl.startsWith("http://"), timeout: RPC_TIMEOUT_MS });
 }
 
+/**
+ * The most that is offered for a place in a ledger, in stroops per operation
+ * (0.001 XLM). The network takes what the place costs, which is the least
+ * there is while it is not busy.
+ */
+export const INCLUSION_FEE = "10000";
+
 /** Options shared by every generated client (requests time out, see {@link RPC_TIMEOUT_MS}). */
 export function clientOptions(network: Network) {
   return {
+    fee: INCLUSION_FEE,
     rpcUrl: network.rpcUrl,
     networkPassphrase: network.networkPassphrase,
     allowHttp: network.rpcUrl.startsWith("http://"),

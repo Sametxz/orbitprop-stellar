@@ -164,7 +164,8 @@ export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderRe
       exit: f.price,
       closedAt: f.tick,
       realized: f.realized,
-      fees: f.fee + (o?.fee ?? 0n),
+      // The fee follows from the size, so a fill that is older than the events cost the same.
+      fees: f.fee + (o?.fee ?? f.fee),
       reason: reasonOf(f, orders.get(f.order)),
       txHash: f.txHash,
     });

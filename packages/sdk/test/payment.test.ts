@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import { Keypair } from "@stellar/stellar-sdk";
 import {
   XLM_FOR_FEES,
   assetContract,
   cannotBuy,
+  holdings,
   parseDeployment,
   parseDirectCost,
   paymentAsset,
@@ -72,6 +76,18 @@ test("a wallet can buy only if it keeps its reserve and the fees of the next cal
   assert.equal(cannotBuy(holds(enough, false), quote), "not-enough-xlm");
   assert.equal(cannotBuy(holds(enough + 5_000_000n, false), quote), undefined);
   assert.equal(cannotBuy({ funded: false, xlm: 0n, spendableXlm: 0n, trusted: false, asset: 0n }, quote), "unfunded");
+});
+
+test("an address that is not on the network is told from an RPC that does not answer", async () => {
+  const address = Keypair.random().publicKey();
+  const asked = async (status: number, body: object) => {
+    const s = createServer((_, res) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: 1, ...body })));
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    return holdings({ ...testnet, rpcUrl: `http://127.0.0.1:${(s.address() as AddressInfo).port}` }, USDC, address).finally(() => s.close());
+  };
+  assert.equal((await asked(200, { result: { entries: [], latestLedger: 5 } })).funded, false);
+  await assert.rejects(asked(503, {}));
+  await assert.rejects(asked(200, { error: { code: -32603, message: "busy" } }));
 });
 
 test("quotes need an issued asset and a Horizon", async () => {

@@ -1,10 +1,10 @@
 // The asset fees and payouts are in (test USDC), what an address holds of it,
 // and buying it with XLM on the Stellar DEX in one transaction.
 
-import { Asset, Operation, TransactionBuilder, type rpc } from "@stellar/stellar-sdk";
+import { Asset, Keypair, Operation, TransactionBuilder, xdr, type rpc } from "@stellar/stellar-sdk";
 import { deliver, hex } from "./deliver.js";
 import { OrbitError } from "./errors.js";
-import { rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
+import { INCLUSION_FEE, rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
 import type { Signer } from "./signers.js";
 import { TOKEN_DECIMALS, formatUnits, toUnits } from "./units.js";
 
@@ -37,18 +37,18 @@ export interface Holdings {
 /** Half an XLM: the network's base reserve, per account, trustline, signer or offer. */
 const BASE_RESERVE = 5_000_000n;
 
-const notFound = (e: unknown) => /not found/i.test(String((e as Error)?.message ?? e));
-
+/** What an address holds now. Rejects when the RPC does not answer, which the stellar SDK's own lookups report as "not found". */
 export async function holdings(network: Network, asset: PaymentAsset, address: string): Promise<Holdings> {
-  const server = rpcServer(network);
-  const missing = (e: unknown) => {
-    if (notFound(e)) return undefined;
-    throw e;
-  };
-  const [account, line] = await Promise.all([
-    server.getAccountEntry(address).catch(missing),
-    asset.issuer ? server.getTrustline(address, classicAsset(asset)).catch(missing) : undefined,
-  ]);
+  const accountId = Keypair.fromPublicKey(address).xdrPublicKey();
+  const keys: xdr.LedgerKey[] = [xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId }))];
+  if (asset.issuer) keys.push(xdr.LedgerKey.trustline(new xdr.LedgerKeyTrustLine({ accountId, asset: classicAsset(asset).toTrustLineXdrObject() })));
+  const { entries } = await rpcServer(network).getLedgerEntries(...keys);
+  let account: xdr.AccountEntry | undefined;
+  let line: xdr.TrustLineEntry | undefined;
+  for (const { val } of entries) {
+    if (val.type === "account") account = val.value;
+    if (val.type === "trustline") line = val.value;
+  }
   if (!account) return { funded: false, xlm: 0n, spendableXlm: 0n, trusted: false, asset: 0n };
   let selling = 0n;
   let sponsored = 0;
@@ -149,8 +149,6 @@ export function cannotBuy(h: Holdings, quote: Quote): "unfunded" | "not-enough-x
 
 /** Seconds a purchase stays valid; the wallet's signature must come within it. */
 const PURCHASE_TIMEOUT = 180;
-/** Inclusion fee offered per operation, stroops (0.001 XLM); the network takes less when it is not busy. */
-const FEE_PER_OP = "10000";
 
 /**
  * Buy `quote.amount` of the asset with the signer's own XLM: one transaction
@@ -162,7 +160,7 @@ export async function buyWithXlm(network: Network, signer: Signer, quote: Quote)
   const asset = classicAsset(quote.asset);
   const { trusted } = await holdings(network, quote.asset, signer.address);
   const build = new TransactionBuilder(await server.getAccount(signer.address), {
-    fee: FEE_PER_OP,
+    fee: INCLUSION_FEE,
     networkPassphrase: network.networkPassphrase,
   });
   if (!trusted) build.addOperation(Operation.changeTrust({ asset }));

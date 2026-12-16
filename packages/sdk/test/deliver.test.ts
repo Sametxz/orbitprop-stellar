@@ -59,7 +59,8 @@ test("an RPC that stops answering leaves the outcome open, with the hash and the
 // ---------- write ----------
 
 const C = { name: "venue", errors: {} };
-const late = () => ({ status: "ERROR", errorResult: { result: "tx_too_late" }, latestLedgerCloseTime: Math.floor(Date.now() / 1000) + 90 });
+/** Refused as too late, by a network whose clock is `ahead` seconds ahead of this one. */
+const late = (ahead: number) => ({ status: "ERROR", errorResult: { result: "tx_too_late" }, latestLedgerCloseTime: Math.floor(Date.now() / 1000) + ahead });
 
 /** A call through `write` with `rpc`'s answers; `limits` collects the time bounds it was signed with. */
 function call(s: ReturnType<typeof server>, silent: boolean) {
@@ -89,8 +90,17 @@ test("a key that signs at once gets a minute, a person three", async () => {
 });
 
 test("a clock that is behind is made up for; a person who was too slow is told", async () => {
-  const c = call(server([late(), { status: "PENDING" }], [landed]), true);
-  assert.equal(await c.result, 7);
-  assert.ok(c.limits[1]! >= 149 && c.limits[1]! <= 151, `${c.limits}`);
-  await assert.rejects(call(server([late()], []), false).result, (e: unknown) => e instanceof OrbitError && e.code === "Expired");
+  for (const [silent, secs] of [[true, 150], [false, 270]] as const) {
+    const c = call(server([late(90), { status: "PENDING" }], [landed]), silent);
+    assert.equal(await c.result, 7);
+    assert.ok(Math.abs(c.limits[1]! - secs) <= 1, `${c.limits}`);
+  }
+  const expired = (e: unknown) => e instanceof OrbitError && e.code === "Expired";
+  const slow = call(server([late(-2)], []), false);
+  await assert.rejects(slow.result, expired);
+  assert.equal(slow.limits.length, 1, "and is not asked again");
+  // A network that calls everything late is not asked for ever.
+  const never = call(server([late(90)], []), true);
+  await assert.rejects(never.result, expired);
+  assert.equal(never.limits.length, 2);
 });

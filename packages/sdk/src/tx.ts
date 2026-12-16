@@ -139,9 +139,9 @@ async function send<R, T>(
     }
     const reason = refusal(sent.reply);
     if (reason.endsWith("tx_too_late")) {
-      // Signed at once, and late all the same: the clock here is wrong, so use the network's.
+      // Either it took too long to sign, or the clock here is behind the network's: then use that one.
       const skew = Math.ceil(Number(sent.reply.latestLedgerCloseTime) - Date.now() / 1000);
-      if (!signer.silent || last || skew <= behind) throw late();
+      if (last || skew <= behind) throw late();
       behind = skew;
     } else if (reason.endsWith("tx_bad_seq") && !last) {
       await pause(2_500 * attempt);
