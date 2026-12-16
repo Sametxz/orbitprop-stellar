@@ -18,6 +18,7 @@ import {
   Venue,
   bringUpToDate,
   challengeAccounts,
+  challengePrograms,
   dailyFloor,
   formatUnits,
   freshness,
@@ -184,13 +185,15 @@ export class OrbitTools {
 
   /**
    * The challenge an account belongs to. Each phase has its own account, and
-   * only the current one counts; null for an account of another program.
+   * only the current one counts; null for an account that none of our
+   * programs, past ones included, opened.
    */
   private async challengeOf(account: bigint, owner: string, manager: string) {
-    if (manager !== this.program.contractId) return null;
-    for (const id of (await this.program.challengesOf(owner)).reverse()) {
+    if (!challengePrograms(this.deployment).includes(manager)) return null;
+    const program = new PropChallenge(this.network, manager);
+    for (const id of (await program.challengesOf(owner)).reverse()) {
       if (id > account) continue;
-      const c = await this.program.challenge(id);
+      const c = await program.challenge(id);
       const run = challengeAccounts(c).find((a) => a.account === account);
       if (run) {
         return {

@@ -152,6 +152,8 @@ export function useAccount(challengeId: bigint): Account {
     const oracle = new Oracle(network, s.info.oracle);
     const held = [...new Set(view.state.positions.map((p) => p.market))];
     const prices = await Promise.all(held.map((m) => oracle.priceAt(s.info.markets[m]!.asset, view.state.cursor)));
+    // Another reading may have moved on to the next account in the meantime.
+    if (before.current && id < before.current.account) return;
     const old = before.current?.account === id ? before.current.state : undefined;
     // The same goes for an older state of this account.
     if (old && (view.state.next_id < old.next_id || view.state.cursor < old.cursor)) return;
