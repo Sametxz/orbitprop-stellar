@@ -217,6 +217,9 @@ h1 {
 .scroll {
   overflow-x: auto;
 }
+.lead + .scroll {
+  margin-top: 28px;
+}
 .plans .size {
   font-family: var(--cond);
   font-size: 44px;
