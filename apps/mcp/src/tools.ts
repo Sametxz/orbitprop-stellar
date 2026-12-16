@@ -167,6 +167,7 @@ export class OrbitTools {
       fee: tokens(p.product.fee),
       fee_asset: paymentAsset(this.deployment).code,
       account_size: tokens(p.product.limits.start),
+      // Phase 1, then phase 2; each starts on a new account at account_size.
       profit_targets_pct: [p.product.rules.p1_bps / 100, p.product.rules.p2_bps / 100],
       daily_loss_pct: p.product.limits.daily_bps / 100,
       trailing_drawdown_pct: p.product.limits.trail_bps / 100,

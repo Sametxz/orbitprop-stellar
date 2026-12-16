@@ -79,7 +79,7 @@ export class PropChallenge {
   }
 
   /**
-   * Move to the next stage (phase 2, then funded on a new account). Needs a
+   * Move to the next stage (phase 2, then funded), on a new account. Needs a
    * flat account at its target. Returns the stage after; `Failed` if the
    * account had halted.
    */

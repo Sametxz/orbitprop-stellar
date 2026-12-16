@@ -134,6 +134,17 @@ export async function traderChallenges(network: Network, deployment: Deployment,
   return rows.reverse();
 }
 
+/**
+ * The venue accounts a challenge has run on, oldest first, with the stage each
+ * was for. Only the last one counts for the challenge now.
+ */
+export function challengeAccounts(c: Pick<Challenge, "id" | "phase2" | "account" | "funded_at">): { stage: Stage; account: bigint }[] {
+  const out = [{ stage: Stage.Phase1, account: c.id }];
+  if (c.phase2 > 0n) out.push({ stage: Stage.Phase2, account: c.phase2 });
+  if (c.funded_at > 0n) out.push({ stage: Stage.Funded, account: c.account });
+  return out;
+}
+
 /** Traders with a payout, most paid first. */
 export function topTraders(challenges: Challenge[]): { trader: string; paid: bigint; challenges: number }[] {
   const by = new Map<string, { trader: string; paid: bigint; challenges: number }>();

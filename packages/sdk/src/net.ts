@@ -68,6 +68,12 @@ export function reflectorAdapters(deployment: Deployment): string[] {
   return a ? [a.id, ...(a.replaces ?? [])] : [];
 }
 
+/** Every challenge program of a deployment, the current one first. Challenges stay on the one they were bought from. */
+export function challengePrograms(deployment: Deployment): string[] {
+  const p = deployment.contracts.prop_challenge;
+  return [p.id, ...(p.replaces ?? [])];
+}
+
 /** Validate a parsed deployments/<network>.json against its network. */
 export function parseDeployment(json: unknown, network: Network): Deployment {
   const d = json as Deployment;

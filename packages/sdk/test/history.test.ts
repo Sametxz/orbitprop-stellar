@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, Stage, balanceCurve, challengeTotals, topTraders, tradeStats, tradesOf, unfilledOf, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
+import { Side, Stage, balanceCurve, challengeAccounts, challengeTotals, topTraders, tradeStats, tradesOf, unfilledOf, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
 import { CancelReason, type OrderReq } from "@orbitprop/contracts/venue";
 
 const fill = (f: Partial<TimedFill>): TimedFill => ({
@@ -77,7 +77,7 @@ test("the balance curve adds each fill's result, one point per tick", () => {
 
 test("totals over challenges", () => {
   const ch = (c: Partial<Challenge>): Challenge => ({
-    id: 1n, trader: "GA", product: 0, account: 1n, stage: Stage.Phase1, fee: 10n, joined_at: 1n,
+    id: 1n, trader: "GA", product: 0, account: 1n, phase2: 0n, stage: Stage.Phase1, fee: 10n, joined_at: 1n,
     funded_at: 0n, reserved: 8n, claimed: 0n, paid: 0n, last_claim_at: 0n, ...c,
   });
   const all = [
@@ -92,6 +92,13 @@ test("totals over challenges", () => {
   assert.deepEqual([t.fees, t.paid, t.reserved], [40n, 6n, 11n]);
   assert.deepEqual(t.stages, { [Stage.Phase1]: 1, [Stage.Phase2]: 0, [Stage.Funded]: 1, [Stage.Failed]: 2 });
   assert.deepEqual(topTraders(all), [{ trader: "GB", paid: 6n, challenges: 2 }]);
+});
+
+test("a challenge's accounts, in order", () => {
+  const at = (c: Partial<Challenge>) => challengeAccounts({ id: 1n, phase2: 0n, account: 1n, funded_at: 0n, ...c });
+  assert.deepEqual(at({}), [{ stage: Stage.Phase1, account: 1n }]);
+  assert.deepEqual(at({ phase2: 4n, account: 4n }), [{ stage: Stage.Phase1, account: 1n }, { stage: Stage.Phase2, account: 4n }]);
+  assert.deepEqual(at({ phase2: 4n, account: 9n, funded_at: 5n }).map((a) => a.account), [1n, 4n, 9n]);
 });
 
 test("entries that never filled say why; the trader's own cancels are left out", () => {
