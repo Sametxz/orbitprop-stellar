@@ -178,12 +178,18 @@ export function clientOptions(network: Network) {
   };
 }
 
-/** Outcome of a sent transaction: `NOT_FOUND` while it has not landed (or expired). */
-export async function txStatus(network: Network, hash: string): Promise<"SUCCESS" | "FAILED" | "NOT_FOUND"> {
-  const { status } = await rpcServer(network).getTransaction(hash);
-  if (status === rpc.Api.GetTransactionStatus.SUCCESS) return "SUCCESS";
-  if (status === rpc.Api.GetTransactionStatus.FAILED) return "FAILED";
-  return "NOT_FOUND";
+export type TxStatus = "SUCCESS" | "FAILED" | "NOT_FOUND" | "EXPIRED";
+
+/**
+ * Outcome of a sent transaction: `NOT_FOUND` while it has not landed, and
+ * `EXPIRED` once it never will, because a ledger closed after its time bound
+ * `expiresAt` (see `TxPendingError`).
+ */
+export async function txStatus(network: Network, hash: string, expiresAt: number): Promise<TxStatus> {
+  const r = await rpcServer(network).getTransaction(hash);
+  if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return "SUCCESS";
+  if (r.status === rpc.Api.GetTransactionStatus.FAILED) return "FAILED";
+  return Number(r.latestLedgerCloseTime) > expiresAt ? "EXPIRED" : "NOT_FOUND";
 }
 
 /** Passphrase of a local standalone network. */

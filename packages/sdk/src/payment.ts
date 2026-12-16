@@ -1,8 +1,9 @@
 // The asset fees and payouts are in (test USDC), what an address holds of it,
 // and buying it with XLM on the Stellar DEX in one transaction.
 
-import { Asset, Operation, TransactionBuilder, rpc } from "@stellar/stellar-sdk";
-import { OrbitError, TxPendingError } from "./errors.js";
+import { Asset, Operation, TransactionBuilder, type rpc } from "@stellar/stellar-sdk";
+import { deliver, hex } from "./deliver.js";
+import { OrbitError } from "./errors.js";
 import { rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
 import type { Signer } from "./signers.js";
 import { TOKEN_DECIMALS, formatUnits, toUnits } from "./units.js";
@@ -135,8 +136,8 @@ export function withSlippage(cost: bigint, bps: bigint): bigint {
   return (cost * (10_000n + bps) + 9_999n) / 10_000n;
 }
 
-/** XLM a purchase must leave for the calls after it: buying a challenge costs about 2 XLM in network fees. */
-export const XLM_FOR_FEES = 30_000_000n;
+/** XLM a purchase must leave for the calls after it: buying a challenge costs about 2 XLM in network fees, and every order needs some too. */
+export const XLM_FOR_FEES = 50_000_000n;
 
 /** Why a wallet cannot pay `quote` now, or `undefined` if it can. */
 export function cannotBuy(h: Holdings, quote: Quote): "unfunded" | "not-enough-xlm" | undefined {
@@ -182,37 +183,19 @@ export async function buyWithXlm(network: Network, signer: Signer, quote: Quote)
   });
   if (error || !signedTxXdr) throw new OrbitError("payment", "NotSigned", error?.message);
   const signed = TransactionBuilder.fromXDR(signedTxXdr, network.networkPassphrase);
-  const hash = toHex(signed.hash());
-  if (hash !== toHex(tx.hash())) throw new OrbitError("payment", "NotSigned", "the wallet returned a different transaction");
-  return submitClassic(server, signed, hash);
+  const hash = hex(signed.hash());
+  if (hash !== hex(tx.hash())) throw new OrbitError("payment", "NotSigned", "the wallet returned a different transaction");
+  await submitClassic(server, signed);
+  return hash;
 }
 
-const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-
-async function submitClassic(
-  server: rpc.Server,
-  tx: ReturnType<typeof TransactionBuilder.fromXDR>,
-  hash: string,
-): Promise<string> {
-  for (let attempt = 1; ; attempt++) {
-    const sent = await server.sendTransaction(tx).catch((e) => {
-      // The request may have reached the network: never claim it failed.
-      throw new TxPendingError("payment", hash, (e as Error).message);
-    });
-    if (sent.status === "ERROR") throw failure(sent.errorResult);
-    if (sent.status !== "TRY_AGAIN_LATER") break;
-    if (attempt >= 5) throw new OrbitError("payment", "SendFailed", "the network is busy");
-    await new Promise((r) => setTimeout(r, 2_000));
-  }
-  let done: rpc.Api.GetTransactionResponse;
-  try {
-    done = await server.pollTransaction(hash, { attempts: 40, sleepStrategy: () => 1_000 });
-  } catch (e) {
-    throw new TxPendingError("payment", hash, (e as Error).message);
-  }
-  if (done.status === rpc.Api.GetTransactionStatus.SUCCESS) return hash;
-  if (done.status === rpc.Api.GetTransactionStatus.FAILED) throw failure(done.resultXdr);
-  throw new TxPendingError("payment", hash);
+async function submitClassic(server: rpc.Server, tx: ReturnType<typeof TransactionBuilder.fromXDR>): Promise<void> {
+  const sent = await deliver("payment", server, tx);
+  if (sent.status === "SUCCESS") return;
+  if (sent.status === "FAILED") throw failure(sent.tx.resultXdr);
+  if (sent.status === "EXPIRED") throw new OrbitError("payment", "Expired", "it was not in a ledger in time");
+  if (sent.reply.errorResult) throw failure(sent.reply.errorResult);
+  throw new OrbitError("payment", "SendFailed", "the network is busy");
 }
 
 /** Network result names, and what they mean for a purchase. */

@@ -126,7 +126,7 @@ test("a bad bracket price is refused before the entry is sent", async () => {
 });
 
 test("errors tell the model when a send may still land", () => {
-  const pending = describeError(new TxPendingError("venue", "ab12"));
+  const pending = describeError(new TxPendingError("venue", "ab12", 1_700));
   assert.match(pending, /ab12/);
   assert.match(pending, /get_account before trying again/);
   assert.match(describeError(new OrbitError("venue", "NotOwner")), /expired or been revoked/);

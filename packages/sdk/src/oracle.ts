@@ -114,7 +114,7 @@ export class PriceArchive {
    * many ticks were archived.
    */
   async record(n = MAX_RECORD_TICKS): Promise<number> {
-    requireSigner(A.name, this.signer);
+    const signer = requireSigner(A.name, this.signer);
     // A call that is too big for one transaction (many assets, many ticks)
     // fails; ask for half as many ticks until one fits.
     // Only the simulation is retried with fewer ticks; a failed or pending
@@ -130,7 +130,7 @@ export class PriceArchive {
     }
     if (ticks === 0) return 0;
     // Send exactly what the simulation archived.
-    return writePlain(A, () => this.client.record({ n: ticks }));
+    return writePlain(A, signer, () => this.client.record({ n: ticks }));
   }
 
   /** Record until the archive has every tick the feed published, at most `calls` transactions. */

@@ -1,37 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { TxStatus } from "@orbitprop/sdk";
 import { settle } from "../lib/settle.ts";
 
-type Answer = "SUCCESS" | "FAILED" | "NOT_FOUND" | Error;
-/** Answers in turn (the last one repeats); each question takes ten seconds. */
-function rpc(...answers: Answer[]) {
-  let t = 0;
+/** Gives its answers in turn. */
+function rpc(...answers: Array<TxStatus | Error>) {
   let asked = 0;
-  return {
-    asked: () => asked,
-    opts: { everyMs: 0, now: () => t },
-    status: async () => {
-      t += 10_000;
-      const a = answers[Math.min(asked++, answers.length - 1)]!;
-      if (a instanceof Error) throw a;
-      return a;
-    },
+  const status = async () => {
+    const a = answers[asked++]!;
+    if (a instanceof Error) throw a;
+    return a;
   };
+  return { status, asked: () => asked };
 }
 
-test("a pending transaction is followed until it lands or fails", async () => {
-  const ok = rpc("NOT_FOUND", new Error("timeout"), "SUCCESS");
-  assert.equal(await settle(ok.status, 200, ok.opts), "SUCCESS");
-  assert.equal(ok.asked(), 3);
-  const bad = rpc("NOT_FOUND", "FAILED");
-  assert.equal(await settle(bad.status, 200, bad.opts), "FAILED");
+test("a pending transaction is followed until it lands, fails or can no longer land", async () => {
+  for (const end of ["SUCCESS", "FAILED", "EXPIRED"] as const) {
+    const r = rpc("NOT_FOUND", "NOT_FOUND", end);
+    assert.equal(await settle(r.status, 0), end);
+    assert.equal(r.asked(), 3);
+  }
 });
 
-test("it is called expired only after its time bound, and only on an answer", async () => {
-  const gone = rpc("NOT_FOUND");
-  assert.equal(await settle(gone.status, 200, gone.opts), "EXPIRED");
-  assert.equal(gone.asked(), 21); // 20 questions fill 200 s; one more after
-  // The RPC is silent past the bound: wait for it, the purchase may have landed.
-  const silent = rpc(...Array<Answer>(25).fill(new Error("timeout")), "SUCCESS");
-  assert.equal(await settle(silent.status, 200, silent.opts), "SUCCESS");
+test("silence is no outcome: the purchase may have landed", async () => {
+  const r = rpc(...Array<Error>(25).fill(new Error("timeout")), "SUCCESS");
+  assert.equal(await settle(r.status, 0), "SUCCESS");
 });

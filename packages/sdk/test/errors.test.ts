@@ -17,11 +17,11 @@ test("unwrap turns Err into a named OrbitError", () => {
   );
 });
 
-test("a pending transaction is an OrbitError that carries its hash", () => {
-  const e = new TxPendingError("venue", "ab12");
+test("a pending transaction is an OrbitError that carries its hash and its time bound", () => {
+  const e = new TxPendingError("venue", "ab12", 1_700);
   assert.ok(e instanceof OrbitError);
   assert.equal(e.code, "TxPending");
-  assert.equal(e.hash, "ab12");
+  assert.deepEqual([e.hash, e.expiresAt], ["ab12", 1_700]);
 });
 
 test("a contract error is named by its code, not by the client's label", () => {
@@ -40,15 +40,12 @@ test("a contract error is named by its code, not by the client's label", () => {
 });
 
 test("a refused transaction is described by the RPC status and result code", () => {
-  // The stellar SDK embeds the RPC reply as JSON in the SendFailed message.
   const errorResult = new xdr.TransactionResult({
     feeCharged: xdr.Int64.fromString("100"),
     result: xdr.TransactionResultResult.txBadSeq(),
     ext: xdr.TransactionResultExt.v0(),
   });
-  const reply = { status: "ERROR", hash: "ab", latestLedger: 1, errorResult };
-  const message = `Sending the transaction to the network failed!\n${JSON.stringify(reply, null, 2)}`;
-  assert.equal(refusal(message), "ERROR tx_bad_seq");
-  assert.equal(refusal(JSON.stringify({ status: "TRY_AGAIN_LATER" })), "TRY_AGAIN_LATER");
+  assert.equal(refusal({ status: "ERROR", errorResult }), "ERROR tx_bad_seq");
+  assert.equal(refusal({ status: "TRY_AGAIN_LATER" }), "TRY_AGAIN_LATER");
   assert.equal(new OrbitError("venue", "SendFailed", "ERROR tx_bad_seq").message, "venue: SendFailed (ERROR tx_bad_seq)");
 });

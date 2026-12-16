@@ -81,8 +81,8 @@ export class PropChallenge {
 
   /** Pay the product's fee and get a venue account. Returns the challenge id. */
   join(product: number): Promise<bigint> {
-    const trader = requireSigner(C.name, this.signer).address;
-    return write(C, () => this.client.join({ trader, product }), withSpareAccounts);
+    const signer = requireSigner(C.name, this.signer);
+    return write(C, signer, () => this.client.join({ trader: signer.address, product }), withSpareAccounts);
   }
 
   /**
@@ -91,14 +91,14 @@ export class PropChallenge {
    * account had halted.
    */
   progress(id: bigint): Promise<gen.Stage> {
-    const trader = requireSigner(C.name, this.signer).address;
-    return write(C, () => this.client.progress({ trader, challenge: id }), withSpareAccounts);
+    const signer = requireSigner(C.name, this.signer);
+    return write(C, signer, () => this.client.progress({ trader: signer.address, challenge: id }), withSpareAccounts);
   }
 
   /** Claim the trader's share of funded profit. Returns the amount paid. */
   claim(id: bigint): Promise<bigint> {
-    const trader = requireSigner(C.name, this.signer).address;
-    return write(C, () => this.client.claim({ trader, challenge: id }));
+    const signer = requireSigner(C.name, this.signer);
+    return write(C, signer, () => this.client.claim({ trader: signer.address, challenge: id }));
   }
 
   /**
@@ -107,9 +107,9 @@ export class PropChallenge {
    * (its account has halted and it is not recorded as failed yet).
    */
   async release(id: bigint): Promise<gen.Stage> {
-    requireSigner(C.name, this.signer);
+    const signer = requireSigner(C.name, this.signer);
     const [before, after] = await Promise.all([this.challenge(id), read(C, this.reader.release({ challenge: id }))]);
     if (after !== gen.Stage.Failed || before.stage === gen.Stage.Failed) return after;
-    return write(C, () => this.client.release({ challenge: id }));
+    return write(C, signer, () => this.client.release({ challenge: id }));
   }
 }

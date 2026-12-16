@@ -1,5 +1,6 @@
 import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
-import { OrbitError, TxPendingError } from "./errors.js";
+import { deliver, pause } from "./deliver.js";
+import { OrbitError } from "./errors.js";
 import type { Signer } from "./signers.js";
 
 type Tx<T> = Promise<contract.AssembledTransaction<T>>;
@@ -52,27 +53,21 @@ export async function readPlain<T>(tx: Tx<T>): Promise<T> {
 export const SEND_ATTEMPTS = 3;
 
 /**
- * Why the network refused a transaction, from the message of the stellar
- * SDK's `SendFailed` (which embeds the RPC reply as JSON): the reply status
- * and, for `ERROR`, the transaction result code, e.g. "ERROR tx_bad_seq".
+ * Seconds a transaction stays valid from when it is signed. Until then
+ * nobody can say that it will not land, so a key that signs at once gets
+ * little time; a person has to read what the wallet shows first.
  */
-export function refusal(message: string): string {
-  const status = message.match(/"status":\s*"([A-Z_]+)"/)?.[1] ?? "unknown";
-  const at = message.indexOf('"errorResult"');
-  const code = at < 0 ? undefined : message.slice(at).match(/"(tx_[a-z_]+)"/)?.[1];
-  return code ? `${status} ${code}` : status;
-}
+const VALID_SECS = { silent: 60, asks: 180 };
 
 /**
- * Refusals where nothing was applied and the same call can simply be built
- * and sent again: the RPC asked to retry later, or the sequence number was
- * stale.
+ * Why the network refused a transaction, from the RPC's reply: its status
+ * and, for `ERROR`, the transaction result code, e.g. "ERROR tx_bad_seq".
  */
-function retryable(reason: string): boolean {
-  return reason.startsWith("TRY_AGAIN_LATER") || reason.endsWith("tx_bad_seq");
+export function refusal(reply: { status: string; errorResult?: unknown }): string {
+  // The result's JSON form (SEP-51) names its codes.
+  const code = JSON.stringify(reply.errorResult ?? null).match(/"(tx_[a-z_]+)"/)?.[1];
+  return code ? `${reply.status} ${code}` : reply.status;
 }
-
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Simulate, stop on a contract error before signing anything, then sign,
@@ -84,21 +79,24 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * it room for that; one that fails all the same changed nothing, and is
  * simulated again and resent, up to {@link SEND_ATTEMPTS} times.
  *
- * If the network refuses the transaction outright nothing was applied; a
- * refusal worth retrying (busy RPC, stale sequence number) is retried the
- * same way, otherwise an `OrbitError(name, "SendFailed", reason)` is thrown. If it was accepted but its
- * outcome is unknown, a {@link TxPendingError} with its hash is thrown: it may
- * still land, so callers must not blindly send it again.
+ * If the network refuses the transaction outright nothing was applied: a
+ * stale sequence number is retried the same way, otherwise an
+ * `OrbitError(name, "SendFailed", reason)` is thrown. One that was not in a
+ * ledger in time is an `OrbitError(name, "Expired")`, and nothing changed
+ * either. If the RPC stops answering, a `TxPendingError` with the hash is
+ * thrown: it may still land, so callers must not blindly send it again.
  *
  * `adjust` may change the simulated transaction data before it is signed.
  */
 export async function write<T>(
   c: ContractRef,
+  signer: Signer,
   build: () => Tx<contract.Result<T>>,
   adjust?: (data: xdr.SorobanTransactionData) => xdr.SorobanTransactionData,
 ): Promise<T> {
   return send(
     c,
+    signer,
     build,
     (r) => {
       if (r.isErr()) throw new OrbitError(c.name, r.unwrapErr().message || "Unknown");
@@ -109,44 +107,47 @@ export async function write<T>(
 }
 
 /** `write` for a function that cannot fail (it returns a plain value). */
-export async function writePlain<T>(c: ContractRef, build: () => Tx<T>): Promise<T> {
-  return send(c, build, (r) => r);
+export async function writePlain<T>(c: ContractRef, signer: Signer, build: () => Tx<T>): Promise<T> {
+  return send(c, signer, build, (r) => r);
 }
 
 async function send<R, T>(
   c: ContractRef,
+  signer: Signer,
   build: () => Tx<R>,
   unwrap: (r: R) => T,
   adjust?: (data: xdr.SorobanTransactionData) => xdr.SorobanTransactionData,
 ): Promise<T> {
-  const name = c.name;
+  const { name } = c;
+  const late = () => new OrbitError(name, "Expired", "it was not in a ledger in time and never will be, so nothing changed");
+  /** Seconds this computer's clock is behind the network's, once a refusal shows it. */
+  let behind = 0;
   for (let attempt = 1; ; attempt++) {
+    const last = attempt === SEND_ATTEMPTS;
     const assembled = await build();
     checkSimulation(c, assembled);
     if (adjust) adjustData(assembled, adjust);
+    // `sign` starts the time bound, so it counts from when the wallet asks.
+    assembled.options.timeoutInSeconds = (signer.silent ? VALID_SECS.silent : VALID_SECS.asks) + behind;
     await assembled.sign();
-    const hash = assembled.signed ? hex(assembled.signed.hash()) : undefined;
-    let sent: contract.SentTransaction<R>;
-    try {
-      sent = await assembled.send();
-    } catch (e) {
-      if (e instanceof contract.SentTransaction.Errors.SendFailed) {
-        const reason = refusal(e.message);
-        if (retryable(reason) && attempt < SEND_ATTEMPTS) {
-          // The queue frees up with the next ledger (a few seconds).
-          await pause(2_500 * attempt);
-          continue;
-        }
-        throw new OrbitError(name, "SendFailed", reason);
-      }
-      if (hash) throw new TxPendingError(name, hash);
-      throw e;
+    const sent = await deliver(name, assembled.options.server!, assembled.signed!);
+    if (sent.status === "SUCCESS") return unwrap(assembled.options.parseResultXdr(sent.tx.returnValue!));
+    if (sent.status === "EXPIRED") throw late();
+    if (sent.status === "FAILED") {
+      if (last) throw new OrbitError(name, "TxFailed");
+      continue;
     }
-    if (sent.getTransactionResponse?.status === "FAILED") {
-      if (attempt < SEND_ATTEMPTS) continue;
-      throw new OrbitError(name, "TxFailed");
+    const reason = refusal(sent.reply);
+    if (reason.endsWith("tx_too_late")) {
+      // Signed at once, and late all the same: the clock here is wrong, so use the network's.
+      const skew = Math.ceil(Number(sent.reply.latestLedgerCloseTime) - Date.now() / 1000);
+      if (!signer.silent || last || skew <= behind) throw late();
+      behind = skew;
+    } else if (reason.endsWith("tx_bad_seq") && !last) {
+      await pause(2_500 * attempt);
+    } else {
+      throw new OrbitError(name, "SendFailed", reason);
     }
-    return unwrap(sent.result);
   }
 }
 
@@ -163,10 +164,6 @@ function checkSimulation(c: ContractRef, tx: contract.AssembledTransaction<unkno
   const code = raw?.match(/Error\(Contract, #(\d+)\)/)?.[1];
   if (code !== undefined) throw new OrbitError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
   if (raw !== undefined) throw new OrbitError(c.name, "SimulationFailed", raw);
-}
-
-function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export function requireSigner(name: string, signer: Signer | undefined): Signer {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, equityCurve, withUnwritten, type Fill, type Marks, type OrbitEvent } from "../src/index.js";
+import { Side, equityCurve, openBefore, withUnwritten, type Fill, type Marks, type OrbitEvent, type TimedFill } from "../src/index.js";
 
 const fill = (f: Partial<Fill>): Fill => ({ order: 1, position: 1, market: 0, side: Side.Long, notional: 1_000n, price: 100n, tick: 20n, fee: 2n, realized: 0n, closing: false, ...f });
 const marks = (...m: (bigint | undefined)[]): Map<number, Marks> => new Map([[0, { from: 10n, resolution: 10n, marks: m }]]);
@@ -21,6 +21,22 @@ test("a tick without a price for an open position is left out, not guessed", () 
   assert.deepEqual(curve.map((p) => p.tick), [20n, 40n]);
   // Ticks may be a sample: fills in between still count.
   assert.deepEqual(equityCurve(5_000n, [fill({ tick: 30n })], marks(100n, 100n, 100n, 110n), [10n, 40n]).map((p) => p.equity), [5_000n, 5_098n]);
+});
+
+test("positions from before the events read are in the curve from its first point", () => {
+  const closed = fill({ order: 7, position: 3, closing: true, tick: 30n, price: 120n, realized: 200n }) as TimedFill;
+  const now = [{ id: 4, market: 0, side: Side.Short, notional: 500n, entry: 110n }, { id: 9, market: 0, side: Side.Long, notional: 1n, entry: 1n }];
+  // Order 9 is one of those read, so its position is newer than the fills, not older.
+  const h = { fills: [closed], orders: new Map([[9, {} as never]]), complete: false };
+  const held = openBefore(h, now);
+  assert.deepEqual(held.map((p) => [p.position, p.price]), [[4, 110n], [3, 100n]]);
+  const [first, last] = equityCurve(1_000n, h.fills, marks(110n, 110n, 120n), [10n, 30n], held);
+  assert.deepEqual([first!.equity, first!.balance], [1_100n, 1_000n]);
+  // The long was closed at its profit of 200 less the fee; the short still loses 10 in 110.
+  assert.deepEqual([last!.equity, last!.balance], [1_198n - 46n, 1_198n]);
+  const short = { ...closed, side: Side.Short, price: 80n } as TimedFill;
+  assert.equal(openBefore({ ...h, fills: [short] }, [])[0]!.price, 100n);
+  assert.deepEqual(openBefore({ ...h, complete: true }, now), []);
 });
 
 test("events a transaction has written meanwhile are not counted twice", () => {

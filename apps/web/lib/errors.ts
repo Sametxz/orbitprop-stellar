@@ -29,7 +29,6 @@ const TEXT: Record<string, string> = {
   "payment:NotEnoughXlm": "Not enough XLM for this purchase.",
   "payment:Unfunded": "This address has no XLM yet.",
   "payment:Expired": "It did not reach the network in time, so nothing was spent. Try again.",
-  "prop_challenge:Expired": "The purchase did not reach the network in time, so nothing was bought. Try again.",
   "payment:StaleAccount": "Another transaction from your address went first. Try again.",
   "wallet:WrongSignature": "The wallet signed with another account or for another network. Check both in the wallet and try again.",
 };
@@ -49,6 +48,7 @@ export function errorText(e: unknown): string {
   if (e instanceof OrbitError) {
     const known = TEXT[`${e.contract}:${e.code}`];
     if (known) return known;
+    if (e.code === "Expired") return "It did not reach the network in time, so nothing changed. Try again.";
     if (e.code === "SendFailed" && /insufficient_(balance|fee)/.test(e.detail ?? "")) return "Not enough XLM for the network fee.";
     if (e.code === "SendFailed" || e.code === "TxFailed") return "The network did not accept the transaction, and nothing changed. Try again.";
     // A simulation's log is long and meant for developers.

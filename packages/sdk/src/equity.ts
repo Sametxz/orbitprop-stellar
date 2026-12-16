@@ -1,5 +1,7 @@
 // An account's equity over time, from its fills and the oracle prices.
 
+import { Side, type PositionData } from "@orbitprop/contracts/venue";
+import type { AccountHistory } from "./history.js";
 import type { Fill, Marks } from "./verify.js";
 import { markAt } from "./verify.js";
 import { positionPnl } from "./pnl.js";
@@ -10,13 +12,36 @@ export interface EquityPoint {
   balance: bigint;
 }
 
+/** An open position; `price` is its entry. */
+export type Held = Pick<Fill, "position" | "market" | "side" | "notional" | "price">;
+
 /**
- * Equity at each of `ticks` (oldest first), starting from `start`. A tick
- * whose price is missing for an open position is left out, as the venue does
- * not judge an account at a price it does not have.
+ * The positions that were open before the first event of a history that does
+ * not go back to the account's opening: `now` still holds them, or a fill
+ * closed them. The entry of a closed one follows from what it realized.
  */
-export function equityCurve(start: bigint, fills: readonly Fill[], marks: ReadonlyMap<number, Marks>, ticks: readonly bigint[]): EquityPoint[] {
-  const open = new Map<number, Fill>();
+export function openBefore(h: Pick<AccountHistory, "fills" | "orders" | "complete">, now: readonly PositionData[]): Held[] {
+  if (h.complete) return [];
+  const opened = new Set(h.fills.filter((f) => !f.closing).map((f) => f.position));
+  const out: Held[] = now
+    .filter((p) => !opened.has(p.id) && !h.orders.has(p.id))
+    .map((p) => ({ position: p.id, market: p.market, side: p.side, notional: p.notional, price: p.entry }));
+  for (const f of h.fills) {
+    if (!f.closing || opened.has(f.position)) continue;
+    const worth = f.side === Side.Long ? f.notional + f.realized : f.notional - f.realized;
+    if (worth > 0n) out.push({ ...f, price: (f.price * f.notional) / worth });
+  }
+  return out;
+}
+
+/**
+ * Equity at each of `ticks` (oldest first), starting from a balance of
+ * `start` with the positions `held`. A tick whose price is missing for an
+ * open position is left out, as the venue does not judge an account at a
+ * price it does not have.
+ */
+export function equityCurve(start: bigint, fills: readonly Fill[], marks: ReadonlyMap<number, Marks>, ticks: readonly bigint[], held: readonly Held[] = []): EquityPoint[] {
+  const open = new Map<number, Held>(held.map((p) => [p.position, p]));
   const out: EquityPoint[] = [];
   let balance = start;
   let i = 0;

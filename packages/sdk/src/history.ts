@@ -1,7 +1,7 @@
 // An account's trades, from its events (the RPC keeps about 7 days), and the
 // oracle prices behind them.
 
-import { CancelReason, Error as VenueError, Side, type OrderReq } from "@orbitprop/contracts/venue";
+import { CancelReason, Error as VenueError, Side, type Breach, type IntentReq, type OrderReq } from "@orbitprop/contracts/venue";
 import type { EventMeta, OrbitEvent } from "./events.js";
 import { reflectorAdapters, type Deployment, type Network } from "./net.js";
 import { accountEvents, fillOf, rangeReader, readMarks, type Fill, type Marks } from "./verify.js";
@@ -37,10 +37,11 @@ export interface Trade {
   txHash: string;
 }
 
-/** An entry that never opened a position, or a queued request the venue refused. */
+/** An order that never filled, or a queued request the venue refused. */
 export interface Unfilled {
   /** Missing for a refused request, which never became an order. */
   order?: number;
+  /** What was asked for, as far as it was read; missing too for a refused cancel. */
   req?: OrderReq;
   /**
    * "no-price": a market order found no price in time. "margin": there was
@@ -51,6 +52,8 @@ export interface Unfilled {
   /** Tick it was cancelled at, or the ledger time the request was made. */
   at: bigint;
   txHash: string;
+  /** The transaction that queued a refused request. */
+  askedBy?: string;
 }
 
 export interface AccountHistory {
@@ -58,47 +61,80 @@ export interface AccountHistory {
   fills: TimedFill[];
   /** Closed positions, oldest first. */
   trades: Trade[];
-  /** Entries the account lost without a fill, oldest first; the trader's own cancels are not listed. */
+  /** Orders the account lost without a fill, oldest first; the trader's own cancels are not listed. */
   unfilled: Unfilled[];
+  /** What each order asked for, by its id. */
+  orders: ReadonlyMap<number, OrderReq>;
+  /** Why each order that left the book without a fill did, by its id. */
+  cancelled: ReadonlyMap<number, CancelReason>;
+  /** The loss that ended the account. */
+  halt?: { tick: bigint; equity: bigint; breach: Breach };
   /** The account's opening was read too, so nothing is missing. */
   complete: boolean;
+}
+
+/** An {@link AccountHistory} with the events it was made from, so that the next read can go on from them. */
+export interface HistoryRead extends AccountHistory {
+  written: OrbitEvent[];
+  cursor?: string;
 }
 
 /**
  * An account's fills and trades, up to its last final price. Those that no
  * transaction has written yet are read from a simulation; their `txHash` is
- * empty.
+ * empty. After an earlier read of the same account, `before`, only the events
+ * since are asked for: a week of them takes a dozen requests.
  */
-export async function accountHistory(network: Network, deployment: Deployment, account: bigint): Promise<AccountHistory> {
+export async function accountHistory(network: Network, deployment: Deployment, account: bigint, before?: HistoryRead): Promise<HistoryRead> {
   // Read ahead first: what is written in between is then in both, and counted once.
   const ahead = await unwrittenEvents(network, deployment, account).catch(() => []);
-  const events = withUnwritten((await accountEvents(network, deployment, account)).events, ahead);
+  const more = await accountEvents(network, deployment, account, before?.cursor);
+  const written = before ? [...before.written, ...more.events] : more.events;
+  return { ...historyOf(withUnwritten(written, ahead)), written, cursor: more.cursor };
+}
+
+/** What an account's events, oldest first, say of its orders and trades. */
+export function historyOf(events: readonly OrbitEvent[]): AccountHistory {
   const orders = new Map<number, OrderReq>();
+  const cancelled = new Map<number, CancelReason>();
+  const queued: Queued = new Map();
   const fills: TimedFill[] = [];
   const unfilled: Unfilled[] = [];
+  let halt: AccountHistory["halt"];
   let complete = false;
   for (const e of events) {
     if (e.source !== "venue") continue;
-    if (e.event.name === "AccountOpened") complete = true;
-    if (e.event.name === "OrderPlaced" && e.event.data.order !== undefined && e.event.data.req) {
-      orders.set(e.event.data.order, e.event.data.req);
+    const { event } = e;
+    if (event.name === "AccountOpened") complete = true;
+    if (event.name === "OrderPlaced" && event.data.order !== undefined && event.data.req) orders.set(event.data.order, event.data.req);
+    if (event.name === "OrderCancelled" && event.data.order !== undefined && event.data.reason !== undefined) cancelled.set(event.data.order, event.data.reason);
+    if (event.name === "IntentQueued" && event.data.at !== undefined) {
+      const { at, req } = event.data;
+      queued.set(at, [...(queued.get(at) ?? []), { req, txHash: e.meta.txHash }]);
     }
-    const u = unfilledOf(e, orders);
+    if (event.name === "AccountHalted" && event.data.breach !== undefined) {
+      halt = { tick: event.data.tick ?? 0n, equity: event.data.equity ?? 0n, breach: event.data.breach };
+    }
+    const u = unfilledOf(e, orders, queued);
     if (u) unfilled.push(u);
     const f = fillOf(e);
     if (f) fills.push({ ...f, ...timing(e.meta) });
   }
-  return { fills, trades: tradesOf(fills, orders), unfilled, complete };
+  return { fills, trades: tradesOf(fills, orders), unfilled, orders, cancelled, halt, complete };
 }
 
-/** What an event says about an entry that will not fill. */
-export function unfilledOf(e: OrbitEvent, orders: Map<number, OrderReq>): Unfilled | undefined {
+/** Requests the venue queued, by the ledger time they were made at; hardly ever more than one at a time. */
+type Queued = Map<bigint, Array<{ req?: IntentReq; txHash: string }>>;
+
+/** What an event says about an order that will not fill. */
+export function unfilledOf(e: OrbitEvent, orders: ReadonlyMap<number, OrderReq>, queued: Queued = new Map()): Unfilled | undefined {
   if (e.source !== "venue") return undefined;
   const { txHash } = e.meta;
   if (e.event.name === "IntentRejected") {
-    const { error, at } = e.event.data;
+    const { error, at = 0n } = e.event.data;
     const known = VenueError[error as keyof typeof VenueError] as { message: string } | undefined;
-    return { reason: known?.message ?? `Error ${error}`, at: at ?? 0n, txHash };
+    const asked = queued.get(at)?.shift();
+    return { req: asked?.req?.tag === "Place" ? asked.req.values[0] : undefined, reason: known?.message ?? `Error ${error}`, at, txHash, askedBy: asked?.txHash };
   }
   if (e.event.name !== "OrderCancelled") return undefined;
   const { order, reason, tick } = e.event.data;
@@ -109,7 +145,7 @@ export function unfilledOf(e: OrbitEvent, orders: Map<number, OrderReq>): Unfill
 const timing = (m: EventMeta) => ({ closedAt: m.closedAt, txHash: m.txHash });
 
 /** Pair each closing fill with the fill that opened its position. */
-export function tradesOf(fills: TimedFill[], orders: Map<number, OrderReq>): Trade[] {
+export function tradesOf(fills: TimedFill[], orders: ReadonlyMap<number, OrderReq>): Trade[] {
   const open = new Map<number, TimedFill>();
   const trades: Trade[] = [];
   for (const f of fills) {

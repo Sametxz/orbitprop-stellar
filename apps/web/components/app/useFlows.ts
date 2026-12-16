@@ -5,13 +5,11 @@ import { Side, TxPendingError, txStatus, type AccountState } from "@orbitprop/sd
 import { errorText, whyUnfilled } from "@/lib/errors";
 import { REASON, follow, isSending, unasked, type Ask, type Flow } from "@/lib/flow";
 import { assetLabel, price, signed } from "@/lib/format";
+import { settle } from "@/lib/settle";
 import { useSession } from "./Session";
 import type { AccountSetup } from "./useAccount";
 import type { HistoryReading } from "./useHistory";
 
-/** Stop waiting for an unconfirmed transaction after this long (it has expired by then). */
-const PENDING_MAX_MS = 6 * 60_000;
-const ASK_MS = 3_000;
 /** Requests kept, the newest ones. */
 const KEPT = 20;
 
@@ -61,10 +59,10 @@ export function useFlows(o: {
       const id = ids.current++;
       under.current = id;
       setList((l) => [...l.slice(1 - KEPT), { id, ask, title, phase: "submitting", nextId: now.current.state?.next_id ?? 0, since: Date.now() }]);
+      const waits = ask.kind === "open" || ask.kind === "close" || ask.kind === "cancel";
       let sent: Sent = "landed";
       try {
         const { order, from, text } = await f();
-        const waits = ask.kind === "open" || ask.kind === "close" || ask.kind === "cancel";
         // The buttons stay locked until the account has been read again with this in it.
         setSettling(true);
         patch(id, { phase: waits ? "waiting" : "done", order: order || undefined, from, text });
@@ -72,6 +70,11 @@ export function useFlows(o: {
         if (e instanceof TxPendingError) {
           patch(id, { phase: "unknown", hash: e.hash });
           sent = "unknown";
+          void settle(() => txStatus(network, e.hash, e.expiresAt)).then((s) => {
+            if (s === "SUCCESS") patch(id, waits ? { phase: "waiting" } : { phase: "done", text: "It landed after all." });
+            else patch(id, { phase: "rejected", text: s === "EXPIRED" ? "It never landed and has expired. Nothing changed." : "It failed on the network, and nothing changed." });
+            void now.current.refresh().catch(() => undefined);
+          });
         } else {
           patch(id, { phase: "rejected", text: errorText(e) });
           sent = "refused";
@@ -82,7 +85,7 @@ export function useFlows(o: {
       setSettling(false);
       return sent;
     },
-    [patch],
+    [network, patch],
   );
 
   // A stage's requests mean nothing on the next stage's account.
@@ -126,30 +129,6 @@ export function useFlows(o: {
       seen.current = { account, keys: all };
     }
   }, [account, state, setup, fills, current, sending]);
-
-  // Find out what became of a transaction nobody could confirm.
-  const lost = list.find((f) => f.phase === "unknown");
-  const lostId = lost?.id;
-  const lostHash = lost?.hash;
-  const lostSince = lost?.since ?? 0;
-  const waits = lost && lost.ask.kind !== "call" && lost.ask.kind !== "exits";
-  useEffect(() => {
-    if (lostId === undefined || !lostHash) return;
-    let on = true;
-    const t = setInterval(async () => {
-      const status = await txStatus(network, lostHash).catch(() => undefined);
-      if (!on || status === undefined) return;
-      if (status === "SUCCESS") patch(lostId, waits ? { phase: "waiting" } : { phase: "done", text: "It landed after all." });
-      else if (status === "FAILED") patch(lostId, { phase: "rejected", text: "It failed on the network, and nothing changed." });
-      else if (Date.now() - lostSince > PENDING_MAX_MS) patch(lostId, { phase: "rejected", text: "It never landed and has expired. Nothing changed." });
-      else return;
-      void now.current.refresh().catch(() => undefined);
-    }, ASK_MS);
-    return () => {
-      on = false;
-      clearInterval(t);
-    };
-  }, [network, lostId, lostHash, lostSince, waits, patch]);
 
   return { list, send, signed, locked: settling || sending };
 }

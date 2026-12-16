@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, Stage, balanceCurve, challengeAccounts, challengeTotals, topTraders, tradeStats, tradesOf, unfilledOf, withEarlier, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
-import { CancelReason, type OrderReq } from "@orbitprop/contracts/venue";
+import { Side, Stage, balanceCurve, challengeAccounts, challengeTotals, historyOf, topTraders, tradeStats, tradesOf, unfilledOf, withEarlier, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
+import { Breach, CancelReason, type OrderReq } from "@orbitprop/contracts/venue";
 
 const fill = (f: Partial<TimedFill>): TimedFill => ({
   order: 1,
@@ -101,11 +101,42 @@ test("a challenge's accounts, in order", () => {
   assert.deepEqual(at({ phase2: 4n, account: 9n, funded_at: 5n }).map((a) => a.account), [1n, 4n, 9n]);
 });
 
+const open: OrderReq = { tag: "Open", values: [{ market: 0, side: Side.Long, notional: 1_000n }] };
+const event = (name: string, data: object, txHash = "cc") =>
+  ({ source: "venue", event: { name, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt: 1, txHash } }) as OrbitEvent;
+
+test("the history says how every order ended, and what ended the account", () => {
+  const h = historyOf([
+    event("AccountOpened", {}),
+    event("OrderPlaced", { order: 1, req: open }),
+    event("OrderPlaced", { order: 2, req: brackets(90n, null) }),
+    event("OrderCancelled", { order: 2, reason: CancelReason.User, tick: 600n }),
+    event("OrderPlaced", { order: 3, req: open }),
+    event("OrderCancelled", { order: 3, reason: CancelReason.Margin, tick: 900n }),
+    event("AccountHalted", { tick: 1_200n, equity: 940n, breach: Breach.Trailing }),
+  ]);
+  assert.ok(h.complete);
+  assert.deepEqual([...h.orders.keys()], [1, 2, 3]);
+  assert.deepEqual([...h.cancelled], [[2, CancelReason.User], [3, CancelReason.Margin]]);
+  // The trader's own cancel is no news to the trader.
+  assert.deepEqual(h.unfilled.map((u) => u.order), [3]);
+  assert.deepEqual(h.halt, { tick: 1_200n, equity: 940n, breach: Breach.Trailing });
+});
+
+test("a refused request names what was asked for, and the transaction that asked", () => {
+  const h = historyOf([
+    event("IntentQueued", { at: 700n, req: { tag: "Place", values: [open] } }, "q1"),
+    event("IntentQueued", { at: 705n, req: { tag: "Cancel", values: [4] } }, "q2"),
+    event("IntentRejected", { at: 705n, error: 16 }),
+    event("IntentRejected", { at: 700n, error: 16 }),
+    // Queued before the events read.
+    event("IntentRejected", { at: 100n, error: 16 }),
+  ]);
+  assert.deepEqual(h.unfilled.map((u) => [u.askedBy, u.req]), [["q2", undefined], ["q1", open], [undefined, undefined]]);
+});
+
 test("entries that never filled say why; the trader's own cancels are left out", () => {
-  const open: OrderReq = { tag: "Open", values: [{ market: 0, side: Side.Long, notional: 1_000n }] };
   const orders = new Map([[4, open]]);
-  const event = (name: string, data: object) =>
-    ({ source: "venue", event: { name, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt: 1, txHash: "cc" } }) as OrbitEvent;
   const cancelled = (reason: CancelReason) => unfilledOf(event("OrderCancelled", { order: 4, reason, tick: 900n }), orders);
   assert.deepEqual(cancelled(CancelReason.Margin), { order: 4, req: open, reason: "margin", at: 900n, txHash: "cc" });
   assert.equal(cancelled(CancelReason.NoPrice)!.reason, "no-price");

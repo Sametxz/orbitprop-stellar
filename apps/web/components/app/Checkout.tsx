@@ -18,7 +18,7 @@ import {
   type Quote,
 } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
-import { CALL_VALID_SECS, SWAP_VALID_SECS, settle } from "@/lib/settle";
+import { settle } from "@/lib/settle";
 import { short, tokens } from "@/lib/format";
 import { HeldText, useHoldings, useSession } from "./Session";
 import { TxLink } from "./ui";
@@ -150,7 +150,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
       if (!(e instanceof TxPendingError)) throw e;
       hash = e.hash;
       setBusy("Still waiting for the network. This can take three minutes; do not pay again…");
-      const outcome = await settle(() => txStatus(network, e.hash), SWAP_VALID_SECS);
+      const outcome = await settle(() => txStatus(network, e.hash, e.expiresAt));
       if (outcome !== "SUCCESS") throw new OrbitError("payment", outcome === "EXPIRED" ? "Expired" : "TxFailed");
     }
     setSwapped(hash);
@@ -182,8 +182,8 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
 
   /** The outcome of a purchase the RPC lost track of. */
   async function settled(e: TxPendingError, program: PropChallenge, trader: string): Promise<bigint> {
-    setBusy("Still waiting for the network. This can take five minutes; do not pay again…");
-    const outcome = await settle(() => txStatus(network, e.hash), CALL_VALID_SECS);
+    setBusy("Still waiting for the network. This can take three minutes; do not pay again…");
+    const outcome = await settle(() => txStatus(network, e.hash, e.expiresAt));
     if (outcome !== "SUCCESS") throw new OrbitError("prop_challenge", outcome === "EXPIRED" ? "Expired" : "TxFailed");
     const id = (await program.challengesOf(trader)).at(-1);
     if (id === undefined) throw new Error("The purchase landed. Open your dashboard to find the challenge.");
@@ -349,7 +349,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
           </>
         )}
         {needsFees && (
-          <p className="note bad">Keep at least {tokens(XLM_FOR_FEES)} XLM in the wallet: buying opens an account on chain, which costs about 2 XLM.</p>
+          <p className="note bad">Keep at least {tokens(XLM_FOR_FEES)} XLM in the wallet: buying opens an account on chain, which costs about 2 XLM, and every order has a network fee.</p>
         )}
       </Step>
 

@@ -15,13 +15,16 @@ export class OrbitError extends Error {
 
 /**
  * A transaction was signed and handed to the network, but its outcome is not
- * known (the RPC timed out or the connection dropped). It may still land:
- * look it up by `hash` or re-read the state before trying again.
+ * known (the RPC timed out or the connection dropped). It may still land, up
+ * to `expiresAt`: look it up by `hash` (see `txStatus`) or re-read the state
+ * before trying again.
  */
 export class TxPendingError extends OrbitError {
   constructor(
     contract: string,
     readonly hash: string,
+    /** Its time bound, in unix seconds: it cannot land in a ledger that closes later. */
+    readonly expiresAt: number,
     detail?: string,
   ) {
     super(contract, "TxPending", detail);

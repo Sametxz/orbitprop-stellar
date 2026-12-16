@@ -145,9 +145,9 @@ export class Venue {
 
   /** Cancel an order from the next tick on. Returns true if the cancel was queued. */
   async cancel(account: bigint, order: number): Promise<boolean> {
-    const caller = requireSigner(C.name, this.signer).address;
+    const signer = requireSigner(C.name, this.signer);
     const keys = await this.ahead(account);
-    return write(C, () => this.client.cancel({ caller, account, order }), (data) => withSpareTicks(data, keys));
+    return write(C, signer, () => this.client.cancel({ caller: signer.address, account, order }), (data) => withSpareTicks(data, keys));
   }
 
   /**
@@ -156,14 +156,14 @@ export class Venue {
    * Signed by the owner.
    */
   setDelegate(account: bigint, key: string, untilLedger: number): Promise<null> {
-    const owner = requireSigner(C.name, this.signer).address;
-    return write(C, () => this.client.set_delegate({ owner, account, key, until_ledger: untilLedger }));
+    const signer = requireSigner(C.name, this.signer);
+    return write(C, signer, () => this.client.set_delegate({ owner: signer.address, account, key, until_ledger: untilLedger }));
   }
 
   /** Remove the account's delegate. Signed by the owner. */
   revokeDelegate(account: bigint): Promise<null> {
-    const owner = requireSigner(C.name, this.signer).address;
-    return write(C, () => this.client.revoke_delegate({ owner, account }));
+    const signer = requireSigner(C.name, this.signer);
+    return write(C, signer, () => this.client.revoke_delegate({ owner: signer.address, account }));
   }
 
   /** The account's delegate while it may still act. */
@@ -200,9 +200,9 @@ export class Venue {
 
   /** Orders are signed by the owner or by its delegate. */
   private async place(account: bigint, req: gen.OrderReq): Promise<Placed> {
-    const caller = requireSigner(C.name, this.signer).address;
+    const signer = requireSigner(C.name, this.signer);
     const keys = await this.ahead(account);
-    const p = await write(C, () => this.client.place({ caller, account, req }), (data) => withSpareTicks(data, keys));
+    const p = await write(C, signer, () => this.client.place({ caller: signer.address, account, req }), (data) => withSpareTicks(data, keys));
     return { order: p.order, activeFrom: p.active_from, queued: p.queued };
   }
 
@@ -217,7 +217,7 @@ export class Venue {
    * `more` in the report says whether final ticks are left after it.
    */
   async advance(account: bigint, until: bigint = U64_MAX): Promise<gen.AdvanceReport | undefined> {
-    requireSigner(C.name, this.signer);
+    const signer = requireSigner(C.name, this.signer);
     const [probe, stored] = await Promise.all([
       read(C, this.reader.advance({ account, until })),
       this.state(account),
@@ -225,7 +225,7 @@ export class Venue {
     const progress =
       probe.cursor > stored.cursor || probe.fills > 0 || (probe.halted && stored.status !== gen.Status.Halted);
     if (!progress) return undefined;
-    return unpinned(await write(C, () => this.client.advance({ account, until: probe.cursor })), probe);
+    return unpinned(await write(C, signer, () => this.client.advance({ account, until: probe.cursor })), probe);
   }
 
   /**
@@ -238,7 +238,7 @@ export class Venue {
    * reports of the accounts processed (a prefix of `accounts`).
    */
   async advanceMany(accounts: bigint[]): Promise<Array<{ account: bigint; report: gen.AdvanceReport }> | undefined> {
-    requireSigner(C.name, this.signer);
+    const signer = requireSigner(C.name, this.signer);
     if (accounts.length === 0) return undefined;
     const [probe, stored] = await Promise.all([
       read(C, this.reader.advance_many({ accounts, until: U64_MAX })),
@@ -249,7 +249,7 @@ export class Venue {
     );
     if (!progress) return undefined;
     const until = probe.reduce((m, r) => (r.cursor > m ? r.cursor : m), 0n);
-    const reports = await write(C, () => this.client.advance_many({ accounts, until }));
+    const reports = await write(C, signer, () => this.client.advance_many({ accounts, until }));
     return reports.map((report, i) => ({ account: accounts[i]!, report: unpinned(report, probe[i]) }));
   }
 }
