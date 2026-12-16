@@ -6,6 +6,7 @@ import {
   PropChallenge,
   Stage,
   Venue,
+  challengePrograms,
   reflectorAdapters,
   type Deployment,
   type Network,
@@ -55,8 +56,8 @@ export class Keeper {
   private cursor?: string;
   private now = 0;
   private readonly log: (entry: Record<string, unknown>) => void;
-  private readonly programId: string;
-  private readonly program: PropChallenge;
+  /** The current program, and those it replaced: challenges bought there go on until they end. */
+  private readonly programs: Map<string, PropChallenge>;
   /**
    * The Reflector archives: the current one, and those it replaced. Accounts
    * opened on an old one still take their prices from it, and the feed forgets
@@ -87,8 +88,7 @@ export class Keeper {
       },
     };
     this.venue = new Venue(network, deployment.contracts.venue.id, signer);
-    this.programId = deployment.contracts.prop_challenge.id;
-    this.program = new PropChallenge(network, this.programId, signer);
+    this.programs = new Map(challengePrograms(deployment).map((id) => [id, new PropChallenge(network, id, signer)]));
     this.archives = reflectorAdapters(deployment).map((id) => new PriceArchive(network, id, signer));
     this.log = opts.log ?? ((e) => console.log(JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
   }
@@ -162,7 +162,8 @@ export class Keeper {
         const info = await this.venue.info(account);
         t.finalityLag = info.finality_lag;
         t.oracle = info.oracle;
-        t.foreign = info.manager !== this.programId;
+        t.manager = info.manager;
+        t.foreign = !this.programs.has(info.manager);
       } catch (e) {
         failed(t, this.now, backoff);
         this.log({ at: this.now, account, step: "info", error: message(e) });
@@ -170,6 +171,7 @@ export class Keeper {
     }
     // Archive new feed ticks first: the venue processes nothing past the archive.
     await this.record();
+    await this.lookUpChallenges(backoff);
     let count = 0;
     const list = due(this.tracks, {
       now: this.now,
@@ -204,29 +206,36 @@ export class Keeper {
     return { events, advanced: count };
   }
 
-  /** Record halted challenges as failed so their reserve returns to the vault. */
-  private async releaseFailed(backoff: number): Promise<void> {
+  /** Find the challenges of accounts known only from their stored state. */
+  private async lookUpChallenges(backoff: number): Promise<void> {
     for (const account of needsChallenge(this.tracks, this.now)) {
       const t = this.tracks.get(account)!;
       try {
         const info = await this.venue.info(account);
-        t.foreign = info.manager !== this.programId;
-        if (!t.foreign) {
-          for (const id of await this.program.challengesOf(info.owner)) {
-            const ch = await this.program.challenge(id);
-            seedChallenge(this.tracks, id, ch);
+        t.manager = info.manager;
+        const program = this.programs.get(info.manager);
+        t.foreign = !program;
+        if (program) {
+          for (const id of await program.challengesOf(info.owner)) {
+            seedChallenge(this.tracks, id, await program.challenge(id));
           }
         }
         t.lookedUp = true;
+        this.beat();
       } catch (e) {
         failed(t, this.now, backoff);
         this.log({ at: this.now, account, step: "challenge", error: message(e), retryAt: t.retryAt });
       }
     }
+  }
+
+  /** Record halted challenges as failed so their reserve returns to the vault. */
+  private async releaseFailed(backoff: number): Promise<void> {
+    await this.lookUpChallenges(backoff);
     for (const { account, challenge } of releasable(this.tracks, this.now)) {
       const t = this.tracks.get(account)!;
       try {
-        const stage = await this.program.release(challenge);
+        const stage = await this.programOf(t).release(challenge);
         t.released = stage === Stage.Failed;
         // Not failed although the account halted: unexpected, so back off.
         if (!t.released) failed(t, this.now, backoff);
@@ -236,6 +245,12 @@ export class Keeper {
         this.log({ at: this.now, account, challenge, step: "release", error: message(e), retryAt: t.retryAt });
       }
     }
+  }
+
+  /** The program an account belongs to; one known only from events belongs to the current program, whose events we read. */
+  private programOf(t: { manager?: string }): PropChallenge {
+    const current = this.programs.values().next().value!;
+    return (t.manager !== undefined && this.programs.get(t.manager)) || current;
   }
 
   private async advanceOne(account: bigint, reason: Reason, backoff: number): Promise<number> {
