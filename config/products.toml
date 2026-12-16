@@ -27,21 +27,26 @@ split_bps = 8000          # trader's share of funded profit
 cap_bps = 100             # lifetime payout cap per challenge, reserved at join
 buffer_bps = 25           # only profit above start + 0.25 % is paid
 claim_gap_secs = 300      # seconds between payouts
+idle_secs = 604800        # an account ends after a week without an order
 
 # The plans on real prices: Reflector's public CEX/DEX feed (5-minute ticks)
-# through the reflector-adapter contract. A tick is published about 50 s after
-# its timestamp and then archived by the keeper (or anyone); the venue waits
-# for the archive, so a late tick delays processing but never skips it. (On
-# the local network the adapter wraps the demo oracle instead.)
+# through the reflector-adapter contract. A tick's price is the average of the
+# trades in the 300 s from its time on. The feed publishes it about 35 s after
+# they end, and then the keeper (or anyone) archives it, so a price is final a
+# minute after its window closed: 360 s after its time. The venue waits for
+# the archive, so a late tick delays processing but never skips it. (On the
+# local network the adapter wraps the demo oracle instead.)
 #
 # All four sizes share their rules: phase 1 at +5 %, phase 2 at +8 % on a new
 # account, then a new funded account; 5 % daily loss limit, 10 % trailing max
 # loss, an 80 % share of funded profit above a 1 % buffer, and a week between
-# payouts. The lifetime payout cap, start * 10 % * 80 %, is reserved at join.
+# payouts. The lifetime payout cap, start * 10 % * 80 %, is reserved at join;
+# an account on which no order is placed or cancelled for 30 days ends, so that
+# no reserve is held for ever.
 [10k]
 name = "10K"
 oracle = "reflector"
-finality_lag = 120
+finality_lag = 360
 fee = 99
 start = 10000
 daily_bps = 500
@@ -57,11 +62,12 @@ split_bps = 8000
 cap_bps = 1000
 buffer_bps = 100
 claim_gap_secs = 604800
+idle_secs = 2592000
 
 [25k]
 name = "25K"
 oracle = "reflector"
-finality_lag = 120
+finality_lag = 360
 fee = 199
 start = 25000
 daily_bps = 500
@@ -77,11 +83,12 @@ split_bps = 8000
 cap_bps = 1000
 buffer_bps = 100
 claim_gap_secs = 604800
+idle_secs = 2592000
 
 [50k]
 name = "50K"
 oracle = "reflector"
-finality_lag = 120
+finality_lag = 360
 fee = 299
 start = 50000
 daily_bps = 500
@@ -97,11 +104,12 @@ split_bps = 8000
 cap_bps = 1000
 buffer_bps = 100
 claim_gap_secs = 604800
+idle_secs = 2592000
 
 [100k]
 name = "100K"
 oracle = "reflector"
-finality_lag = 120
+finality_lag = 360
 fee = 549
 start = 100000
 daily_bps = 500
@@ -117,6 +125,7 @@ split_bps = 8000
 cap_bps = 1000
 buffer_bps = 100
 claim_gap_secs = 604800
+idle_secs = 2592000
 
 # Local network only (end-to-end tests): any fill breaks its floor, so the
 # keeper's release of failed challenges can be tested deterministically.
@@ -140,3 +149,4 @@ split_bps = 8000
 cap_bps = 1                # demo_oracle: the cap stays below the fee
 buffer_bps = 100
 claim_gap_secs = 0
+idle_secs = 604800

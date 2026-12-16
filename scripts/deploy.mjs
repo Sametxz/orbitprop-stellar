@@ -4,7 +4,7 @@
 // from config/products.toml, fund the payout vault, then join one product and
 // run a smoke trade.
 //
-//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--prebuilt] [--program-only [--no-retire] | --retire | --fund <n>]
+//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--prebuilt] [--program-only] [--no-retire] | --retire | --fund <n>
 //
 // Fees and payouts are in the network's `payment` asset (config/networks.json):
 // Circle's test USDC on testnet. `local` has none, so the script issues a
@@ -12,19 +12,21 @@
 // with XLM then works the same on both networks. On testnet the vault is
 // funded by buying USDC on the DEX with friendbot XLM.
 //
-// --program-only replaces only prop-challenge in an existing deployment: the
-// demo oracle and the venue stay, and so does the Reflector adapter unless
-// the products need assets it does not archive. A new program is deployed
-// with the products, the old program's products are switched off and its free
-// vault funds move to the new vault (bought into the new payment asset if it
-// differs). Challenges bought from the old program stay on it. The
-// deployment file is written as soon as the new program is live and lists
-// every replaced program. If a later step fails, do not run --program-only
-// again (it would deploy one more program): --fund <n> finishes the vault,
-// and --retire the switch-off and the move of free funds of every replaced
-// program (safe to repeat). --no-retire
-// leaves the old program on sale, so that clients can be switched over first;
-// run --retire afterwards.
+// On a network that has a deployment already, the new one takes its place: the
+// products of the programs before are switched off and their free vault funds
+// move to the new vault (bought into the new payment asset if it differs).
+// Challenges bought from them stay on them, and the deployment file says what
+// was replaced. It is written as soon as the new program is live. If a later
+// step fails, do not deploy again (that would put one more program on chain):
+// --fund <n> finishes the vault, and --retire the switch-off and the move of
+// free funds of every program before (safe to repeat). --no-retire leaves
+// those on sale, so that clients can be switched over first; run --retire
+// afterwards. On `local`, where a restart forgets every contract, nothing is
+// replaced unless --program-only is given.
+//
+// --program-only replaces only prop-challenge: the demo oracle and the venue
+// stay, and so does the Reflector adapter unless the products need assets it
+// does not archive.
 //
 // --fund <n> adds the purchases of n friendbot accounts to the vault.
 //
@@ -63,7 +65,6 @@ const FUND = fundFlag >= 0 ? Number(args[fundFlag + 1]) : undefined;
 if (fundFlag >= 0 && !(Number.isInteger(FUND) && FUND >= 1 && FUND <= 100)) throw new Error("--fund needs a number of accounts, 1 to 100");
 const PROGRAM_ONLY = args.includes("--program-only");
 const NO_RETIRE = args.includes("--no-retire");
-if (NO_RETIRE && !PROGRAM_ONLY) throw new Error("--no-retire goes with --program-only");
 const RETIRE = args.includes("--retire");
 // Use the release WASMs already built in target/ (CI builds them in another job).
 const PREBUILT = args.includes("--prebuilt");
@@ -78,6 +79,8 @@ if (!network.payment?.code) throw new Error(`network "${NETWORK}" has no payment
 // stand it in for the real feed.
 if (network.reflector === "demo_oracle" && NETWORK !== "local") throw new Error("only the local network may use the demo oracle as its feed");
 const configDir = join(root, ".orbit");
+/** What is recorded about this network's contracts. */
+const RECORD = join(root, "deployments", `${NETWORK}.json`);
 let wasmDir = join(root, "target", "wasm32v1-none", "release");
 /** The CI run the WASMs come from, recorded in the deployment. */
 let build;
@@ -239,6 +242,7 @@ function checkProduct(key, p) {
   int("cap_bps", 1, 10_000);
   int("buffer_bps", 0, 10_000);
   int("claim_gap_secs", 0, 365 * 86_400);
+  int("idle_secs", 86_400, 365 * 86_400);
   // The demo oracle's whole series is public, so a trader can know every
   // future price. Its products must not be worth gaming: the most a
   // challenge can ever be paid stays below its fee.
@@ -404,7 +408,21 @@ function deployAdapter(source, archived) {
     ],
     { quiet: true },
   );
-  return { id, wasmSha256: sha256File(wasm), source, ...(build ? { build } : {}) };
+  return { id, wasmSha256: sha256File(wasm), source, labels: "start", ...(build ? { build } : {}) };
+}
+
+/** Seconds in one window of Reflector's prices. */
+const WINDOW_SECS = 300;
+
+/**
+ * The archives of an adapter that another venue's takes the place of, newest
+ * first, for charts. Adapters from before `labels` was written keep a price
+ * under the end of its window, and not under its start.
+ */
+function archivesOf(adapter) {
+  if (!adapter) return [];
+  const later = adapter.labels === "start" ? 0 : WINDOW_SECS;
+  return [...[adapter.id, ...(adapter.replaces ?? [])].map((id) => ({ id, later })), ...(adapter.earlier ?? [])];
 }
 
 /** Add the products of config/products.toml this network gets; returns their ids. */
@@ -432,6 +450,7 @@ function addProducts(program, oracles, products) {
           fee_ppm: p.fee_ppm,
           max_positions: p.max_positions,
           max_fill_delay_ticks: p.max_fill_delay_ticks,
+          idle_secs: p.idle_secs,
         },
         rules: {
           p1_bps: p.p1_bps,
@@ -489,14 +508,20 @@ async function smoke(pay, venue, program, productIds, deployer) {
   console.log(`   filled: position ${pos.id} entry ${pos.entry}; equity ${view.equity}; vault ${JSON.stringify(vault)}`);
 }
 
+/** Every program before the one of `deployment`, newest first: on its venue, then on those before it. */
+const programsBefore = (deployment) => [
+  ...[deployment.contracts.prop_challenge.replaces ?? []].flat(),
+  ...(deployment.earlier ?? []).flatMap((d) => d.programs),
+];
+
 /**
- * Retire every program this deployment has replaced, newest first. All of
- * them: a --program-only run that failed half-way and was run again leaves
- * two, and the older one would stay on sale.
+ * Retire every program before this deployment's, newest first. All of them: a
+ * run that failed half-way and was run again leaves two, and the older one
+ * would stay on sale.
  */
 async function retire(pay, deployment, deployer) {
-  const { id: program, replaces } = deployment.contracts.prop_challenge;
-  const old = [replaces ?? []].flat();
+  const { id: program } = deployment.contracts.prop_challenge;
+  const old = programsBefore(deployment);
   if (old.length === 0) throw new Error("this deployment replaced no program");
   for (const p of old) await retireOne(pay, program, p, deployer);
 }
@@ -541,9 +566,9 @@ async function retireOne(pay, program, oldProgram, deployer) {
   console.log(`   ${whole(BigInt(vault().reserved))} ${unit} stays reserved for the old program's challenges`);
 }
 
-/** `--retire`: finish a --program-only run that stopped after writing the file. */
+/** `--retire`: finish a run that stopped after writing the file. */
 async function retireOnly() {
-  const deployment = JSON.parse(readFileSync(join(root, "deployments", `${NETWORK}.json`), "utf8"));
+  const deployment = JSON.parse(readFileSync(RECORD, "utf8"));
   const deployer = await fundedKey(DEPLOYER);
   await retire(await paymentAsset(), deployment, deployer);
 }
@@ -568,7 +593,7 @@ async function seedVault(pay, program) {
 /** `--fund n`: deepen the current program's vault. */
 async function fundOnly() {
   if (!network.payment.issuer) throw new Error("--fund buys the network's payment asset; the local vault is minted at deploy");
-  const deployment = JSON.parse(readFileSync(join(root, "deployments", `${NETWORK}.json`), "utf8"));
+  const deployment = JSON.parse(readFileSync(RECORD, "utf8"));
   await fundedKey(DEPLOYER);
   const pay = await paymentAsset();
   const program = deployment.contracts.prop_challenge;
@@ -579,8 +604,7 @@ async function fundOnly() {
 
 /** Replace prop-challenge in an existing deployment; the rest stays. */
 async function redeployProgram() {
-  const file = join(root, "deployments", `${NETWORK}.json`);
-  const old = JSON.parse(readFileSync(file, "utf8"));
+  const old = JSON.parse(readFileSync(RECORD, "utf8"));
   const c = old.contracts;
   const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
   for (const [key, p] of Object.entries(products)) checkProduct(key, p);
@@ -609,7 +633,7 @@ async function redeployProgram() {
     if (archived.some((sym) => !has.includes(sym))) {
       const old = adapter;
       adapter = deployAdapter(feed(c.demo_oracle.id), archived);
-      if (old) adapter.replaces = [old.id, ...(old.replaces ?? [])];
+      if (old) Object.assign(adapter, { replaces: [old.id, ...(old.replaces ?? [])] }, old.earlier && { earlier: old.earlier });
     }
   }
   const programWasm = join(wasmDir, "prop_challenge.wasm");
@@ -655,7 +679,7 @@ async function redeployProgram() {
   };
   // Written as soon as the new program is live, so that a failure below
   // leaves the file pointing at it; `--retire` finishes the next step.
-  writeFileSync(file, JSON.stringify(deployment, null, 2) + "\n");
+  writeFileSync(RECORD, JSON.stringify(deployment, null, 2) + "\n");
 
   await seedVault(pay, program);
   if (NO_RETIRE) {
@@ -738,6 +762,11 @@ async function main() {
   const oracles = { demo_oracle: oracle, ...(adapter ? { reflector: adapter.id } : {}) };
   const productIds = addProducts(program, oracles, products);
 
+  // What this takes the place of. The contracts there go on by themselves; a
+  // restarted local network has forgotten them.
+  const before = NETWORK !== "local" && existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, "utf8")) : undefined;
+  const c = before?.contracts;
+  const archives = archivesOf(c?.reflector_adapter);
   const deployment = {
     network: NETWORK,
     startLedger,
@@ -746,16 +775,33 @@ async function main() {
     ...(build ? { build } : {}),
     contracts: {
       demo_oracle: { id: oracle, wasmSha256: sha256File(oracleWasm), t0, series: "synthetic" },
-      ...(adapter ? { reflector_adapter: adapter } : {}),
+      ...(adapter ? { reflector_adapter: { ...adapter, ...(archives.length ? { earlier: archives } : {}) } } : {}),
       venue: { id: venue, wasmSha256: sha256File(venueWasm) },
       prop_challenge: { id: program, wasmSha256: sha256File(programWasm), token: pay.sac, asset: pay.asset, products: productIds },
     },
+    ...(before
+      ? {
+          // Deployments with a venue of their own before this one, newest first.
+          earlier: [
+            {
+              deployedAt: before.deployedAt,
+              venue: c.venue.id,
+              programs: [c.prop_challenge.id, ...[c.prop_challenge.replaces ?? []].flat()],
+            },
+            ...(before.earlier ?? []),
+          ],
+        }
+      : {}),
   };
   // Written before any money moves, so that a failure below leaves a file that
   // names these contracts; `--fund` then finishes the vault.
   mkdirSync(join(root, "deployments"), { recursive: true });
-  writeFileSync(join(root, "deployments", `${NETWORK}.json`), JSON.stringify(deployment, null, 2) + "\n");
+  writeFileSync(RECORD, JSON.stringify(deployment, null, 2) + "\n");
   await seedVault(pay, program);
+  if (before && !NO_RETIRE) {
+    console.log("   switch off the products of the programs before and move their free funds");
+    await retire(pay, deployment, deployer);
+  }
 
   console.log("6/6 smoke trade");
   await smoke(pay, venue, program, productIds, deployer);
