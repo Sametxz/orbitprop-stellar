@@ -26,6 +26,7 @@ import { displayName } from "@/lib/catalog";
 import { errorText } from "@/lib/errors";
 import { explorer } from "@/lib/explorer";
 import { assetLabel, clock, dateTime, day, price, signed, tokens } from "@/lib/format";
+import { useSession } from "./app/Session";
 import { Section, TxLink } from "./app/ui";
 
 /** What each contract may do, in plain words; the function lists below back it up. */
@@ -53,8 +54,12 @@ const RETRY_MS = 5_000;
 /** An account's number, as far as the venue will ever count. */
 const NUMBER = /^\d{1,18}$/;
 
-/** Reads until there is an answer, as the note under a failed read says. `missing`: what an answer still lacks. */
-function useRead<T>(read: () => Promise<T>, deps: readonly unknown[], missing?: (value: T) => string | undefined): [T | undefined, string | undefined] {
+/**
+ * Reads until there is an answer, as the note under a failed read says, and from another RPC if this one is gone.
+ * `missing`: what an answer still lacks.
+ */
+function useRead<T>(read: (network: Network, deployment: Deployment) => Promise<T>, missing?: (value: T) => string | undefined): [T | undefined, string | undefined] {
+  const { network, deployment, reconnect } = useSession();
   const [value, setValue] = useState<T>();
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -63,7 +68,7 @@ function useRead<T>(read: () => Promise<T>, deps: readonly unknown[], missing?: 
     let next: ReturnType<typeof setTimeout> | undefined;
     const go = async () => {
       try {
-        const v = await read();
+        const v = await read(network, deployment);
         if (!live) return;
         setValue(v);
         const lacks = missing?.(v);
@@ -72,6 +77,7 @@ function useRead<T>(read: () => Promise<T>, deps: readonly unknown[], missing?: 
       } catch (e) {
         if (!live) return;
         setError(errorText(e));
+        reconnect();
         next = setTimeout(go, wait);
         wait = Math.min(wait * 2, 60_000);
       }
@@ -81,28 +87,30 @@ function useRead<T>(read: () => Promise<T>, deps: readonly unknown[], missing?: 
       live = false;
       clearTimeout(next);
     };
-  }, deps);
+  }, [network, deployment, reconnect]);
   return [value, error];
 }
 
 /** Status of a recorded transaction as the RPC reports it now (it keeps about 7 days). */
 type TxStatus = "SUCCESS" | "FAILED" | "NOT_FOUND" | "unreadable";
 
-export function Verify({ network, deployment, proofs: recorded }: { network: Network; deployment: Deployment; proofs?: Proofs }) {
+/** The RPC the page reads from. */
+export function RpcHost() {
+  return new URL(useSession().network.rpcUrl).host;
+}
+
+const lacksContract = (all: ContractCheck[]) => all.find((c) => c.error)?.error;
+const readProducts = (network: Network, deployment: Deployment) => new PropChallenge(network, deployment.contracts.prop_challenge.id).products();
+
+export function Verify({ proofs: recorded }: { proofs?: Proofs }) {
+  const { network, deployment } = useSession();
   // Attempts recorded on earlier contracts say nothing about these ones.
   const proofs =
     recorded && recorded.venue === deployment.contracts.venue.id && recorded.program === deployment.contracts.prop_challenge.id ? recorded : undefined;
   const [txStatus, setTxStatus] = useState<Record<string, TxStatus>>({});
-  const [contracts, noContracts] = useRead<ContractCheck[]>(
-    () => verifyContracts(network, deployment),
-    [network, deployment],
-    (all) => all.find((c) => c.error)?.error,
-  );
-  const [links, noLinks] = useRead<LinkCheck[]>(() => verifyLinks(network, deployment), [network, deployment]);
-  const [products, noProducts] = useRead<ProductEntry[]>(
-    () => new PropChallenge(network, deployment.contracts.prop_challenge.id).products(),
-    [network, deployment],
-  );
+  const [contracts, noContracts] = useRead<ContractCheck[]>(verifyContracts, lacksContract);
+  const [links, noLinks] = useRead<LinkCheck[]>(verifyLinks);
+  const [products, noProducts] = useRead<ProductEntry[]>(readProducts);
   const error = noContracts ?? noLinks ?? noProducts;
 
   // Re-check each recorded attempt on chain.
@@ -134,7 +142,7 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
   return (
     <>
       <Section tone="light" title="Replay an account.">
-        <CheckAccount network={network} deployment={deployment} example={proofs?.account} />
+        <CheckAccount example={proofs?.account} />
       </Section>
 
       <Section tone="night" title="Is this the code we say it is?">
@@ -214,7 +222,7 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
         )}
       </Section>
 
-      {network.chainlink && deployment.contracts.reflector_adapter && <SecondOracle network={network} deployment={deployment} />}
+      {network.chainlink && deployment.contracts.reflector_adapter && <SecondOracle />}
 
       {proofs && (
         <Section tone="light" title="Attempts to cheat.">
@@ -257,8 +265,9 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
 }
 
 /** The newest prices that count here, next to Chainlink's of the same time. */
-function SecondOracle({ network, deployment }: { network: Network; deployment: Deployment }) {
-  const [rows, error] = useRead<SecondOpinion[]>(() => secondOpinion(network, deployment), [network, deployment]);
+function SecondOracle() {
+  const { network } = useSession();
+  const [rows, error] = useRead<SecondOpinion[]>(secondOpinion);
   return (
     <Section tone="night" title="Does a second oracle agree?">
       <p className="lead">
@@ -332,7 +341,8 @@ function BuiltBy({ deployment }: { deployment: Deployment }) {
 }
 
 /** `example`: an account to start with, the one the recorded attempts were made on. */
-function CheckAccount({ network, deployment, example }: { network: Network; deployment: Deployment; example?: string }) {
+function CheckAccount({ example }: { example?: string }) {
+  const { network, deployment, reconnect } = useSession();
   const [account, setAccount] = useState(example ?? "");
   const [audit, setAudit] = useState<AccountAudit>();
   const [busy, setBusy] = useState(false);
@@ -357,6 +367,7 @@ function CheckAccount({ network, deployment, example }: { network: Network; depl
       setAudit(await verifyAccount(network, deployment, BigInt(number)));
     } catch (err) {
       setError(errorText(err, true));
+      reconnect();
     } finally {
       setBusy(false);
     }
