@@ -25,6 +25,7 @@
   },
   "pnpm": {
     "overrides": {
+      "@creit.tech/stellar-wallets-kit>@stellar/freighter-api": "6.0.1",
       "@creit.tech/stellar-wallets-kit>@hot-wallet/sdk": "-",
       "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-app-str": "-",
       "@creit.tech/stellar-wallets-kit>@ledgerhq/hw-transport": "-",

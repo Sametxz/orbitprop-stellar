@@ -49,6 +49,10 @@ export interface Flow {
   net?: bigint;
   /** Why it was refused, or what came of it, in words. */
   text?: string;
+  /** The wallet is being asked to sign it right now. */
+  asked?: boolean;
+  /** It was refused, and then the same was asked for again. */
+  answered?: boolean;
   hash?: string;
   /** When it got to this phase, in ms. */
   since: number;
@@ -255,15 +259,28 @@ export const LINGER_MS = { filled: 6_000, done: 6_000, resting: 6_000, rejected:
 
 const RANK: Record<Phase, number> = { submitting: 0, rejected: 1, filled: 2, done: 2, resting: 2, unknown: 3, waiting: 3 };
 
+/** The same thing, asked for a second time. An order of another size or at another price counts as that. */
+const isAgain = (x: Ask, y: Ask): boolean =>
+  (x.kind === "open" && y.kind === "open" && x.market === y.market && x.side === y.side) ||
+  ((x.kind === "close" || x.kind === "exits") && x.kind === y.kind && x.position === y.position) ||
+  (x.kind === "cancel" && y.kind === "cancel" && x.order === y.order) ||
+  (x.kind === "call" && y.kind === "call" && x.key === y.key);
+
+/** The requests so far, as `ask` is made: what was refused and is asked for again has been answered. */
+export const asking = (flows: readonly Flow[], ask: Ask): Flow[] =>
+  flows.map((f) => (f.phase === "rejected" && !f.answered && isAgain(f.ask, ask) ? { ...f, answered: true } : f));
+
 /**
  * Requests in the order they are told: what was just asked for, then how
  * others ended, oldest first, then what still waits. An order cancelled here
- * is left out, as the request that cancelled it says so.
+ * is left out, as the request that cancelled it says so, and so is a refusal
+ * after which the same was asked for again: it would cover how that one stands.
  */
 export function queueOf(flows: readonly Flow[]): Flow[] {
   const cancelled = new Set(flows.map((f) => f.ask.kind === "cancel" && f.ask.order));
   return flows
     .filter((f) => !(f.phase === "done" && f.order !== undefined && cancelled.has(f.order)))
+    .filter((f) => !f.answered)
     .sort((x, y) => RANK[x.phase] - RANK[y.phase] || (isOver(x) ? x.id - y.id : y.id - x.id));
 }
 

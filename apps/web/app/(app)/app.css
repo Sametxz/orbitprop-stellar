@@ -368,7 +368,7 @@ h1 {
 dialog .wallets li {
   padding: 0;
 }
-.wallets button {
+.wallets button:not(.link) {
   display: block;
   width: 100%;
   padding: 12px 0;
@@ -378,7 +378,7 @@ dialog .wallets li {
   cursor: pointer;
   line-height: 1.35;
 }
-.wallets button:disabled {
+.wallets button[aria-disabled] {
   cursor: default;
 }
 .wallets b {
@@ -393,7 +393,7 @@ dialog .wallets li {
   font-weight: 400;
   color: var(--soft);
 }
-.wallets button:hover:not(:disabled) b {
+.wallets button:hover:not([aria-disabled]) b {
   text-decoration: underline;
   text-underline-offset: 4px;
 }

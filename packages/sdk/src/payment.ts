@@ -1,11 +1,12 @@
 // The asset fees and payouts are in (test USDC), what an address holds of it,
 // and buying it with XLM on the Stellar DEX in one transaction.
 
-import { Asset, Keypair, Operation, TransactionBuilder, xdr, type rpc } from "@stellar/stellar-sdk";
-import { deliver, hex } from "./deliver.js";
+import { Asset, Keypair, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { behindBy, deliver, hex, type Delivered } from "./deliver.js";
 import { OrbitError } from "./errors.js";
 import { INCLUSION_FEE, rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
 import type { Signer } from "./signers.js";
+import { refusal } from "./tx.js";
 import { TOKEN_DECIMALS, formatUnits, toUnits } from "./units.js";
 
 /** The program's payment asset; a deployment that names none is paid in XLM. */
@@ -156,6 +157,17 @@ const PURCHASE_TIMEOUT = 180;
  * or neither does. Returns the transaction hash.
  */
 export async function buyWithXlm(network: Network, signer: Signer, quote: Quote): Promise<string> {
+  let { hash, sent } = await swap(network, signer, quote);
+  if (sent.status === "REFUSED" && refusal(sent.reply).endsWith("tx_too_late")) {
+    // This computer's clock is behind, so it is signed once more, with the time that was missing. Nothing was spent.
+    const behind = behindBy("payment", sent.reply);
+    if (behind > 0) ({ hash, sent } = await swap(network, signer, quote, behind));
+  }
+  check(sent);
+  return hash;
+}
+
+async function swap(network: Network, signer: Signer, quote: Quote, behind = 0): Promise<{ hash: string; sent: Delivered }> {
   const server = rpcServer(network);
   const asset = classicAsset(quote.asset);
   const { trusted } = await holdings(network, quote.asset, signer.address);
@@ -174,7 +186,7 @@ export async function buyWithXlm(network: Network, signer: Signer, quote: Quote)
       path: [],
     }),
   );
-  const tx = build.setTimeout(PURCHASE_TIMEOUT).build();
+  const tx = build.setTimeout(PURCHASE_TIMEOUT + behind).build();
   const { signedTxXdr, error } = await signer.signTransaction(tx.toXDR(), {
     networkPassphrase: network.networkPassphrase,
     address: signer.address,
@@ -183,12 +195,11 @@ export async function buyWithXlm(network: Network, signer: Signer, quote: Quote)
   const signed = TransactionBuilder.fromXDR(signedTxXdr, network.networkPassphrase);
   const hash = hex(signed.hash());
   if (hash !== hex(tx.hash())) throw new OrbitError("payment", "NotSigned", "the wallet returned a different transaction");
-  await submitClassic(server, signed);
-  return hash;
+  return { hash, sent: await deliver("payment", server, signed) };
 }
 
-async function submitClassic(server: rpc.Server, tx: ReturnType<typeof TransactionBuilder.fromXDR>): Promise<void> {
-  const sent = await deliver("payment", server, tx);
+/** Throws why a swap did not go through, if it did not. */
+function check(sent: Delivered): void {
   if (sent.status === "SUCCESS") return;
   if (sent.status === "FAILED") throw failure(sent.tx.resultXdr);
   if (sent.status === "EXPIRED") throw new OrbitError("payment", "TxExpired", "it was not in a ledger in time");

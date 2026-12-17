@@ -9,13 +9,15 @@ export interface WalletOption {
   /** Where to get it. */
   url?: string;
   /** Signs in a window of its own, so browsers want one click per signature. */
-  popup?: boolean;
+  readonly popup?: boolean;
 }
 
 interface KitWallet extends WalletOption {
   load: () => Promise<ModuleInterface>;
-  /** Works on any network it is told, so also on a local one. */
+  /** Works on any network it is told, so also on a local one, and can tell which one it is on. */
   anyNetwork?: boolean;
+  /** What its "no" can mean besides the person's own. */
+  no?: string;
 }
 
 /** A connected wallet. */
@@ -45,8 +47,12 @@ const KIT: KitWallet[] = [
     id: "xbull",
     name: "xBull",
     about: "Extension or web wallet, in its own window.",
-    url: "https://xbull.app",
-    popup: true,
+    url: "https://wallet.xbull.app",
+    // Its extension answers without a window.
+    get popup() {
+      return typeof window === "undefined" || !("xBullSDK" in window);
+    },
+    no: "If you did not: xBull refuses by itself when it does not hold this address for testnet.",
     load: async () => new (await import("@creit.tech/stellar-wallets-kit/modules/xbull")).xBullModule(),
   },
   {
@@ -69,7 +75,7 @@ const KIT: KitWallet[] = [
     name: "Rabet",
     about: "Browser extension.",
     url: "https://rabet.io",
-    load: async () => new (await import("@creit.tech/stellar-wallets-kit/modules/rabet")).RabetModule(),
+    load: async () => rabet(new (await import("@creit.tech/stellar-wallets-kit/modules/rabet")).RabetModule()),
   },
 ];
 
@@ -79,12 +85,14 @@ export function walletOptions(network: Network): WalletOption[] {
 }
 
 const savedKey = (network: Network) => `orbit:wallet:${network.name}`;
+const isAccount = (address: unknown): address is string => typeof address === "string" && /^G[A-Z2-7]{55}$/.test(address);
 
-/** Ask the wallet for its address and remember the choice in this browser. */
-export async function connectWallet(network: Network, id: string): Promise<Connection> {
-  const c = id === GUEST.id ? await connectGuest(network) : await connectKit(network, id);
-  localStorage.setItem(savedKey(network), JSON.stringify({ id, address: c.signer.address }));
-  return c;
+/** Ask the wallet for its address. */
+export const connectWallet = (network: Network, id: string): Promise<Connection> => (id === GUEST.id ? connectGuest(network) : connectKit(network, id));
+
+/** Use this wallet the next time too, in this browser. */
+export function rememberWallet(network: Network, { wallet, signer }: Connection): void {
+  localStorage.setItem(savedKey(network), JSON.stringify({ id: wallet.id, address: signer.address }));
 }
 
 /**
@@ -100,13 +108,18 @@ export async function restoreWallet(network: Network): Promise<Connection | unde
   }
   if (saved.id === GUEST.id) return connectGuest(network);
   const wallet = KIT.find((w) => w.id === saved.id);
-  if (!wallet || typeof saved.address !== "string" || !/^G[A-Z2-7]{55}$/.test(saved.address)) return undefined;
-  return { wallet, signer: kitSigner(wallet, wallet.load(), saved.address) };
+  if (!wallet || !isAccount(saved.address)) return undefined;
+  return { wallet, signer: kitSigner(network, wallet, wallet.load(), saved.address) };
 }
 
-/** Forget the choice. A guest key stays in the browser: it may own challenges. */
+/**
+ * Forget the choice, and the one-click keys with it: after this nothing here
+ * trades any more. A guest key stays in the browser: it may own challenges.
+ */
 export function forgetWallet(network: Network): void {
   localStorage.removeItem(savedKey(network));
+  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!);
+  for (const key of keys) if (key.startsWith(`orbit:session:${network.name}:`)) localStorage.removeItem(key);
 }
 
 /** The guest key's secret, for a backup. */
@@ -122,39 +135,41 @@ async function connectKit(network: Network, id: string): Promise<Connection> {
   const wallet = KIT.find((w) => w.id === id);
   if (!wallet) throw new Error("This wallet is not supported.");
   const kit = await wallet.load();
-  if (!(await kit.isAvailable().catch(() => false))) {
-    throw new Error(`${wallet.name} was not found in this browser. Install it, or reload the page if you just did.`);
-  }
+  if (!(await kit.isAvailable().catch(() => false))) throw new WalletMissing(wallet.name);
   let address: string;
   try {
-    ({ address } = await (wallet.popup ? watchingWindow(() => kit.getAddress()) : kit.getAddress()));
+    ({ address } = await answered(() => kit.getAddress()));
   } catch (e) {
-    throw walletError(wallet.name, e);
+    throw walletError(wallet, e, "connect");
   }
-  if (!address) throw new Error(`${wallet.name} did not share an address.`);
-  // Varial can tell which network it is on; the others are told when they sign.
-  if (wallet.anyNetwork) {
-    const at = await kit.getNetwork().catch(() => undefined);
-    if (at?.networkPassphrase && at.networkPassphrase !== network.networkPassphrase) {
-      throw new Error(`${wallet.name} is on ${at.network || "another network"}. Switch it to ${network.name} and connect again.`);
-    }
-  }
-  return { wallet, signer: kitSigner(wallet, Promise.resolve(kit), address) };
+  if (!isAccount(address)) throw new Error(`${wallet.name} did not share an address that this site can use.`);
+  const other = await otherNetwork(network, wallet, kit);
+  if (other) throw new Error(`${wallet.name} is on ${other}. Switch it to ${network.name} and connect again.`);
+  return { wallet, signer: kitSigner(network, wallet, Promise.resolve(kit), address) };
 }
 
-function kitSigner(wallet: WalletOption, kit: Promise<ModuleInterface>, address: string): Signer {
+/** The network the wallet is on, if it can tell and it is not ours. The others are told when they sign. */
+async function otherNetwork(network: Network, wallet: KitWallet, kit: ModuleInterface): Promise<string | undefined> {
+  if (!wallet.anyNetwork) return undefined;
+  const at = await kit.getNetwork().catch(() => undefined);
+  return at?.networkPassphrase && at.networkPassphrase !== network.networkPassphrase ? at.network || "another network" : undefined;
+}
+
+function kitSigner(network: Network, wallet: KitWallet, kit: Promise<ModuleInterface>, address: string): Signer {
   kit.catch(() => undefined); // reported when it is used
   return {
     address,
     async signTransaction(xdr, opts) {
+      const k = await kit;
+      // On another network Varial shows a warning and no way to sign, and then answers with a plain "no".
+      const other = await otherNetwork(network, wallet, k);
+      if (other) throw new Error(`${wallet.name} is on ${other}, so nothing was sent. Switch it to ${network.name} and try again.`);
       try {
-        const k = await kit;
-        const sign = () => k.signTransaction(xdr, { networkPassphrase: opts?.networkPassphrase, address });
-        const r = await (wallet.popup ? watchingWindow(sign) : sign());
+        const r = await answered(() => k.signTransaction(xdr, { networkPassphrase: opts?.networkPassphrase, address }));
         if (!r.signedTxXdr) throw new Error("nothing was signed");
         return { signedTxXdr: r.signedTxXdr, signerAddress: r.signerAddress ?? address };
       } catch (e) {
-        throw walletError(wallet.name, e);
+        throw walletError(wallet, e);
       }
     },
     async signAuthEntry(entry, opts) {
@@ -162,48 +177,93 @@ function kitSigner(wallet: WalletOption, kit: Promise<ModuleInterface>, address:
         const r = await (await kit).signAuthEntry(entry, { networkPassphrase: opts?.networkPassphrase, address });
         return { signedAuthEntry: r.signedAuthEntry, signerAddress: r.signerAddress ?? address };
       } catch (e) {
-        throw walletError(wallet.name, e);
+        throw walletError(wallet, e);
       }
     },
   };
 }
 
-/** How long a wallet's window may take to answer; a signed transaction is too old after that. */
-const WINDOW_MS = 4 * 60_000;
+/** Rabet refuses with `{ error: "user-rejected" }`, of which the kit's adapter makes "Unhandled error from the wallet". */
+function rabet(kit: ModuleInterface): ModuleInterface {
+  const { rabet } = window as unknown as { rabet?: Record<"connect" | "sign", (...args: string[]) => Promise<{ publicKey: string; xdr: string }>> };
+  if (!rabet) return kit;
+  const ask = async <T>(request: () => Promise<T>): Promise<T> => {
+    try {
+      return await request();
+    } catch (e) {
+      const said = (e as { error?: unknown } | undefined)?.error;
+      if (typeof said !== "string") throw e;
+      if (said === "user-rejected") throw { code: -4, message: said };
+      throw { code: -1, message: said === "not-connected" ? "the account chosen in it is not the one you connected here. Choose that one, or connect again" : said };
+    }
+  };
+  kit.getAddress = () => ask(async () => ({ address: (await rabet.connect()).publicKey }));
+  kit.signTransaction = (xdr) => ask(async () => ({ signedTxXdr: (await rabet.sign(xdr, "testnet")).xdr }));
+  return kit;
+}
+
+/** How long a wallet may take to answer: a transaction it signs later is too old to land. */
+const ANSWER_MS = 3 * 60_000;
+const waiting = new Set<() => void>();
+
+/** Give up the requests that a wallet has not answered. What it answers later is not used, so nothing is sent. */
+export function stopWaiting(): void {
+  for (const stop of waiting) stop();
+}
 
 /**
- * Run a request of a wallet that opens its own window. Their libraries wait
- * forever when the browser blocks that window or the reader closes it; this
- * ends the request instead, so that the page is never stuck.
+ * Run a request of a wallet. Their libraries wait for ever when the browser
+ * blocks the wallet's window, when the reader closes it, or when an extension
+ * does not answer. This ends the request instead, so that the page is never
+ * stuck.
  */
-export async function watchingWindow<T>(request: () => Promise<T>, host: Pick<Window, "open"> = window, every = 500): Promise<T> {
+export async function answered<T>(request: () => Promise<T>, host: Pick<Window, "open"> = window, every = 500): Promise<T> {
   const open = host.open;
   let opened: Window | null | undefined;
   host.open = (...args) => (opened = open.apply(host, args));
-  let timer: ReturnType<typeof setInterval> | undefined;
   const given = Date.now();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let stop = () => {};
   const gone = new Promise<never>((_, reject) => {
+    stop = () => reject(new Error("you stopped waiting for its answer"));
     let closedFor = 0;
     timer = setInterval(() => {
-      if (opened === null) reject(new Error(BLOCKED));
+      if (opened === null) reject(new Error("the browser blocked its window. Allow pop-ups for this site, then try again"));
       // The answer arrives as the window closes: allow it a moment.
       else if (opened?.closed && ++closedFor * every >= 1_500) reject({ code: -4, message: "window closed" });
-      else if (Date.now() - given > WINDOW_MS) reject(new Error("no answer from its window"));
+      else if (Date.now() - given > ANSWER_MS) reject(new Error("no answer for three minutes"));
     }, every);
   });
+  waiting.add(stop);
   try {
     return await Promise.race([request(), gone]);
   } finally {
+    waiting.delete(stop);
     clearInterval(timer);
     host.open = open;
   }
 }
-const BLOCKED = "the browser blocked its window. Allow pop-ups for this site and try again, or trade with one-click trading on";
 
-/** Wallets throw `{ code, message }`; -4 is SEP-43's code for a user's "no". */
-export function walletError(name: string, e: unknown): Error {
+/** The wallet is not in this browser, or no longer. */
+export class WalletMissing extends Error {
+  constructor(name: string) {
+    super(`${name} was not found in this browser. Install it, or turn its extension on, then reload this page.`);
+  }
+}
+
+/**
+ * What went wrong in a wallet, for the reader. Wallets throw
+ * `{ code, message }`; -4 is SEP-43's code for a user's "no", and xBull's
+ * library ends with "no elements in sequence" when its window is closed.
+ */
+export function walletError({ name, no }: Pick<KitWallet, "name" | "no">, e: unknown, what: "connect" | "sign" = "sign"): Error {
   const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
   const text = typeof message === "string" ? message : typeof e === "string" ? e : "";
-  if (code === -4 || /reject|declin|denied|cancel/i.test(text)) return new Error(`You declined in ${name}. Nothing was sent.`);
-  return new Error(text ? `${name}: ${text}` : `${name} could not sign.`);
+  const nothing = what === "sign" ? " Nothing was sent." : "";
+  if (code === -4 || /reject|declin|denied|cancel|no elements in sequence/i.test(text)) {
+    return new Error(what === "connect" ? `You declined in ${name}, so it is not connected.` : [`You declined in ${name}.${nothing}`, no].filter(Boolean).join(" "));
+  }
+  if (/is not (connected|installed)/i.test(text)) return new WalletMissing(name);
+  if (!text) return new Error(`${name} could not ${what}.${nothing}`);
+  return new Error(`${name}: ${text.replace(/\.$/, "")}.${nothing}`);
 }

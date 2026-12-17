@@ -26,10 +26,10 @@ export interface Acts {
   /** Cancel every order that waits to open a position. */
   cancelAll: () => Promise<void>;
   entries: number;
+  /** Why several cannot be closed or cancelled with one click, if they cannot: the wallet opens a window per click. */
+  oneByOne?: string;
   /** Transactions that a "close all" or "cancel all" under way still has to send. */
   left: { closing: number; cancelling: number };
-  /** Several can be sent one after the other: not with a wallet that opens a window for each, as a browser allows one per click. */
-  several: boolean;
   /** The account can hold one more order. A position's exits need one, also while the ones they replace still count. */
   room: boolean;
   /** Give a position, or the entry that will open it, its stop loss and take profit; the ones before go. */
@@ -78,7 +78,9 @@ export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; l
     });
 
   /** One transaction per item. One that is gone by now is no reason to keep the others; a refusal or an unknown outcome is. */
+  const oneByOne = a.separate ? "Closing or cancelling all at once needs one-click trading." : undefined;
   const each = async <T,>(key: "closing" | "cancelling", items: T[], act: (item: T) => Promise<Sent>) => {
+    if (oneByOne && items.length > 1) return;
     for (const [i, item] of items.entries()) {
       setLeft((l) => ({ ...l, [key]: items.length - i }));
       const sent = await act(item);
@@ -113,8 +115,8 @@ export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; l
     isEnding,
     cancelAll: () => each("cancelling", entries, cancel),
     entries: entries.length,
+    oneByOne,
     left,
-    several: !a.separate,
     room: state.orders.length < MAX_ORDERS,
     setExits,
     removeExits,

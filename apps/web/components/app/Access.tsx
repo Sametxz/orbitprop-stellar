@@ -30,7 +30,7 @@ export function Access({ a, live }: { a: Account; live: AccountLive }) {
           <p className="small soft">
             {a.oneClick
               ? "One-click trading is on for about a day. Its key can only place and cancel orders."
-              : `Every order asks your wallet. One-click trading lets a key in this browser place and cancel orders for a day. It can never move money.${agent ? " It replaces the agent’s key." : ""}`}
+              : `${a.lapsed ? "One-click trading has run out. " : ""}Every order asks your wallet. One-click trading lets a key in this browser place and cancel orders for a day. It can never move money.${agent ? " It replaces the agent’s key." : ""}`}
           </p>
           <Button className="link" off={a.locked} onClick={() => void a.setOneClick(!a.oneClick)}>
             {a.oneClick ? "Turn it off" : "Turn on one-click trading"}

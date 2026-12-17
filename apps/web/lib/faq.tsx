@@ -60,7 +60,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     {
       top: true,
       q: "Which wallets can I use?",
-      a: "Varial (formerly Freighter), xBull, Albedo, Hana and Rabet, set to testnet. Or use a guest key, which is made and kept in your browser and gets free test XLM. So far we have tested this site with the guest key only, not with the other wallets installed.",
+      a: "Varial (formerly Freighter), xBull, Albedo, Hana and Rabet, set to testnet. Or use a guest key, which is made and kept in your browser and gets free test XLM. We have tested the other wallets only with stand-ins that answer as they do, not with the wallets themselves.",
     },
     {
       top: true,

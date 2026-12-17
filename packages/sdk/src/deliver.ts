@@ -4,7 +4,7 @@
 // for as long as the RPC gives any.
 
 import { FeeBumpTransaction, rpc, type Transaction } from "@stellar/stellar-sdk";
-import { TxPendingError } from "./errors.js";
+import { OrbitError, TxPendingError } from "./errors.js";
 
 export type Delivered =
   | { status: "SUCCESS"; tx: rpc.Api.GetSuccessfulTransactionResponse }
@@ -73,6 +73,24 @@ export async function deliver(
     if (r.status === rpc.Api.GetTransactionStatus.FAILED) return { status: "FAILED", tx: r };
     if (Number(r.latestLedgerCloseTime) > expiresAt) return { status: "EXPIRED" };
   }
+}
+
+/**
+ * Most seconds this computer's clock may be behind the network's and still be
+ * made up for: a wrong time zone, not a wrong year. It is the RPC that says
+ * what time it is, and a transaction must not stay valid for as long as it likes.
+ */
+const MAX_BEHIND_SECS = 86_400;
+
+/**
+ * Seconds this computer's clock is behind the network's, as the refusal of a
+ * transaction that came too late shows it. 0 or less when the clock is right
+ * and it only took too long to sign.
+ */
+export function behindBy(contract: string, reply: Pick<rpc.Api.SendTransactionResponse, "latestLedgerCloseTime">): number {
+  const skew = Math.ceil(Number(reply.latestLedgerCloseTime) - Date.now() / 1000);
+  if (skew > MAX_BEHIND_SECS) throw new OrbitError(contract, "ClockWrong", "this computer's clock is more than a day behind the network's");
+  return skew;
 }
 
 export function hex(bytes: Uint8Array): string {

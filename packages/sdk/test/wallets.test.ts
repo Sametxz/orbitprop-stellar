@@ -11,6 +11,7 @@ import {
   Keypair,
   TESTNET_PASSPHRASE,
   dropSession,
+  hadSession,
   newSession,
   savedSession,
   type KeyStore,
@@ -84,34 +85,54 @@ test("two tabs that connect a guest at once end with one key, the saved one", as
   assert.equal(Keypair.fromSecret(store.getItem("orbit:guest:local")!).publicKey(), a!.address);
 });
 
-test("a one-click key is kept per account, new each time it is turned on, and gone when it is off", async () => {
+test("a one-click key is kept per account, new after each time it was let in, and gone when it is off", async () => {
   const store = memory();
   const yes = async () => true;
   const first = await newSession(local, store, "C1:7", yes);
-  assert.equal(savedSession(local, store, "C1:7")?.address, first.address);
-  assert.equal(savedSession(local, store, "C1:8"), undefined);
-  // A copy of the old key is worth nothing once it is turned on again.
+  assert.equal(first.made, true);
+  // Declined in the wallet, or its window was blocked: it was never let in, so the next try takes it.
+  const again = await newSession(local, store, "C1:7", yes);
+  assert.deepEqual([again.made, again.signer.address], [false, first.signer.address]);
+  assert.equal(savedSession(local, store, "C1:7", undefined), undefined);
+  assert.equal(savedSession(local, store, "C1:7", Keypair.random().publicKey()), undefined);
+  assert.equal(savedSession(local, store, "C1:8", first.signer.address), undefined);
+  // The chain names it. A copy of it is worth nothing once one-click trading is turned on again.
+  assert.equal(savedSession(local, store, "C1:7", first.signer.address)?.address, first.signer.address);
   const second = await newSession(local, store, "C1:7", yes);
-  assert.notEqual(second.address, first.address);
-  assert.equal(savedSession(local, store, "C1:7")?.address, second.address);
+  assert.equal(second.made, true);
+  assert.notEqual(second.signer.address, first.signer.address);
+  // Until the new one is let in, the old one is still the one.
+  assert.equal(savedSession(local, store, "C1:7", first.signer.address)?.address, first.signer.address);
+  assert.equal(savedSession(local, store, "C1:7", second.signer.address)?.address, second.signer.address);
+  assert.equal(savedSession(local, store, "C1:7", first.signer.address), undefined);
+  assert.deepEqual([hadSession(local, store, "C1:7"), hadSession(local, store, "C1:8")], [true, false]);
   dropSession(local, store, "C1:7");
-  assert.equal(savedSession(local, store, "C1:7"), undefined);
+  assert.equal(hadSession(local, store, "C1:7"), false);
+  assert.equal(savedSession(local, store, "C1:7", second.signer.address), undefined);
   assert.equal(store.data.size, 0);
   // Nothing is saved if its account cannot be funded.
   await assert.rejects(newSession(local, store, "x", async () => false), /has no friendbot/);
   assert.equal(store.data.size, 0);
 });
 
-test("a checked signer reports the hash and refuses another account's or network's signature", async () => {
+test("a checked signer reports the hash and refuses another transaction, account or network", async () => {
   const kp = Keypair.random();
   const tx = new TransactionBuilder(new Account(kp.publicKey(), "1"), { fee: "100", networkPassphrase: TESTNET_PASSPHRASE })
     .addOperation(Operation.bumpSequence({ bumpTo: "5" }))
     .setTimeout(60)
     .build();
-  const hashes: string[] = [];
-  const good = checkedSigner(keypairSigner(kp, TESTNET_PASSPHRASE), TESTNET_PASSPHRASE, (h) => hashes.push(h));
+  const told: unknown[] = [];
+  const good = checkedSigner(keypairSigner(kp, TESTNET_PASSPHRASE), TESTNET_PASSPHRASE, { asks: () => told.push("asks"), signed: (...x) => told.push(x) });
   await good.signTransaction(tx.toXDR());
-  assert.deepEqual(hashes, [Buffer.from(tx.hash()).toString("hex")]);
+  assert.deepEqual(told, ["asks", [Buffer.from(tx.hash()).toString("hex"), Number(tx.timeBounds!.maxTime)]]);
+
+  // Its own signature, on something else than it was given.
+  const other = new TransactionBuilder(new Account(kp.publicKey(), "1"), { fee: "100", networkPassphrase: TESTNET_PASSPHRASE })
+    .addOperation(Operation.bumpSequence({ bumpTo: "6" }))
+    .setTimeout(60)
+    .build();
+  const own = keypairSigner(kp, TESTNET_PASSPHRASE);
+  await assert.rejects(checkedSigner({ ...own, signTransaction: () => own.signTransaction(other.toXDR()) }, TESTNET_PASSPHRASE).signTransaction(tx.toXDR()), /OtherTransaction/);
 
   const switched = { ...keypairSigner(Keypair.random(), TESTNET_PASSPHRASE), address: kp.publicKey() };
   await assert.rejects(checkedSigner(switched, TESTNET_PASSPHRASE).signTransaction(tx.toXDR()), /WrongSignature/);

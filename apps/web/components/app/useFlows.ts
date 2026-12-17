@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Breach, OrbitError, TxPendingError, txStatus, type AccountState } from "@orbitprop/sdk";
 import { errorText, whyUnfilled } from "@/lib/errors";
-import { REASON, follow, isSending, lacksFills, letGo, owed, unasked, underWay, type Ask, type Flow } from "@/lib/flow";
+import { REASON, asking, follow, isSending, lacksFills, letGo, owed, unasked, underWay, type Ask, type Flow } from "@/lib/flow";
 import { clock, price, signed } from "@/lib/format";
 import { settle } from "@/lib/settle";
 import { orderTitle, positionTitle } from "@/lib/titles";
@@ -36,7 +36,9 @@ export interface Flows {
   send: (ask: Ask, title: string, f: () => Promise<Landed>) => Promise<Sent>;
   /** A request is on its way, or its outcome is still unknown: nothing else may be signed. */
   locked: boolean;
-  /** A transaction was signed for the request under way. */
+  /** The wallet is asked to sign the request under way: a second time when the network turned the first transaction down. */
+  asked: () => void;
+  /** A transaction was signed for it. */
   signed: (hash: string) => void;
 }
 
@@ -62,13 +64,14 @@ export function useFlows(o: {
   now.current = { state, refresh };
 
   const patch = useCallback((id: number, p: Partial<Flow>) => setList((l) => l.map((f) => (f.id === id ? { ...f, ...p, since: p.phase && p.phase !== f.phase ? Date.now() : f.since } : f))), []);
-  const signed = useCallback((hash: string) => under.current !== undefined && patch(under.current, { hash }), [patch]);
+  const asked = useCallback(() => under.current !== undefined && patch(under.current, { asked: true, hash: undefined }), [patch]);
+  const signed = useCallback((hash: string) => under.current !== undefined && patch(under.current, { asked: false, hash }), [patch]);
 
   const send = useCallback(
     async (ask: Ask, title: string, f: () => Promise<Landed>): Promise<Sent> => {
       const id = ids.current++;
       under.current = id;
-      setList((l) => [...l.slice(1 - KEPT), { id, ask, title, phase: "submitting", nextId: now.current.state?.next_id ?? 0, since: Date.now() }]);
+      setList((l) => [...asking(l, ask).slice(1 - KEPT), { id, ask, title, phase: "submitting", nextId: now.current.state?.next_id ?? 0, since: Date.now() }]);
       const waits = ask.kind === "open" || ask.kind === "close" || ask.kind === "cancel";
       let sent: Sent = "landed";
       try {
@@ -165,7 +168,7 @@ export function useFlows(o: {
     return () => clearInterval(t);
   }, [owing, version, again]);
 
-  return { list, send, signed, locked: settling || sending };
+  return { list, send, asked, signed, locked: settling || sending };
 }
 
 /** One line on how a request stands, without its countdown. */

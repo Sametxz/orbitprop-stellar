@@ -1,4 +1,4 @@
-import { rpc } from "@stellar/stellar-sdk";
+import { rpc, scValToNative } from "@stellar/stellar-sdk";
 import type { ChainlinkFeeds } from "./chainlink.js";
 
 /** One entry of config/networks.json. */
@@ -220,6 +220,12 @@ export async function txStatus(network: Network, hash: string, expiresAt: number
   if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return "SUCCESS";
   if (r.status === rpc.Api.GetTransactionStatus.FAILED) return "FAILED";
   return Number(r.latestLedgerCloseTime) > expiresAt ? "EXPIRED" : "NOT_FOUND";
+}
+
+/** What a transaction that landed returned, as a plain value. Undefined if it did not land, or returned nothing. */
+export async function txResult(network: Network, hash: string): Promise<unknown> {
+  const r = await rpcServer(network).getTransaction(hash);
+  return r.status === rpc.Api.GetTransactionStatus.SUCCESS && r.returnValue ? (scValToNative(r.returnValue) as unknown) : undefined;
 }
 
 /** Passphrase of a local standalone network. */

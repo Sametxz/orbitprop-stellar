@@ -1,6 +1,6 @@
 import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { checkCovers } from "./covers.js";
-import { deliver, pause } from "./deliver.js";
+import { behindBy, deliver, pause } from "./deliver.js";
 import { OrbitError } from "./errors.js";
 import type { Signer } from "./signers.js";
 import { formatUnits } from "./units.js";
@@ -72,13 +72,6 @@ export const SEND_ATTEMPTS = 3;
  * little time; a person has to read what the wallet shows first.
  */
 const VALID_SECS = { silent: 60, asks: 180 };
-
-/**
- * Most seconds this computer's clock may be behind the network's and still be
- * made up for: a wrong time zone, not a wrong year. It is the RPC that says
- * what time it is, and a transaction must not stay valid for as long as it likes.
- */
-const MAX_BEHIND_SECS = 86_400;
 
 /**
  * The most a transaction may cost, in stroops (20 XLM). The simulation says
@@ -180,9 +173,9 @@ async function send<R, T>(
     const reason = refusal(sent.reply);
     if (reason.endsWith("tx_too_late")) {
       // Either it took too long to sign, or the clock here is behind the network's: then use that one.
-      const skew = Math.ceil(Number(sent.reply.latestLedgerCloseTime) - Date.now() / 1000);
-      if (last || skew <= behind) throw late();
-      if (skew > MAX_BEHIND_SECS) throw new OrbitError(name, "ClockWrong", "this computer's clock is more than a day behind the network's");
+      if (last) throw late();
+      const skew = behindBy(name, sent.reply);
+      if (skew <= behind) throw late();
       behind = skew;
     } else if (reason.endsWith("tx_bad_seq") && !last) {
       await pause(2_500 * attempt);

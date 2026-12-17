@@ -31,6 +31,8 @@ const TEXT: Record<string, string> = {
   "payment:Unfunded": "This address has no XLM yet.",
   "payment:TxExpired": "It did not reach the network in time, so nothing was spent. Try again.",
   "payment:StaleAccount": "Another transaction from your address went first. Try again.",
+  "payment:NotSigned": "The wallet did not return the swap it was given, so nothing was spent. Try again.",
+  "wallet:OtherTransaction": "The wallet returned a different transaction from the one it was given, so nothing was sent.",
   "wallet:WrongSignature": "The wallet signed with another account or for another network. Check both in the wallet and try again.",
 };
 
@@ -66,6 +68,9 @@ export function errorText(e: unknown, sending = false): string {
   // An error that the RPC itself answers with is a plain object.
   const said = typeof e === "string" ? e : (e as { message?: unknown } | undefined)?.message;
   const text = typeof said === "string" && said ? said : "Something went wrong, and no reason was given.";
+  // Its answer is a page of JSON.
+  if (/^friendbot 429/.test(text)) return "The friendbot, which gives free test XLM, takes no more requests for now. Try again in a few minutes.";
+  if (/^friendbot \d/.test(text)) return "The friendbot, which gives free test XLM, refused. Try again in a moment.";
   if (NO_ANSWER.test(text)) {
     return sending ? "The Stellar RPC did not answer, so this did not go through. Try again." : "The Stellar RPC did not answer. Check your connection; the page keeps trying.";
   }

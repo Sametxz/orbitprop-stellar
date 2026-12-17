@@ -50,28 +50,50 @@ export function guestWallet(
 
 const sessionKey = (network: Network, scope: string) => `orbit:session:${network.name}:${scope}`;
 
+/** Where a key waits that is ready, and that the chain has not named yet. */
+const nextKey = (network: Network, scope: string) => `${sessionKey(network, scope)}:next`;
+
 /**
- * Make a key for one-click trading and keep it in the browser. The owner
+ * Get a key for one-click trading ready, and keep it in the browser. The owner
  * delegates it, per account and for a while, to place and cancel orders
- * (`Venue.setDelegate`); it can never move money. Each call makes a new key
- * and drops the one before, so a copy of an old key is never let in again.
- * Funded by the friendbot, so only for networks that have one (local, testnet).
+ * (`Venue.setDelegate`); it can never move money. One that was never let in,
+ * as the owner declined or the wallet's window was blocked, is taken again.
+ * One that was is not, so a copy of an old key is worth nothing. `made`: the
+ * friendbot had to fund it first, which takes longer than a browser lets a
+ * click open a wallet's window. Only for networks that have one (local, testnet).
  */
 export async function newSession(
   network: Network,
   store: KeyStore,
   scope: string,
   exists?: (address: string) => Promise<boolean>,
-): Promise<Signer> {
+): Promise<{ signer: Signer; made: boolean }> {
+  const ready = keptAt(network, store, nextKey(network, scope));
+  if (ready) return { signer: ready, made: false };
   const kp = Keypair.random();
   await ensureFunded(network, kp.publicKey(), exists);
-  store.setItem(sessionKey(network, scope), kp.secret());
-  return keypairSigner(kp, network.networkPassphrase);
+  store.setItem(nextKey(network, scope), kp.secret());
+  return { signer: keypairSigner(kp, network.networkPassphrase), made: true };
 }
 
-/** The one-click key this browser keeps for `scope`, if it has one. Only the chain says whether it may still trade. */
-export function savedSession(network: Network, store: KeyStore, scope: string): Signer | undefined {
-  const saved = store.getItem(sessionKey(network, scope));
+/** This browser's one-click key for `scope`, if it is the one the chain names now (`delegate`). */
+export function savedSession(network: Network, store: KeyStore, scope: string, delegate: string | undefined): Signer | undefined {
+  if (!delegate) return undefined;
+  const next = nextKey(network, scope);
+  if (keptAt(network, store, next)?.address === delegate) {
+    // It has been let in: the next time another one is made.
+    store.setItem(sessionKey(network, scope), store.getItem(next)!);
+    store.removeItem(next);
+  }
+  const kept = keptAt(network, store, sessionKey(network, scope));
+  return kept?.address === delegate ? kept : undefined;
+}
+
+/** A key of this browser was let in for `scope` once, and one-click trading was not turned off since. If the chain names no key now, it ran out. */
+export const hadSession = (network: Network, store: KeyStore, scope: string): boolean => store.getItem(sessionKey(network, scope)) !== null;
+
+function keptAt(network: Network, store: KeyStore, key: string): Signer | undefined {
+  const saved = store.getItem(key);
   if (!saved) return undefined;
   try {
     return keypairSigner(Keypair.fromSecret(saved), network.networkPassphrase);
@@ -80,7 +102,8 @@ export function savedSession(network: Network, store: KeyStore, scope: string): 
   }
 }
 
-/** Forget the one-click key of `scope`. */
+/** Forget the one-click key of `scope`, and one that was never let in. */
 export function dropSession(network: Network, store: KeyStore, scope: string): void {
   store.removeItem(sessionKey(network, scope));
+  store.removeItem(nextKey(network, scope));
 }

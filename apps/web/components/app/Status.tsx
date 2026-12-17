@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { LINGER_MS, isFor, isOver, queueOf, refusalOf, secondsLeft, type Ask, type Flow } from "@/lib/flow";
 import { clock } from "@/lib/format";
+import { stopWaiting } from "@/lib/wallets";
 import { useSession } from "./Session";
 import { TxLink } from "./ui";
 import type { Account } from "./useAccount";
@@ -42,7 +43,17 @@ export function Button({ off, onClick, ...rest }: ComponentProps<"button"> & { o
 /** How a request stands: on its way, waiting for which price and how long, or what came of it. */
 export function Standing({ f, a }: { f: Flow; a: Account }) {
   const now = useClock(a, f.phase === "waiting");
-  if (f.phase === "submitting") return <>{a.asks(f.ask.kind) && !f.hash ? "Confirm it in your wallet…" : "Submitting…"}</>;
+  if (f.phase === "submitting") {
+    if (!f.asked) return <>{a.asks(f.ask.kind) && !f.hash ? "Preparing it…" : "Submitting…"}</>;
+    return (
+      <>
+        Confirm it in your wallet…{" "}
+        <button type="button" className="link inline" onClick={stopWaiting}>
+          Stop waiting
+        </button>
+      </>
+    );
+  }
   if (f.phase === "unknown") return <>Sent, but not confirmed yet. It may still land, so nothing else can be sent meanwhile.</>;
   if (f.phase === "resting") return <>Placed. It waits for its price.</>;
   if (f.phase !== "waiting" || !a.setup) return <>{outcome(f, a.setup?.decimals ?? 14)}</>;

@@ -9,6 +9,7 @@ import {
   checkedSigner,
   dropSession,
   freshness,
+  hadSession,
   newSession,
   rpcServer,
   reflectorAdapters,
@@ -16,6 +17,7 @@ import {
   type AccountState,
   type Freshness,
   type Signer,
+  type Signing,
 } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { secondsLeft, type Ask, type Flow } from "@/lib/flow";
@@ -58,6 +60,8 @@ export interface Account {
   trader?: Venue;
   program: PropChallenge;
   oneClick: boolean;
+  /** One-click trading was on in this browser, and ran out. */
+  lapsed: boolean;
   /** Orders are signed in the wallet's own window, which a browser opens once per click. */
   separate: boolean;
   history: HistoryReading;
@@ -95,9 +99,12 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
   const [loadError, setLoadError] = useState<string>();
   /** This browser's one-click key for the account. */
   const [session, setSession] = useState<Signer>();
+  const [lapsed, setLapsed] = useState(false);
 
-  const onSigned = useRef<(hash: string) => void>(() => undefined);
-  const signer = useMemo(() => owner && checkedSigner(owner, network.networkPassphrase, (hash) => onSigned.current(hash)), [owner, network]);
+  const signing = useRef<{ asked: () => void; signed: (hash: string) => void }>(undefined);
+  /** How a signer's work is told: only a wallet asks its reader. */
+  const tell = useCallback((by: Signer): Signing => ({ asks: () => !by.silent && signing.current?.asked(), signed: (hash) => signing.current?.signed(hash) }), []);
+  const signer = useMemo(() => owner && checkedSigner(owner, network.networkPassphrase, tell(owner)), [owner, network, tell]);
   const program = useMemo(() => new PropChallenge(network, contracts.prop_challenge.id, signer), [network, contracts, signer]);
   const mine = !!owner && live?.challenge.trader === owner.address;
   const account = live?.challenge.account;
@@ -126,8 +133,8 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
   // ---------- acting ----------
   // Whatever may have added a fill, and whatever wrote one on chain, has the history read again.
   const history = useHistory(account, live ? `${mark(live.view.state)}|${mark(live.stored)}` : "");
-  const { list: flows, send, signed, locked } = useFlows({ account, state: live?.view.state, setup, history, refresh, mine });
-  onSigned.current = signed;
+  const { list: flows, send, asked, signed, locked } = useFlows({ account, state: live?.view.state, setup, history, refresh, mine });
+  signing.current = { asked, signed };
   const act = useCallback(
     (title: string, f: () => Promise<string>) => send({ kind: "call", key: title }, title, async () => ({ text: await f() })),
     [send],
@@ -173,17 +180,20 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
   const delegate = live?.delegate?.key;
   // The one-click key this browser holds for the account; another tab may have made it.
   useEffect(() => {
-    setSession(mine && scope ? savedSession(network, localStorage, scope) : undefined);
+    const at = mine ? scope : undefined;
+    setSession(at ? savedSession(network, localStorage, at, delegate) : undefined);
+    setLapsed(!!at && !delegate && hadSession(network, localStorage, at));
   }, [network, scope, mine, delegate]);
 
   const oneClick = mine && !!session && delegate === session.address;
   const trader = useMemo(() => {
     if (!mine) return undefined;
-    const by = oneClick && session ? checkedSigner(session, network.networkPassphrase, (hash) => onSigned.current(hash)) : signer;
+    const by = oneClick && session ? checkedSigner(session, network.networkPassphrase, tell(session)) : signer;
     return new Venue(network, contracts.venue.id, by);
-  }, [mine, oneClick, session, signer, network, contracts]);
+  }, [mine, oneClick, session, signer, network, contracts, tell]);
 
-  const separate = !!connection?.wallet.popup && !oneClick;
+  const popup = !!connection?.wallet.popup;
+  const separate = popup && !oneClick;
   // The one-click key signs orders, and everything else stays with the wallet.
   const asks = useCallback((kind: Ask["kind"]) => !!owner && !owner.silent && (kind === "call" || !oneClick), [owner, oneClick]);
 
@@ -195,16 +205,18 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
           await venue.revokeDelegate(account!);
           dropSession(network, localStorage, scope!);
           setSession(undefined);
+          setLapsed(false);
           return "One-click trading is off.";
         }
-        const key = await newSession(network, localStorage, scope!);
+        const { signer: key, made } = await newSession(network, localStorage, scope!);
+        // A browser opens a wallet's window only for a fresh click, and the friendbot took longer than that.
+        if (made && popup) return "Its key is ready, but not in use yet. Press the button once more to sign for it.";
         // It counts once the chain names it, also when that turns out only later.
-        setSession(key);
         const { sequence } = await rpcServer(network).getLatestLedger();
         await venue.setDelegate(account!, key.address, sequence + SESSION_LEDGERS);
         return "One-click trading is on for about a day. A key kept in this browser now signs orders on this account.";
       }),
-    [act, network, contracts, signer, account, scope],
+    [act, network, contracts, signer, account, scope, popup],
   );
 
   const giveAccess = useCallback(
@@ -274,7 +286,7 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
     [act, advance, signer, owner],
   );
 
-  return { id: challengeId, setup, live, pulse, fresh, mine, trader, program, oneClick, separate, history, flows, send, now, quiet, helps: !!helper, locked, asks, loadError, act, setOneClick, giveAccess, removeAccess, catchUp };
+  return { id: challengeId, setup, live, pulse, fresh, mine, trader, program, oneClick, lapsed, separate, history, flows, send, now, quiet, helps: !!helper, locked, asks, loadError, act, setOneClick, giveAccess, removeAccess, catchUp };
 }
 
 /** Changes with every fill, entry and cancel of an account. */
