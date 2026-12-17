@@ -71,15 +71,28 @@ export function useTerm(): Term {
   return t;
 }
 
-/** The terminal of a challenge; without `base` while its account is being read. */
-export function useTerminal(id: bigint, product: Product, start?: Start): { name: string; a: Account; base?: Base } {
+export interface Opened {
+  id: bigint;
+  product: Product;
+  a: Account;
+  /** Missing while its account is being read. */
+  base?: Base;
+}
+
+/** The terminal of a challenge. */
+export function useTerminal(id: bigint, product: Product, start?: Start): Opened {
   const alerts = useAlerts();
   const a = useAccount(id, start, alerts.on);
+  useNotices(a, alerts.on);
+  const prices = usePrices(a.setup, a.pulse?.newest);
+  return { id, product, a, base: useBase({ id, product, a, prices, alerts }) };
+}
+
+/** What follows from the account, its prices and what the reader picks and types. */
+export function useBase({ id, product, a, prices, alerts }: Pick<Base, "id" | "product" | "a" | "prices" | "alerts">): Base | undefined {
   const { deployment } = useSession();
   const { live, setup } = a;
   const { h } = a.history;
-  useNotices(a, alerts.on);
-  const prices = usePrices(setup, a.pulse?.newest);
 
   const [market, setMarket] = useState(0);
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -130,11 +143,10 @@ export function useTerminal(id: bigint, product: Product, start?: Start): { name
   );
   const fills = useMemo(() => fillsOf(h, market), [h, market]);
 
-  const name = displayName(product.name);
-  if (!live || !setup || !s) return { name, a };
-  const base: Base = {
+  if (!live || !setup || !s) return undefined;
+  return {
     id,
-    name,
+    name: displayName(product.name),
     product,
     asset: assetName(deployment),
     a,
@@ -156,5 +168,4 @@ export function useTerminal(id: bigint, product: Product, start?: Start): { name
     fills,
     alerts,
   };
-  return { name, a, base };
 }

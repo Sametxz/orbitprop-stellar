@@ -1,11 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { SessionProvider, WalletButton } from "@/components/app/Session";
-import { SiteFooter } from "@/components/SiteFooter";
-import { SiteNav } from "@/components/SiteNav";
+import { SessionProvider } from "@/components/app/Session";
 import { liveConfig } from "@/lib/config";
 import { fonts } from "@/lib/fonts";
 import { SITE } from "@/lib/origin";
-import { contractList } from "@/lib/site";
 import "../base.css";
 import "./app.css";
 
@@ -20,23 +17,15 @@ export const viewport: Viewport = { themeColor: "#24424a" };
 // deployment needs no rebuild.
 export const dynamic = "force-dynamic";
 
+/** The site's pages and the terminal have a frame each, and share the wallet: going from one to the other loads no new document. */
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { network, deployment } = await liveConfig();
   return (
     <html lang="en" className={fonts}>
       <body className="on-dark">
-        <a className="skip" href="#main">
-          Skip to content
-        </a>
         <SessionProvider network={network} deployment={deployment}>
-          <SiteNav>
-            <WalletButton />
-          </SiteNav>
-          <main id="main" tabIndex={-1}>
-            {children}
-          </main>
+          {children}
         </SessionProvider>
-        <SiteFooter network={network.name} contracts={contractList(network, deployment)} />
       </body>
     </html>
   );

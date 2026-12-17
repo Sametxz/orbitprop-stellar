@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Desk } from "@/components/app/Desk";
+import { Terminal } from "@/components/terminal/Terminal";
 import { displayName } from "@/lib/catalog";
 import { readChallenge, readStart } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
@@ -23,5 +23,5 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 export default async function AccountPage(props: Props) {
   const found = await challengeOf(props);
   if (!found) notFound();
-  return <Desk id={found.challenge.id} product={found.product} start={found.start} />;
+  return <Terminal id={found.challenge.id} product={found.product} start={found.start} />;
 }
