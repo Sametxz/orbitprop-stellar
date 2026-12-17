@@ -1,0 +1,103 @@
+"use client";
+
+import { useState } from "react";
+import { Side, Status, U64_MAX, type AccountState, type Brackets, type OrderData } from "@orbitprop/sdk";
+import type { Account, AccountLive, AccountSetup } from "@/components/app/useAccount";
+import type { Sent } from "@/components/app/useFlows";
+import { bracketsOf } from "@/lib/exits";
+import { entryOf } from "@/lib/flow";
+import { assetLabel, clock } from "@/lib/format";
+
+type Position = AccountState["positions"][number];
+
+/** What its owner can do with positions and waiting orders. Each is one transaction that is followed until its outcome is known. */
+export interface Acts {
+  /** "BTC long" */
+  titleOf: (p: { market: number; side: Side }) => string;
+  /** At the next price. */
+  close: (p: Position) => Promise<Sent>;
+  isClosing: (p: Position) => boolean;
+  /** Close every position, one after the other; `left` are still to be sent. */
+  closeAll: () => Promise<void>;
+  /** How many that would be. */
+  open: number;
+  cancel: (o: OrderData) => Promise<Sent>;
+  isEnding: (o: OrderData) => boolean;
+  /** Cancel every order that waits to open a position. */
+  cancelAll: () => Promise<void>;
+  entries: number;
+  /** Transactions that a "close all" or "cancel all" under way still has to send. */
+  left: { closing: number; cancelling: number };
+  /** Give a position, or the entry that will open it, its stop loss and take profit; the ones before go. */
+  setExits: (id: number, title: string, exits: Brackets) => Promise<Sent>;
+  removeExits: (p: Position) => Promise<Sent>;
+}
+
+export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; live: AccountLive }): Acts {
+  const [left, setLeft] = useState({ closing: 0, cancelling: 0 });
+  const { state } = live.view;
+  const account = live.challenge.account;
+  const titleOf: Acts["titleOf"] = (p) => `${assetLabel(setup.info.markets[p.market]!.asset)} ${p.side === Side.Long ? "long" : "short"}`;
+  const isClosing = (p: Position) => state.orders.some((o) => o.req.tag === "Close" && o.req.values[0] === p.id);
+  const isEnding = (o: OrderData) => o.cancel_from !== U64_MAX;
+
+  const close = (p: Position) =>
+    a.send({ kind: "close", position: p.id }, `Close ${titleOf(p)}`, async () => {
+      const r = await a.trader!.closeMarket(account, p.id);
+      return { order: r.order, from: r.activeFrom };
+    });
+
+  const held = (id: number) => {
+    const p = state.positions.find((x) => x.id === id);
+    return p ? titleOf(p) : `order #${id}`;
+  };
+  const nameOf = ({ req }: OrderData) => {
+    if (req.tag === "Close") return `the close of ${held(req.values[0])}`;
+    if (req.tag === "Brackets") return `the exits of ${held(req.values[0].position)}`;
+    return titleOf(req.values[0]);
+  };
+  const cancel = (o: OrderData) =>
+    a.send({ kind: "cancel", order: o.id }, `Cancel ${nameOf(o)}`, async () => {
+      await a.trader!.cancel(account, o.id);
+      return {};
+    });
+
+  /** One transaction per item. One that is gone by now is no reason to keep the others; a refusal or an unknown outcome is. */
+  const each = async <T,>(key: "closing" | "cancelling", items: T[], act: (item: T) => Promise<Sent>) => {
+    for (const [i, item] of items.entries()) {
+      setLeft((l) => ({ ...l, [key]: items.length - i }));
+      const sent = await act(item);
+      if (sent === "refused" || sent === "unknown") break;
+    }
+    setLeft((l) => ({ ...l, [key]: 0 }));
+  };
+  const active = state.status === Status.Active;
+  const open = active ? state.positions.filter((p) => !isClosing(p)) : [];
+  const entries = active ? state.orders.filter((o) => entryOf(o.req) && o.req.tag !== "Open" && !o.triggered && !isEnding(o)) : [];
+
+  const setExits: Acts["setExits"] = (id, title, exits) =>
+    a.send({ kind: "exits", position: id }, title, async () => {
+      const r = await a.trader!.setBrackets(account, id, exits);
+      return { order: r.order, from: r.activeFrom, queued: r.queued, text: `Set, from the ${clock(r.activeFrom)} price on.` };
+    });
+  const removeExits: Acts["removeExits"] = (p) =>
+    a.send({ kind: "exits", position: p.id }, `Exits of ${titleOf(p)}`, async () => {
+      const queued = await a.trader!.cancel(account, bracketsOf(state.orders, p.id)!.id);
+      return { text: queued ? "They go once the account has caught up." : "Removed, from the next price on." };
+    });
+
+  return {
+    titleOf,
+    close,
+    isClosing,
+    closeAll: () => each("closing", open, close),
+    open: open.length,
+    cancel,
+    isEnding,
+    cancelAll: () => each("cancelling", entries, cancel),
+    entries: entries.length,
+    left,
+    setExits,
+    removeExits,
+  };
+}

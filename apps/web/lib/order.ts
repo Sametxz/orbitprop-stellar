@@ -49,13 +49,16 @@ export function checkExits(side: Side, sl: Read, tp: Read, at: bigint | undefine
 export interface Draft {
   side: Side;
   kind: Kind;
+  /** In USD; not looked at while there is a `risk`. */
   size: string;
+  /** Lose no more than this at the stop loss, in percent of the starting balance: the size follows from it. Empty when a size is typed. */
+  risk: string;
   trigger: string;
   stopLoss: string;
   takeProfit: string;
 }
 
-export const EMPTY: Draft = { side: Side.Long, kind: "market", size: "", trigger: "", stopLoss: "", takeProfit: "" };
+export const EMPTY: Draft = { side: Side.Long, kind: "market", size: "", risk: "", trigger: "", stopLoss: "", takeProfit: "" };
 
 export interface Market {
   decimals: number;
@@ -167,6 +170,31 @@ export function sizeFor(risk: bigint, at: bigint, stopLoss: bigint, feePpm: numb
   if (risk <= 0n || at <= 0n || move === 0n) return undefined;
   const size = (risk * at * 1_000_000n) / (move * 1_000_000n + 2n * BigInt(feePpm) * at);
   return size > 0n ? size : undefined;
+}
+
+/** A risk as it is typed, in percent with at most two decimals, of `start`. */
+export function readRisk(text: string, start: bigint): Read {
+  const { value, problem } = readNumber(text, 2);
+  if (value === undefined) return { problem: problem && "Enter a percentage, with at most two decimals." };
+  return value > 100_00n ? { problem: "That is more than the whole account." } : { value: (start * value) / 100_00n };
+}
+
+/**
+ * The size of a draft as its field shows it. With a risk it is the size that
+ * loses it at the stop loss, in whole USD, and no more than `most` fits:
+ * `less` says that it was cut to that. It is empty until there is a stop loss.
+ */
+export function sizeOf(d: Draft, m: { at?: bigint; decimals: number; feePpm: number; start: bigint; most: bigint }): { size: string; less: boolean; problem?: string } {
+  if (!d.risk) return { size: d.size, less: false };
+  const risk = readRisk(d.risk, m.start);
+  if (risk.value === undefined) return { size: "", less: false, problem: risk.problem };
+  const stop = readNumber(d.stopLoss, m.decimals).value;
+  if (stop === undefined || m.at === undefined) return { size: "", less: false };
+  // On the wrong side of the price there is no loss to count with.
+  if (d.side === Side.Long ? stop >= m.at : stop <= m.at) return { size: "", less: false };
+  const size = sizeFor(risk.value, m.at, stop, m.feePpm) ?? 0n;
+  const less = size > m.most;
+  return { size: tokens(less ? m.most : size, 0).replaceAll(",", ""), less };
 }
 
 const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) + 999_999n) / 1_000_000n;

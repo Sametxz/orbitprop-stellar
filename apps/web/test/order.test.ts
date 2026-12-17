@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Side, U64_MAX, type AccountInfo, type AccountState } from "@orbitprop/sdk";
-import { checkExits, checkOrder, floorPrice, readNumber, roomFor, sizeFor, type Draft, type Market } from "../lib/order.ts";
+import { checkExits, checkOrder, floorPrice, readNumber, readRisk, roomFor, sizeFor, sizeOf, type Draft, type Market } from "../lib/order.ts";
 
 const T = 10_000_000n; // one token
 const P = 10n ** 14n; // price 1
-const draft: Draft = { side: Side.Long, kind: "market", size: "1000", trigger: "", stopLoss: "", takeProfit: "" };
+const draft: Draft = { side: Side.Long, kind: "market", size: "1000", risk: "", trigger: "", stopLoss: "", takeProfit: "" };
 const btc: Market = { decimals: 14, leverage: 5, feePpm: 450, last: 103_000n * P, free: 10_000n * T };
 const check = (d: Partial<Draft>, m: Partial<Market> = {}) => checkOrder({ ...draft, ...d }, { ...btc, ...m });
 
@@ -124,4 +124,22 @@ test("a size chosen by its risk loses that much at the stop loss, fees in", () =
   }
   assert.equal(sizeFor(T, P, P, 450), undefined, "no distance, no size");
   assert.equal(sizeFor(0n, P, 2n * P, 450), undefined);
+});
+
+test("a risk chooses the size, and the margin limits it", () => {
+  const start = 10_000n * T;
+  const size = (d: Partial<Draft>, most = 50_000n * T) => sizeOf({ ...draft, risk: "0.5", stopLoss: "101970", ...d }, { at: btc.last, decimals: 14, feePpm: 450, start, most });
+  assert.deepEqual(size({ risk: "" }), { size: "1000", less: false }, "a typed size stays");
+  // 1 % to the stop loss and 0.09 % of fees: 50 are lost by 4,587.
+  assert.deepEqual(size({}), { size: "4587", less: false });
+  const c = check({ size: size({}).size, stopLoss: "101970" });
+  const lost = c.risk! + 2n * c.fee;
+  assert.ok(lost <= 50n * T && lost > 49n * T, `loses ${lost}`);
+  assert.deepEqual(size({}, 2_000n * T), { size: "2000", less: true });
+  assert.deepEqual(size({ stopLoss: "" }), { size: "", less: false }, "until there is a stop loss");
+  assert.deepEqual(size({ stopLoss: "104000" }), { size: "", less: false }, "or on its wrong side");
+  assert.match(size({ risk: "0.555" }).problem!, /two decimals/);
+  assert.equal(readRisk("1.25", start).value, 125n * T);
+  assert.ok(readRisk("101", start).problem);
+  assert.deepEqual(readRisk("", start), { problem: undefined });
 });
