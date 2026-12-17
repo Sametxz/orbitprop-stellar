@@ -362,8 +362,10 @@ async function journey() {
       await page.getByText("paid so far").waitFor();
       while ((await program.challenge(id)).paid === 0n) await sleep(1_000);
       assert.equal((await program.challenge(id)).paid, 8n * 10_000_000n, "the maximum reward is paid");
-      await page.goto(`${SITE}/certificate/${id}`);
+      const { prop_challenge, venue: other } = deployment.contracts;
+      await page.goto(`${SITE}/certificate/${id}?on=${prop_challenge.id}`);
       await page.getByRole("heading", { name: "Funded." }).waitFor();
+      assert.equal((await page.goto(`${SITE}/certificate/${id}?on=${other.id}`))?.status(), 404, "a certificate of another contract is not this one");
       log("the payout is claimed, and the certificate shows it");
     }
 

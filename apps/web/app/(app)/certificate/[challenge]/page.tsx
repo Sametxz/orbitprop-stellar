@@ -13,27 +13,31 @@ import { STAGES } from "@/lib/standing";
 
 const DEMO = "Demo plan: its prices were public in advance.";
 
-type Props = { params: Promise<{ challenge: string }> };
+type Props = { params: Promise<{ challenge: string }>; searchParams: Promise<{ on?: string | string[] }> };
 
-/** A challenge that passed both phases; certificates exist for no other. */
-const fundedChallenge = cache(async (id: string) => {
+/**
+ * A challenge that passed both phases; certificates exist for no other. A shared link says `on` which contract,
+ * and one to a contract that was replaced since must not show whoever has the same number now.
+ */
+const fundedChallenge = cache(async (id: string, on?: string | string[]) => {
   if (!/^\d{1,18}$/.test(id)) return undefined;
   const { network, deployment } = await liveConfig();
+  if (on !== undefined && on !== deployment.contracts.prop_challenge.id) return undefined;
   const found = await readChallenge(network, deployment, BigInt(id));
   if (!found || found.challenge.funded_at === 0n) return undefined;
   return { ...found, network, deployment, demo: found.product.oracle === deployment.contracts.demo_oracle?.id };
 });
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const f = await fundedChallenge((await params).challenge);
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
+  const f = await fundedChallenge((await params).challenge, (await searchParams).on);
   if (!f) return { title: "Certificate not found" };
   const name = displayName(f.product.name);
   const paid = f.challenge.paid > 0n ? ` ${tokens(f.challenge.paid)} ${assetName(f.deployment)} paid by contract.` : "";
   return { title: `Funded on ${name}`, description: `Passed both phases of the OrbitProp ${name} challenge on ${day(f.challenge.funded_at)}.${paid}${f.demo ? ` ${DEMO}` : ""}` };
 }
 
-export default async function CertificatePage({ params }: Props) {
-  const f = await fundedChallenge((await params).challenge);
+export default async function CertificatePage({ params, searchParams }: Props) {
+  const f = await fundedChallenge((await params).challenge, (await searchParams).on);
   if (!f) notFound();
   const { challenge: c, product, network, deployment, demo } = f;
   const name = displayName(product.name);
@@ -85,7 +89,7 @@ export default async function CertificatePage({ params }: Props) {
           </div>
         </dl>
         <div className="row">
-          <Share title={`Funded on the OrbitProp ${name} challenge`} />
+          <Share title={`Funded on the OrbitProp ${name} challenge`} on={contract} />
           {challengeAccounts(c).map((p) => (
             <Link key={p.stage} className="link" href={`/verify?account=${p.account}`}>
               Verify {p.stage === Stage.Funded ? "the funded account" : STAGES[p.stage].toLowerCase()}
