@@ -123,6 +123,13 @@ One `pnpm demo` run (17 Dec 2026):
 - limit order, then its cancel: [`7c1e3287b0…`](https://stellar.expert/explorer/testnet/tx/7c1e3287b06efc2684b90bdac8e8ecd17f50fdac7dea35496e02aaa6e3b3050e), [`d30da14ffd…`](https://stellar.expert/explorer/testnet/tx/d30da14ffd3d6230fe3cf48a244e2d0576d4045b423ecc523bd202b5aadb9362)
 - close: [`3631fb341e…`](https://stellar.expert/explorer/testnet/tx/3631fb341ed004c31d801fa15c7625ff51621806e21d46860426f4887c95083a), filled by the keeper: [`63fce3d633…`](https://stellar.expert/explorer/testnet/tx/63fce3d633323ed74923524f26302ecc713bcd0ce6ffad3007e8425ab2a6ed1a)
 
+With `--10k` it also trades a 10K plan on real prices. On 17 Dec 2026 a
+market order placed at 12:30:44 UTC ([`f9b313b81a…`](https://stellar.expert/explorer/testnet/tx/f9b313b81a39540c75b739c357096b6b85fcb543904492737a2408b9fbe85dc6)) got
+the BTC price of 12:35, which was final at 12:41:00; the keeper wrote the
+fill at 12:41:09 ([`3f014c12b8…`](https://stellar.expert/explorer/testnet/tx/3f014c12b8ec0f9c8f1fd94d5aa2ca61d9f233e3fac759183ea9c6e20c42a0cb)). The close took as long
+([`31d17d2770…`](https://stellar.expert/explorer/testnet/tx/31d17d27709f4dad9a0cdd53958bde622a974fdc8fdb33bb2f81cd185de30210), [`c0fbbaea6f…`](https://stellar.expert/explorer/testnet/tx/c0fbbaea6facbd073e1145ce56c39f4f3b1b40f334dea6c78e5ba6d8e72d617e)).
+Both prices are the ones in Reflector's contract, to the last digit.
+
 `pnpm proofs` (17 Dec 2026) tries what should not work, with fresh keys,
 and puts each refusal on chain as a failed transaction; `/verify` lists them
 and re-checks their status:
