@@ -15,7 +15,10 @@ extern crate std;
 use super::test::*;
 use super::*;
 use soroban_sdk::{
-    testutils::{Address as _, MockAuth, MockAuthInvoke},
+    testutils::{
+        cost_estimate::{InvocationResourceLimits, NetworkInvocationResourceLimits},
+        Address as _, MockAuth, MockAuthInvoke,
+    },
     token::{StellarAssetClient, TokenClient},
     Bytes, IntoVal, Val,
 };
@@ -513,6 +516,13 @@ fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
     let btc = walk(&mut rng, 200);
     let s = Setup::with_ticks_of(TICK, &btc);
     let env = &s.env;
+    // The test host keeps a record of its own of each call, under a limit of
+    // the same size, which a full batch can pass: it gets more room. What the
+    // calls themselves use is measured with the release WASM, in the venue's
+    // tests.
+    let mut limits = InvocationResourceLimits::mainnet();
+    limits.mem_bytes *= 4;
+    env.cost_estimate().enforce_resource_limits(limits);
     let (c, v) = (s.client(), s.venue());
     let token = TokenClient::new(env, &s.token);
     let mint = StellarAssetClient::new(env, &s.token);
@@ -796,10 +806,13 @@ fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
 
 #[test]
 fn hostile_worlds_keep_the_books_and_the_outcomes() {
-    let games = std::env::var("ORBIT_GAMES")
-        .ok()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(16u64);
+    let number = |name| std::env::var(name).ok().and_then(|n| n.parse().ok());
+    let games = number("ORBIT_GAMES").unwrap_or(16u64);
+    // One game alone, to see how it failed.
+    if let Some(seed) = number("ORBIT_GAME") {
+        std::println!("{:?}", play(seed, 200));
+        return;
+    }
     let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
     for seed in 1..=games {
         let got = std::panic::catch_unwind(|| play(seed, 200));
