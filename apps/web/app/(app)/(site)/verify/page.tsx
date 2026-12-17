@@ -3,10 +3,12 @@ import { loadProofs } from "@orbitprop/sdk/node";
 import { Verify } from "@/components/Verify";
 import { Head } from "@/components/app/ui";
 import { liveConfig } from "@/lib/config";
+import { shared } from "@/lib/share";
 
 export const metadata: Metadata = {
   title: "Verify",
   description: "Replay any account and compare the contracts’ code with its recorded hashes, in your browser.",
+  ...shared("verify", "OrbitProp. Check us: replay any account in your browser."),
 };
 
 export default async function VerifyPage() {

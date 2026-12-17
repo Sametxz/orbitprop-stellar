@@ -8,6 +8,7 @@ const PAGES = [
   ["/plans", "Plans"],
   ["/how-it-works", "How it works"],
   ["/transparency", "Transparency"],
+  ["/verify", "Verify"],
   ["/faq", "FAQ"],
   ["/dashboard", "Dashboard"],
 ] as const;
@@ -20,6 +21,15 @@ export function SiteNav({ children }: { children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const path = usePathname();
+  // The landing page has no wallet, but can tell that this browser has used one.
+  const [known, setKnown] = useState(false);
+  useEffect(() => {
+    try {
+      setKnown(Object.keys(localStorage).some((k) => k.startsWith("orbit:wallet:")));
+    } catch {
+      // Storage is forbidden: as if there was no wallet.
+    }
+  }, []);
   // Links from the landing page load a new document anyway.
   const A = children ? Link : "a";
   useEffect(() => {
@@ -49,8 +59,8 @@ export function SiteNav({ children }: { children?: ReactNode }) {
           ))}
         </nav>
         {children ?? (
-          <a className="btn ink connect" href="/dashboard?connect">
-            Connect wallet
+          <a className="btn ink connect" href={known ? "/dashboard" : "/dashboard?connect"}>
+            {known ? "Your challenges" : "Connect wallet"}
           </a>
         )}
       </div>

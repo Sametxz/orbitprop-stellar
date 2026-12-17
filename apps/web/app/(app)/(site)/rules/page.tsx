@@ -2,15 +2,28 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Head } from "@/components/app/ui";
 import { Doc, Part } from "@/components/app/Doc";
-import { assetName, claimGap, fillRange, leverageGroups, percent } from "@/lib/catalog";
+import { assetName, claimGap, fillRange, leverageGroups, percent, type Plan } from "@/lib/catalog";
 import { readPlans } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { duration, tokens } from "@/lib/format";
+import { shared } from "@/lib/share";
 
 export const metadata: Metadata = {
   title: "Rules",
   description: "Every rule of a challenge with worked examples, read from the contract that enforces them.",
+  ...shared("rules", "OrbitProp. Every rule, as the contract enforces it."),
 };
+
+const BY_PLAN: [string, (p: Plan) => string][] = [
+  ["Fee", (p) => tokens(p.product.fee)],
+  ["Phase 1", (p) => `+${percent(p.product.rules.p1_bps)}`],
+  ["Phase 2", (p) => `+${percent(p.product.rules.p2_bps)}`],
+  ["Daily loss", (p) => percent(p.product.limits.daily_bps)],
+  ["Max loss", (p) => percent(p.product.limits.trail_bps)],
+  ["Maximum reward", (p) => tokens(p.cap)],
+  ["Between payouts", (p) => claimGap(p.product)],
+  ["Ends unused after", (p) => duration(p.product.limits.idle_secs)],
+];
 
 export default async function RulesPage() {
   const { network, deployment } = await liveConfig();
@@ -148,55 +161,30 @@ export default async function RulesPage() {
         <div className="wrap">
           <h2>By plan, as stored in the contract.</h2>
           <div className="scroll">
-            <table className="list">
+            <table className="list turned">
               <thead>
                 <tr>
-                  <th scope="col">Plan</th>
-                  <th scope="col" className="num">
-                    Fee
+                  <th scope="col">
+                    <span className="sr">Rule</span>
                   </th>
-                  <th scope="col" className="num">
-                    Phase 1
-                  </th>
-                  <th scope="col" className="num">
-                    Phase 2
-                  </th>
-                  <th scope="col" className="num">
-                    Daily loss
-                  </th>
-                  <th scope="col" className="num">
-                    Max loss
-                  </th>
-                  <th scope="col" className="num">
-                    Maximum reward
-                  </th>
-                  <th scope="col" className="num">
-                    Between payouts
-                  </th>
-                  <th scope="col" className="num">
-                    Ends unused after
-                  </th>
+                  {plans.map((p) => (
+                    <th key={p.id} scope="col" className="num">
+                      {p.name}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {plans.map((p) => {
-                  const { limits, rules, fee: price } = p.product;
-                  return (
-                    <tr key={p.id}>
-                      <th scope="row">
-                        <b>{p.name}</b>
-                      </th>
-                      <td className="num">{tokens(price)}</td>
-                      <td className="num">+{percent(rules.p1_bps)}</td>
-                      <td className="num">+{percent(rules.p2_bps)}</td>
-                      <td className="num">{percent(limits.daily_bps)}</td>
-                      <td className="num">{percent(limits.trail_bps)}</td>
-                      <td className="num">{tokens(p.cap)}</td>
-                      <td className="num">{claimGap(p.product)}</td>
-                      <td className="num">{duration(limits.idle_secs)}</td>
-                    </tr>
-                  );
-                })}
+                {BY_PLAN.map(([what, of]) => (
+                  <tr key={what}>
+                    <th scope="row">{what}</th>
+                    {plans.map((p) => (
+                      <td key={p.id} className="num">
+                        {of(p)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

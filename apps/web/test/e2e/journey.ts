@@ -339,8 +339,8 @@ async function journey() {
     await written((await program.challenge(id)).account);
     log("the fills are written on chain");
 
+    // The link brings the account's number, and the page replays it at once.
     await page.getByRole("link", { name: "Verify this account yourself" }).click();
-    await page.getByRole("button", { name: "Replay it" }).click();
     await page.getByText(/^Account \d+ follows the rules in all 2 fills\.$/).waitFor();
     await page.getByText("At no price was its equity below a loss limit, and it is still open.").waitFor();
     log("the replay on /verify agrees with both fills and the loss limits");

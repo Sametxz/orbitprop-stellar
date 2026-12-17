@@ -17,6 +17,7 @@ import {
   type Vault,
 } from "@orbitprop/sdk";
 import { plansOf, type Plan } from "./catalog.ts";
+import { payoutsOf, type Payout } from "./payouts.ts";
 import { Shared } from "./shared.ts";
 import { readSetup, type Start } from "./watch.ts";
 
@@ -75,6 +76,28 @@ export async function readXlmPrices(network: Network, deployment: Deployment, pl
 /** A trader's challenges, newest first. */
 export function readTrader(network: Network, deployment: Deployment, trader: string): Promise<TraderChallenge[]> {
   return traders.get(`${keyOf("trader", deployment)}:${trader}`, () => traderChallenges(network, deployment, trader));
+}
+
+/** Rewards never change, so a list is kept until the trader claims again. */
+const rewards = new Shared(3_600_000, 500);
+
+/**
+ * The rewards a trader was paid up to `last`, the time of the newest claim, newest first and each with its
+ * transaction. Nothing when they cannot be read: the contract's own totals do not depend on them.
+ */
+export async function readPayouts(network: Network, deployment: Deployment, trader: string, last: bigint): Promise<Payout[]> {
+  if (!network.horizonUrl || last === 0n) return [];
+  try {
+    return await rewards.get(`${keyOf("payouts", deployment)}:${trader}:${last}`, async () => {
+      const res = await fetch(`${network.horizonUrl}/accounts/${trader}/payments?order=desc&limit=200`, { signal: AbortSignal.timeout(5_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const list = payoutsOf(await res.json(), deployment.contracts.prop_challenge.id, trader);
+      if (!list.some((p) => p.at >= Number(last))) throw new Error("Horizon has not seen the newest one yet");
+      return list;
+    });
+  } catch {
+    return [];
+  }
 }
 
 /** What a trader bought from contracts that were replaced since; nothing when that cannot be read. */

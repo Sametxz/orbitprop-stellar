@@ -5,10 +5,12 @@ import { assetName, claimGap, fillRange, leverageGroups, onSale, percent } from 
 import { readBooks, readPlans, readXlmPrices } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { duration, tokens } from "@/lib/format";
+import { shared } from "@/lib/share";
 
 export const metadata: Metadata = {
   title: "Plans",
   description: "Challenge sizes, fees and maximum rewards, read from the contract that sells them.",
+  ...shared("plans", "OrbitProp. Pick a size. See the most you can earn."),
 };
 
 export default async function PlansPage() {
@@ -28,6 +30,13 @@ export default async function PlansPage() {
           One fee, two profit targets, and the most you can earn set aside in the contract when you buy. Trading is simulated and every amount is
           in {asset}, which has no value.
         </p>
+        {sprint && onSale(sprint, books.vault) && (
+          <div className="row cta">
+            <Link className="link" href={`/checkout/${sprint.slug}`}>
+              New here? Try a whole challenge in minutes
+            </Link>
+          </div>
+        )}
       </Head>
       <Section tone="light">
         {sizes.length === 0 && <p className="lead">No plan is on sale right now.</p>}
@@ -85,7 +94,7 @@ export default async function PlansPage() {
         )}
         {sprint && (
           <div className="aside-plan">
-            <h3 className="t3">Sprint, a demo</h3>
+            <h2 className="t3">Sprint, a demo</h2>
             <p>
               The same path on a {tokens(sprint.product.limits.start)} simulated account and made-up prices, one every 10 seconds: phase 1 at{" "}
               +{percent(sprint.product.rules.p1_bps)}, phase 2 on a new account at +{percent(sprint.product.rules.p2_bps)}, then a funded one. It can take

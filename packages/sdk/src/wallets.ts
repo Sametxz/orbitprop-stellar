@@ -48,6 +48,20 @@ export function guestWallet(
   };
 }
 
+/**
+ * The guest key this browser keeps, if it has one. It asks the network
+ * nothing, so a busy RPC cannot make the key, and what it owns, seem gone.
+ */
+export function savedGuest(network: Network, store: KeyStore): Signer | undefined {
+  const saved = store.getItem(`orbit:guest:${network.name}`);
+  if (!saved || !isTestNetwork(network)) return undefined;
+  try {
+    return keypairSigner(Keypair.fromSecret(saved), network.networkPassphrase);
+  } catch {
+    return undefined; // not a key
+  }
+}
+
 const sessionKey = (network: Network, scope: string) => `orbit:session:${network.name}:${scope}`;
 
 /** Where a key waits that is ready, and that the chain has not named yet. */

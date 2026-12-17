@@ -2051,3 +2051,35 @@ details p + p {
     min-width: 260px;
   }
 }
+
+/* Tables that fit a phone: few columns and many rows, or one thing under the other. */
+@media (max-width: 599px) {
+  .turned {
+    font-size: 15px;
+  }
+  .turned th,
+  .turned td {
+    padding-right: 10px;
+  }
+  .attempts thead {
+    display: none;
+  }
+  .attempts,
+  .attempts tbody,
+  .attempts tr,
+  .attempts th,
+  .attempts td {
+    display: block;
+    width: auto;
+  }
+  .attempts tbody tr {
+    padding: 16px 0;
+  }
+  .attempts tbody :is(th, td) {
+    padding: 0 0 6px;
+  }
+  .attempts th[scope="row"] {
+    width: auto;
+    min-width: 0;
+  }
+}

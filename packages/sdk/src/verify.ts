@@ -16,6 +16,7 @@ import { positionPnl } from "./pnl.js";
 import { LedgerReader } from "./ledger.js";
 import { afterFill, checkEnding, checkMargin, expiryTick, replayLimits, type Ending, type Figures } from "./replay.js";
 import { readPlain } from "./tx.js";
+import { formatUnits } from "./units.js";
 import { Venue } from "./venue.js";
 
 type Asset = demoGen.Asset;
@@ -722,6 +723,8 @@ export async function verifyContracts(network: Network, deployment: Deployment):
 export interface LinkCheck {
   what: string;
   ok: boolean;
+  /** Only read: there is nothing to hold it against. */
+  read?: true;
   detail: string;
 }
 
@@ -742,21 +745,22 @@ export async function verifyLinks(network: Network, deployment: Deployment): Pro
   const program = new programGen.Client({ ...opts, contractId: c.prop_challenge.id });
   const out: LinkCheck[] = [];
   const venue = await readPlain(program.venue());
-  out.push({ what: "prop_challenge runs on the venue", ok: venue === c.venue.id, detail: venue });
+  out.push({ what: "The challenge program trades on the venue listed here", ok: venue === c.venue.id, detail: venue });
   const token = await readPlain(program.token());
-  out.push({ what: "prop_challenge pays in the token", ok: token === c.prop_challenge.token, detail: token });
+  out.push({ what: "It takes fees and pays rewards in the token listed here", ok: token === c.prop_challenge.token, detail: token });
   // A token contract's id follows from the asset's code and issuer, so this
   // needs no trust in the deployment file beyond the name it shows.
   const pay = paymentAsset(deployment);
   out.push({
-    what: `the token is ${pay.code}${pay.issuer ? ` issued by ${pay.issuer}` : ""}`,
+    what: `That token is ${pay.code}${pay.issuer ? ` of the issuer ${pay.issuer}` : ""}`,
     ok: token === assetContract(network, pay),
     detail: assetContract(network, pay),
   });
   const known = new Set([c.demo_oracle?.id, c.reflector_adapter?.id].filter(Boolean));
   for (const p of await readPlain(program.products())) {
+    const name = p.product.name.slice(0, 1).toUpperCase() + p.product.name.slice(1);
     out.push({
-      what: `product ${p.product.name} is priced by a listed oracle`,
+      what: `${name} takes its prices from a price contract listed here`,
       ok: known.has(p.product.oracle),
       detail: p.product.oracle,
     });
@@ -764,27 +768,28 @@ export async function verifyLinks(network: Network, deployment: Deployment): Pro
     if (p.product.oracle === c.demo_oracle?.id) {
       const cap = lifetimeCap(p.product);
       out.push({
-        what: `product ${p.product.name} (public demo prices) pays out less than its fee`,
+        what: `${name}’s maximum reward is below its fee, as its prices are public`,
         ok: cap < p.product.fee,
-        detail: `cap ${cap}, fee ${p.product.fee} (token units)`,
+        detail: `at most ${formatUnits(cap)}, fee ${formatUnits(p.product.fee)}`,
       });
     }
   }
   if (c.reflector_adapter) {
     const a = new adapterGen.Client({ ...opts, contractId: c.reflector_adapter.id });
     const source = await readPlain(a.source());
-    out.push({ what: "reflector_adapter archives the listed Reflector feed", ok: source === c.reflector_adapter.source, detail: source });
+    out.push({ what: "The price adapter archives the Reflector feed listed here", ok: source === c.reflector_adapter.source, detail: source });
     const head = await readPlain(a.last_timestamp());
-    out.push({ what: "reflector_adapter archive head", ok: true, detail: new Date(Number(head) * 1000).toISOString() });
+    out.push({ what: "The newest price in its archive", ok: true, read: true, detail: new Date(Number(head) * 1000).toISOString() });
   }
   if (c.demo_oracle) {
     const d = new demoGen.Client({ ...opts, contractId: c.demo_oracle.id });
     const admin = await readPlain(d.admin());
-    out.push({ what: "demo_oracle is sealed (no admin left)", ok: admin == null, detail: admin ?? "sealed" });
+    out.push({ what: "The demo prices are sealed: no admin is left", ok: admin == null, detail: admin ?? "sealed" });
     const hash = await readPlain(d.series_hash());
     out.push({
-      what: "demo_oracle series hash",
+      what: "The hash of the demo prices",
       ok: true,
+      read: true,
       detail: [...hash].map((b) => b.toString(16).padStart(2, "0")).join(""),
     });
   }

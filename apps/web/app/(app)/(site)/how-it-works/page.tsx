@@ -6,10 +6,12 @@ import { assetName, percent } from "@/lib/catalog";
 import { readPlans } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { explorer } from "@/lib/explorer";
+import { shared } from "@/lib/share";
 
 export const metadata: Metadata = {
   title: "How it works",
   description: "What happens on chain from buying a challenge to claiming a reward, and what you have to trust.",
+  ...shared("how-it-works", "OrbitProp. How it works, and what you still trust."),
 };
 
 export default async function HowItWorksPage() {

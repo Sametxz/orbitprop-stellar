@@ -24,7 +24,8 @@ let picked: { at: number; name: string; network: Promise<Network> } | undefined;
 /**
  * {@link appConfig} with the RPC the page should use (see pickRpc), asked at
  * most once a minute; requests arriving meanwhile share one answer. The
- * browser keeps the RPC it was given until the page is loaded again.
+ * browser starts with the RPC it is given here, and looks for another itself
+ * when that one stops answering (components/app/Session.tsx).
  */
 export async function liveConfig(): Promise<AppConfig> {
   const config = appConfig();

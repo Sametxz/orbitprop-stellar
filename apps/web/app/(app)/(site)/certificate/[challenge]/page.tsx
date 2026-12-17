@@ -4,11 +4,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Stage, challengeAccounts } from "@orbitprop/sdk";
 import { Share } from "@/components/app/Share";
+import { TxLink } from "@/components/app/ui";
 import { assetName, displayName, percent } from "@/lib/catalog";
-import { readChallenge } from "@/lib/chain";
+import { readChallenge, readPayouts } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { explorer } from "@/lib/explorer";
 import { day, tokens } from "@/lib/format";
+import { lastClaim } from "@/lib/payouts";
+import { shared } from "@/lib/share";
 import { STAGES } from "@/lib/standing";
 
 const DEMO = "Demo plan: its prices were public in advance.";
@@ -33,7 +36,11 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   if (!f) return { title: "Certificate not found" };
   const name = displayName(f.product.name);
   const paid = f.challenge.paid > 0n ? ` ${tokens(f.challenge.paid)} ${assetName(f.deployment)} paid by contract.` : "";
-  return { title: `Funded on ${name}`, description: `Passed both phases of the OrbitProp ${name} challenge on ${day(f.challenge.funded_at)}.${paid}${f.demo ? ` ${DEMO}` : ""}` };
+  return {
+    title: `Funded on ${name}`,
+    description: `Passed both phases of the OrbitProp ${name} challenge on ${day(f.challenge.funded_at)}.${paid}${f.demo ? ` ${DEMO}` : ""}`,
+    ...shared(`funded-${name.toLowerCase()}`, `Funded on the OrbitProp ${name} challenge. The contract decided, and anyone can check it.`),
+  };
 }
 
 export default async function CertificatePage({ params, searchParams }: Props) {
@@ -43,6 +50,7 @@ export default async function CertificatePage({ params, searchParams }: Props) {
   const name = displayName(product.name);
   const contract = deployment.contracts.prop_challenge.id;
   const href = explorer(network, "contract", contract);
+  const claim = lastClaim(await readPayouts(network, deployment, c.trader, c.last_claim_at), c);
   return (
     <section className="head on-dark certificate">
       <svg className="limb" viewBox="0 0 900 900" aria-hidden="true">
@@ -71,6 +79,11 @@ export default async function CertificatePage({ params, searchParams }: Props) {
             <dt>Rewards paid</dt>
             <dd>
               {tokens(c.paid)} {assetName(deployment)}
+              {claim && (
+                <>
+                  , the last in <TxLink network={network} hash={claim} />
+                </>
+              )}
             </dd>
           </div>
           <div>

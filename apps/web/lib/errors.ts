@@ -11,6 +11,7 @@ const TEXT: Record<string, string> = {
   "prop_challenge:ClaimTooEarly": "The time between two payouts has not passed yet.",
   "prop_challenge:NothingToClaim": "There is nothing to claim right now.",
   "prop_challenge:NotTrader": "This challenge belongs to another address.",
+  "venue:AccountNotFound": "There is no account with this number.",
   "venue:NotActive": "This account has ended and takes no more orders.",
   "venue:Expired": "This account has ended: too long without an order. It takes no more.",
   "venue:InvalidAmount": "The size is not one the venue accepts.",

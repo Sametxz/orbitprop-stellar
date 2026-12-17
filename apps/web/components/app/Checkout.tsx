@@ -436,7 +436,15 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
         <label className="check">
           <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <span>
-            I have read the <Link href="/terms">terms</Link> and the <Link href="/risk">risk notice</Link>. I know that trading is simulated, the
+            I have read the{" "}
+            <Link href="/terms" target="_blank">
+              terms
+            </Link>{" "}
+            and the{" "}
+            <Link href="/risk" target="_blank">
+              risk notice
+            </Link>
+            . I know that trading is simulated, the
             fee is not refunded and test assets have no value.
           </span>
         </label>

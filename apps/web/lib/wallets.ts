@@ -1,5 +1,5 @@
 import type { ModuleInterface } from "@creit.tech/stellar-wallets-kit/types";
-import { TESTNET_PASSPHRASE, guestWallet, isTestNetwork, type Network, type Signer } from "@orbitprop/sdk";
+import { TESTNET_PASSPHRASE, guestWallet, isTestNetwork, savedGuest, type Network, type Signer } from "@orbitprop/sdk";
 
 /** A way to sign, as the connect dialog lists it. */
 export interface WalletOption {
@@ -106,7 +106,10 @@ export async function restoreWallet(network: Network): Promise<Connection | unde
   } catch {
     return undefined;
   }
-  if (saved.id === GUEST.id) return connectGuest(network);
+  if (saved.id === GUEST.id) {
+    const signer = savedGuest(network, localStorage);
+    return signer && { wallet: GUEST, signer };
+  }
   const wallet = KIT.find((w) => w.id === saved.id);
   if (!wallet || !isAccount(saved.address)) return undefined;
   return { wallet, signer: kitSigner(network, wallet, wallet.load(), saved.address) };

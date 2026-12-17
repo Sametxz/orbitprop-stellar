@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect } from "react";
 
 /** Shown when a page cannot read the chain. */
-export default function PageError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function PageError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => console.error(error), [error]);
   return (
     <section className="head on-dark">
@@ -12,7 +12,7 @@ export default function PageError({ error, reset }: { error: Error & { digest?: 
         <h1>This page could not be read from the chain.</h1>
         <p className="lead">The network may be slow or down for a moment. Nothing has changed on your account.</p>
         <div className="row cta">
-          <button type="button" className="btn" onClick={reset}>
+          <button type="button" className="btn" onClick={retry}>
             Try again
           </button>
           <Link className="link" href="/dashboard">

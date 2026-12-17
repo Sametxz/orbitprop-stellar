@@ -18,8 +18,14 @@ async function planOf({ params }: Props) {
 }
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
-  const { plan } = await planOf(props);
-  return { title: plan ? `Start the ${plan.name} challenge` : "Plan not found" };
+  const { deployment, plan } = await planOf(props);
+  if (!plan) return { title: "Plan not found" };
+  return {
+    title: `Start the ${plan.name} challenge`,
+    description: `One fee of ${tokens(plan.product.fee)} ${assetName(deployment)}, and ${tokens(plan.cap)}, the most you can earn, set aside when you buy. ${
+      plan.demo ? "A demo on made-up prices that takes minutes." : "Simulated trading at real market prices."
+    }`,
+  };
 }
 
 export default async function CheckoutPage(props: Props) {

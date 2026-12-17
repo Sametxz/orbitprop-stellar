@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Breach,
   CHAINLINK_DECIMALS,
@@ -25,7 +25,7 @@ import {
 import { displayName } from "@/lib/catalog";
 import { errorText } from "@/lib/errors";
 import { explorer } from "@/lib/explorer";
-import { clock, dateTime, price, signed, tokens } from "@/lib/format";
+import { assetLabel, clock, dateTime, day, price, signed, tokens } from "@/lib/format";
 import { Section, TxLink } from "./app/ui";
 
 /** What each contract may do, in plain words; the function lists below back it up. */
@@ -48,6 +48,43 @@ const ROLES: Record<string, { name: string; role: string }> = {
   },
 };
 
+/** Wait after a failed read; doubled each time, up to a minute. */
+const RETRY_MS = 5_000;
+/** An account's number, as far as the venue will ever count. */
+const NUMBER = /^\d{1,18}$/;
+
+/** Reads until there is an answer, as the note under a failed read says. `missing`: what an answer still lacks. */
+function useRead<T>(read: () => Promise<T>, deps: readonly unknown[], missing?: (value: T) => string | undefined): [T | undefined, string | undefined] {
+  const [value, setValue] = useState<T>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    let wait = RETRY_MS;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    const go = async () => {
+      try {
+        const v = await read();
+        if (!live) return;
+        setValue(v);
+        const lacks = missing?.(v);
+        if (lacks) throw new Error(lacks);
+        setError(undefined);
+      } catch (e) {
+        if (!live) return;
+        setError(errorText(e));
+        next = setTimeout(go, wait);
+        wait = Math.min(wait * 2, 60_000);
+      }
+    };
+    void go();
+    return () => {
+      live = false;
+      clearTimeout(next);
+    };
+  }, deps);
+  return [value, error];
+}
+
 /** Status of a recorded transaction as the RPC reports it now (it keeps about 7 days). */
 type TxStatus = "SUCCESS" | "FAILED" | "NOT_FOUND" | "unreadable";
 
@@ -56,17 +93,17 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
   const proofs =
     recorded && recorded.venue === deployment.contracts.venue.id && recorded.program === deployment.contracts.prop_challenge.id ? recorded : undefined;
   const [txStatus, setTxStatus] = useState<Record<string, TxStatus>>({});
-  const [contracts, setContracts] = useState<ContractCheck[]>();
-  const [products, setProducts] = useState<ProductEntry[]>();
-  const [links, setLinks] = useState<LinkCheck[]>();
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    const fail = (e: unknown) => setError(errorText(e));
-    verifyContracts(network, deployment).then(setContracts, fail);
-    verifyLinks(network, deployment).then(setLinks, fail);
-    new PropChallenge(network, deployment.contracts.prop_challenge.id).products().then(setProducts, fail);
-  }, [network, deployment]);
+  const [contracts, noContracts] = useRead<ContractCheck[]>(
+    () => verifyContracts(network, deployment),
+    [network, deployment],
+    (all) => all.find((c) => c.error)?.error,
+  );
+  const [links, noLinks] = useRead<LinkCheck[]>(() => verifyLinks(network, deployment), [network, deployment]);
+  const [products, noProducts] = useRead<ProductEntry[]>(
+    () => new PropChallenge(network, deployment.contracts.prop_challenge.id).products(),
+    [network, deployment],
+  );
+  const error = noContracts ?? noLinks ?? noProducts;
 
   // Re-check each recorded attempt on chain.
   useEffect(() => {
@@ -97,7 +134,7 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
   return (
     <>
       <Section tone="light" title="Replay an account.">
-        <CheckAccount network={network} deployment={deployment} />
+        <CheckAccount network={network} deployment={deployment} example={proofs?.account} />
       </Section>
 
       <Section tone="night" title="Is this the code we say it is?">
@@ -119,8 +156,8 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
               <article key={c.id}>
                 <div>
                   <h3 className="t3">{about?.name ?? c.name}</h3>
-                  <p className={c.matches ? "result" : "result bad"}>
-                    {c.matches ? "Hash matches" : c.expected ? "Hash differs" : c.error ? "Could not be read" : "No recorded hash"}
+                  <p className={c.matches ? "result" : c.error ? "result soft" : "result bad"}>
+                    {c.matches ? "Hash matches" : c.error ? "Could not be read" : c.expected ? "Hash differs" : "No recorded hash"}
                   </p>
                 </div>
                 <div>
@@ -155,8 +192,8 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
               <tbody>
                 {links.map((l) => (
                   <tr key={l.what}>
-                    <td className={l.ok ? "result" : "result bad"}>{l.ok ? "Yes" : "No"}</td>
-                    <th scope="row">
+                    <td className={l.ok ? "result" : "result bad"}>{l.read ? "Read" : l.ok ? "Yes" : "No"}</td>
+                    <th scope="row" className="wrap-any">
                       {l.what}
                       <span className="mono wrap-any">{l.detail}</span>
                     </th>
@@ -221,11 +258,7 @@ export function Verify({ network, deployment, proofs: recorded }: { network: Net
 
 /** The newest prices that count here, next to Chainlink's of the same time. */
 function SecondOracle({ network, deployment }: { network: Network; deployment: Deployment }) {
-  const [rows, setRows] = useState<SecondOpinion[]>();
-  const [error, setError] = useState<string>();
-  useEffect(() => {
-    secondOpinion(network, deployment).then(setRows, (e: unknown) => setError(errorText(e)));
-  }, [network, deployment]);
+  const [rows, error] = useRead<SecondOpinion[]>(() => secondOpinion(network, deployment), [network, deployment]);
   return (
     <Section tone="night" title="Does a second oracle agree?">
       <p className="lead">
@@ -298,26 +331,30 @@ function BuiltBy({ deployment }: { deployment: Deployment }) {
   );
 }
 
-function CheckAccount({ network, deployment }: { network: Network; deployment: Deployment }) {
-  const [account, setAccount] = useState("");
+/** `example`: an account to start with, the one the recorded attempts were made on. */
+function CheckAccount({ network, deployment, example }: { network: Network; deployment: Deployment; example?: string }) {
+  const [account, setAccount] = useState(example ?? "");
   const [audit, setAudit] = useState<AccountAudit>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  // Links to this page carry the account: ?account=N.
+  // A link with ?account=N is followed to see that account replayed.
+  const followed = useRef(false);
   useEffect(() => {
     const a = new URLSearchParams(window.location.search).get("account");
-    if (a && /^\d+$/.test(a)) setAccount(a);
+    if (followed.current || !a || !NUMBER.test(a)) return;
+    followed.current = true;
+    setAccount(a);
+    void replay(a);
   }, []);
 
-  async function check(e: React.FormEvent) {
-    e.preventDefault();
+  async function replay(number: string) {
     setAudit(undefined);
-    if (!/^\d+$/.test(account)) return setError("Enter an account number, such as 1.");
+    if (!NUMBER.test(number)) return setError("Enter an account number, such as 1.");
     setError(undefined);
     setBusy(true);
     try {
-      setAudit(await verifyAccount(network, deployment, BigInt(account)));
+      setAudit(await verifyAccount(network, deployment, BigInt(number)));
     } catch (err) {
       setError(errorText(err, true));
     } finally {
@@ -331,7 +368,13 @@ function CheckAccount({ network, deployment }: { network: Network; deployment: D
         Your browser reads the account’s orders and the prices from the chain, applies the rules to them again, and compares each fill and the balance
         with what the contract did.
       </p>
-      <form onSubmit={check} className="row check-form">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void replay(account);
+        }}
+        className="row check-form"
+      >
         <label className="field">
           Account number
           <input value={account} onChange={(e) => setAccount(e.target.value.trim())} inputMode="numeric" autoComplete="off" />
@@ -340,6 +383,10 @@ function CheckAccount({ network, deployment }: { network: Network; deployment: D
           {busy ? "Replaying…" : "Replay it"}
         </button>
       </form>
+      <p className="soft small after">
+        Each phase of a challenge has an account of its own, so this is not always the challenge’s number. The “Verify” links on a certificate and on a
+        trading page bring the right one.{example && ` Account ${example} is the one the attempts below were made on.`}
+      </p>
       <div aria-live="polite">
         {error && <p className="note bad">{error}</p>}
         {audit && <AuditView audit={audit} />}
@@ -392,12 +439,12 @@ function AuditView({ audit }: { audit: AccountAudit }) {
     <div className="audit">
       <p className={ok ? "t3" : "t3 bad"}>
         {!ok
-          ? `Account ${audit.account} breaks the rules in ${audit.problems.length} places.`
+          ? `Account ${audit.account} breaks the rules in ${audit.problems.length === 1 ? "one place" : `${audit.problems.length} places`}.`
           : audit.fills.length === 0
             ? `Account ${audit.account} has no fill to check${audit.complete ? "" : " in the last week of events"}.`
             : audit.unverified.length === 0
               ? `Account ${audit.account} follows the rules in ${audit.fills.length === 1 ? "its one fill" : `all ${fills}`}.`
-              : `Account ${audit.account} breaks no rule in ${fills}, but ${audit.unverified.length} checks could not be made.`}
+              : `Account ${audit.account} breaks no rule in ${fills}, but ${audit.unverified.length === 1 ? "one check" : `${audit.unverified.length} checks`} could not be made.`}
       </p>
       {audit.complete && audit.expectedBalance !== undefined && audit.expectedBalance === audit.balance && (
         <p>Its balance of {tokens(audit.balance)} is the start plus its profits minus its fees.</p>
@@ -446,9 +493,13 @@ function AuditView({ audit }: { audit: AccountAudit }) {
               {audit.fills.map((f, i) => (
                 <tr key={i}>
                   <th scope="row">
-                    {f.closing ? "Close" : "Open"} {f.side === Side.Long ? "long" : "short"} {tokens(f.notional)} <span className="soft small">#{f.order}</span>
+                    {f.closing ? "Close" : "Open"} {assetLabel(audit.info.markets[f.market]!.asset)} {f.side === Side.Long ? "long" : "short"} {tokens(f.notional)}{" "}
+                    <span className="soft small">#{f.order}</span>
                   </th>
-                  <td>{clock(f.tick)}</td>
+                  <td>
+                    {clock(f.tick)}
+                    <span>{day(f.tick)}</span>
+                  </td>
                   <td className="num">{price(f.price)}</td>
                   <td className="num">{f.tickPrice !== undefined ? price(f.tickPrice) : "–"}</td>
                   <td className="num">{tokens(f.fee)}</td>

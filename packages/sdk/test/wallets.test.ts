@@ -13,6 +13,7 @@ import {
   dropSession,
   hadSession,
   newSession,
+  savedGuest,
   savedSession,
   type KeyStore,
   type Network,
@@ -139,4 +140,15 @@ test("a checked signer reports the hash and refuses another transaction, account
   const mainnet = keypairSigner(kp, "Public Global Stellar Network ; September 2015");
   const signsForMainnet = { ...mainnet, signTransaction: (xdr: string) => mainnet.signTransaction(xdr, { networkPassphrase: "Public Global Stellar Network ; September 2015" }) };
   await assert.rejects(checkedSigner(signsForMainnet, TESTNET_PASSPHRASE).signTransaction(tx.toXDR()), /WrongSignature/);
+});
+
+test("a saved guest key comes back without the network, and only on a test network", () => {
+  const store = memory();
+  assert.equal(savedGuest(local, store), undefined, "nothing saved");
+  const kp = Keypair.random();
+  store.setItem("orbit:guest:local", kp.secret());
+  assert.equal(savedGuest(local, store)?.address, kp.publicKey());
+  assert.equal(savedGuest({ ...local, networkPassphrase: "Public Global Stellar Network ; September 2015" }, store), undefined);
+  store.setItem("orbit:guest:local", "not a key");
+  assert.equal(savedGuest(local, store), undefined);
 });
