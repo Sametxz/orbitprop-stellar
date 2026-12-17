@@ -52,8 +52,27 @@ test("an RPC that stops answering leaves the outcome open, with the hash and the
   const hash = Buffer.from(tx.hash()).toString("hex");
   const open = (e: unknown) => e instanceof TxPendingError && e.hash === hash && e.expiresAt === 200;
   await assert.rejects(deliver("venue", server([{ status: "PENDING" }], [new Error("offline")]), tx, 0), open);
-  // The request may have arrived all the same.
-  await assert.rejects(deliver("venue", server([new Error("offline")], []), tx, 0), open);
+  // The requests may have arrived all the same.
+  const s = server([new Error("offline")], []);
+  await assert.rejects(deliver("venue", s, tx, 0), open);
+  assert.equal(s.asked.sent.length, 5);
+});
+
+test("a request without an answer is made again with the same transaction", async () => {
+  const tx = until(200);
+  const never = server([new Error("offline"), { status: "PENDING" }], [{ status: "SUCCESS" }]);
+  assert.equal((await deliver("venue", never, tx, 0)).status, "SUCCESS");
+  assert.deepEqual(never.asked.sent, [tx, tx]);
+  // Only the answer was lost: the second one is refused, as the first has landed.
+  const landed = server([new Error("offline"), { status: "ERROR" }], [{ status: "SUCCESS" }]);
+  assert.equal((await deliver("venue", landed, tx, 0)).status, "SUCCESS");
+  // Refused, and the first did not get there either: certain once its time is over.
+  const neither = server([new Error("offline"), { status: "ERROR" }], [missing(199), missing(201)]);
+  assert.equal((await deliver("venue", neither, tx, 0)).status, "EXPIRED");
+  // With every answer heard, a refusal is one at once.
+  const heard = server([{ status: "ERROR" }], []);
+  assert.equal((await deliver("venue", heard, tx, 0)).status, "REFUSED");
+  assert.equal(heard.asked.got, 0);
 });
 
 // ---------- write ----------

@@ -24,7 +24,9 @@ const BUSY_MAX = 5;
 export const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Send `signed` and wait for its outcome. Throws a {@link TxPendingError} when
+ * Send `signed` and wait for its outcome. A request without an answer may have
+ * reached the network all the same; the same signed transaction lands only
+ * once, so it is simply handed over again. Throws a {@link TxPendingError} when
  * the RPC stops answering: the transaction may still land until its time bound.
  */
 export async function deliver(
@@ -38,15 +40,23 @@ export async function deliver(
   const expiresAt = Number(bounds?.maxTime ?? 0) || Math.floor(Date.now() / 1000) + 300;
   const lost = (e: unknown) => new TxPendingError(contract, hash, expiresAt, (e as Error)?.message);
 
-  for (let attempt = 1; ; attempt++) {
-    const reply = await server.sendTransaction(signed).catch((e) => {
-      // The request may have reached the network: never claim it failed.
-      throw lost(e);
-    });
-    const busy = reply.status === "TRY_AGAIN_LATER";
-    if (reply.status === "ERROR" || (busy && attempt === BUSY_MAX)) return { status: "REFUSED", reply };
-    if (!busy) break;
-    await pause(2 * askMs);
+  for (let busy = 0, unheard = 0; ; ) {
+    let reply: rpc.Api.SendTransactionResponse;
+    try {
+      reply = await server.sendTransaction(signed);
+    } catch (e) {
+      if (++unheard === SILENT_MAX) throw lost(e);
+      await pause(askMs);
+      continue;
+    }
+    const later = reply.status === "TRY_AGAIN_LATER";
+    if (later && ++busy < BUSY_MAX) {
+      await pause(2 * askMs);
+      continue;
+    }
+    // Refused after a request without an answer: that one may have got there, so what became of it is asked below.
+    if ((later || reply.status === "ERROR") && !unheard) return { status: "REFUSED", reply };
+    break;
   }
 
   for (let silent = 0; ; ) {
