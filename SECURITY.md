@@ -253,8 +253,11 @@ their products are off and their free funds are 0:
 - They can only read events the RPC still keeps (about 7 days on testnet);
   older accounts are reported as not fully verified rather than as clean.
 - The contracts' WASM hashes on chain are compared with those recorded at
-  deployment. Builds are not yet reproducible across machines; see the
-  README for how CI builds and records them.
+  deployment; the README says how CI builds and records them. With the pinned
+  toolchain a build repeats: on 17 Dec 2026 a Windows computer and CI's Linux
+  made the same four files from one commit. So anyone can build the commit
+  named in the deployment file and compare. No third party has vouched for a
+  build yet.
 - With `--wasm-from-ci` the deploy script takes contracts only from a CI run
   of a push to `main`, checks them against the hashes that run recorded and,
   where the repository is public, their signed provenance. CI's actions are
