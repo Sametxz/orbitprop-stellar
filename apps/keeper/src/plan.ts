@@ -40,7 +40,7 @@ export interface Track {
   lookUpAt: number;
   /** When its trader last gave an order, or when we first saw it, if that was later (unix seconds). */
   touched: number;
-  /** When its trader last did something, as far as we know: a cancel writes no event (unix seconds). */
+  /** When its trader last did something, as far as we know (unix seconds). */
   activeAt?: number;
   /** Chain time of the last advance we sent (unix seconds). */
   lastAdvance: number;
@@ -124,6 +124,10 @@ export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
       t.touched = Math.max(t.touched, e.meta.closedAt);
       acted(t, e.meta.closedAt);
       t.behind = true;
+      break;
+    case "CancelAccepted":
+      // As with an order: one that was queued counts from then.
+      if (ev.data.cancel_from !== undefined && e.meta.closedAt < Number(ev.data.cancel_from)) acted(t, e.meta.closedAt);
       break;
     case "OrderTriggered":
       // It fills at the price after the one that reached it.

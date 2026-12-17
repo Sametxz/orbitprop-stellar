@@ -298,7 +298,7 @@ export class Keeper {
         const ended = stage !== undefined || (await this.venue.summary(account)).status !== Status.Active;
         if (ended) this.tracks.delete(account);
         else {
-          // Its trader did something that no event told us of, or the tick it ends at is not there yet.
+          // Its trader did something whose event did not reach us, or the tick it ends at is not there yet.
           for (const { state } of (await this.ledger.accounts([account])).found) acted(t, Number(state.touched_at));
           if (t.over || runOut(t, this.now)) failed(t, this.now, backoff);
         }

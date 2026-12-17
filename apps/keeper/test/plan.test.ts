@@ -464,9 +464,14 @@ test("the time starts again with each thing its trader does", () => {
   apply(tracks, timed(venue("OrderPlaced", { account: 1n, order: 2, active_from: 1_710n }), 1_900));
   apply(tracks, timed(venue("OrderCancelled", { account: 1n, order: 2 }), 1_900));
   assert.deepEqual([runOut(t, 2_314), runOut(t, 2_315)], [false, true]);
-  // A cancel writes no event of its own; the stored state tells.
+  // So does a cancel, whether its order goes at once or at the next tick.
+  apply(tracks, timed(venue("CancelAccepted", { account: 1n, order: 3, cancel_from: 1_910n }), 1_905));
+  assert.deepEqual([runOut(t, 2_519), runOut(t, 2_520)], [false, true]);
+  apply(tracks, timed(venue("CancelAccepted", { account: 1n, order: 3, cancel_from: 1_910n }), 1_990));
+  assert.equal(t.activeAt, 1_905, "one that had waited, taken late");
+  // What no event told is in the stored state.
   acted(t, 2_000);
-  assert.equal(runOut(t, 2_315), false);
+  assert.equal(runOut(t, 2_520), false);
   acted(t, 10);
   assert.equal(t.activeAt, 2_000, "never earlier than known");
 });
