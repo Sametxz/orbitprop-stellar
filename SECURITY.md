@@ -219,16 +219,27 @@ program, and those challenges keep running under the old code.
   deployed from. If nobody extends its archive, its prices become gaps after
   about a day.
 
-Two programs were replaced on testnet before. Both were paid in test XLM,
-their products are off and their free funds are 0:
+Three programs were replaced on testnet before. Their products are off and
+their free funds are 0:
 
+- `CDTULPW5XOBT62MB2C4UQJKLVOKE2XTUNNBXC62J26VYV7LWXX3KNDI3` (until 17 Dec
+  2026), with its venue
+  `CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7` and price
+  archive `CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH`. Known
+  holes: the archive gave a price the time at which its five minutes end, so
+  an order placed just before that got a price that was mostly known; and a
+  stop filled at the very price that reached it, an average the market had
+  already left behind, which was worth 9 to 14 hundredths of a per cent a
+  trade. A market without prices switched the loss limits off, and an
+  account nobody used kept its reserve for ever. The payout cap bounds all
+  of it. It holds 33,312 test USDC reserved for its challenges.
 - `CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT` (until 16 Dec
-  2026): phase 2 ran on the same account as phase 1. It holds 48 XLM
-  reserved for its challenges.
+  2026), paid in test XLM: phase 2 ran on the same account as phase 1. It
+  holds 48 XLM reserved for its challenges.
 - `CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM` (until 15 Dec
-  2026): it predates the lifetime cap, so its claims top a challenge's
-  reserve back up from free funds. It holds 480 XLM reserved for challenges
-  bought by the project's own test keys.
+  2026), paid in test XLM: it predates the lifetime cap, so its claims top a
+  challenge's reserve back up from free funds. It holds 480 XLM reserved for
+  challenges bought by the project's own test keys.
 
 ## Keys
 

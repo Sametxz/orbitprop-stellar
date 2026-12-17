@@ -102,26 +102,26 @@ All four have the hashes that [CI run 50044027962](https://github.com/Sametxz/or
 recorded when it built commit ddab92e. They took the place of an earlier
 set on 17 Dec 2026; "Replaced contracts" in [SECURITY.md](SECURITY.md) says why.
 
-One `pnpm showcase` run (16 Dec 2026, on the contracts before these) took a fresh key from purchase to a
-payout in **9 min 33 s**. Each stage ran on its own account (13, 15, 16):
+One `pnpm showcase` run (17 Dec 2026) took a fresh key from purchase to a
+payout in **9 min 14 s**. Each stage ran on its own account (3, 5, 6):
 
 | Stage | Reached after | On chain |
 |---|---|---|
-| Bought with XLM swapped to USDC | 0:14 | swap [`3a1e2090c5…`](https://stellar.expert/explorer/testnet/tx/3a1e2090c51623b7f5cff89ba1fb8f311493cdc08f5907a8625a7b82584a8ff4), join [`b47df2a9ad…`](https://stellar.expert/explorer/testnet/tx/b47df2a9ad5a7a50ecc3e5791a87229eaec8e72beaa2c77193011a742f0cbb85) |
-| Phase 1 passed (+0.5 %) | 1:33 | open [`a69d84505d…`](https://stellar.expert/explorer/testnet/tx/a69d84505dcfa8261dac0f7be1f8ec31aae74ef48b0f41e2154afb58f935dd1a), close [`4d3b23fb3d…`](https://stellar.expert/explorer/testnet/tx/4d3b23fb3d147531431256a31ceffc6c0b0c7d8530141a2c0839e45faf0f0809), progress [`179d13e3ab…`](https://stellar.expert/explorer/testnet/tx/179d13e3ab6a85b954ca16623b7061d6a5534ef76385bd2045dc2a7995505576) |
-| Phase 2 passed (+1 %), funded | 3:55 | open [`c15d6ad994…`](https://stellar.expert/explorer/testnet/tx/c15d6ad994d07c34c28fa9280b26a35e003a81629b94cc8fd147d13a5c14dde1), close [`55d7740d83…`](https://stellar.expert/explorer/testnet/tx/55d7740d83ad67effff621f1613d1942350ca805a226ae138e8e08b467f7d729), progress [`22e19c6c38…`](https://stellar.expert/explorer/testnet/tx/22e19c6c3844c4d672eb16d9b63708ad540863b0846fb4ed37a92b479f5aa948) |
-| 8 USDC paid from the vault | 9:33 | open [`e70bbe0332…`](https://stellar.expert/explorer/testnet/tx/e70bbe033279bb2c14ee1be263f469189a6e1046b2895e230c86f37bdbe41803), close [`261566c254…`](https://stellar.expert/explorer/testnet/tx/261566c254c72b2f525500105df27dd1bf71228e89419a1e486260c63361d48b), claim [`eca1aedb06…`](https://stellar.expert/explorer/testnet/tx/eca1aedb068c14cd3b8686a321c1b2be877ea1c41c856babe8e492a31a474783) |
+| Bought with XLM swapped to USDC | 0:15 | swap [`7b18d81e44…`](https://stellar.expert/explorer/testnet/tx/7b18d81e44d80ab77f469bf066d4eb0207184f49e2c900e4475b2a745434b117), join [`f348e3ec41…`](https://stellar.expert/explorer/testnet/tx/f348e3ec41528437837dc802ed72b4d6db927ea19bdc5b215502fddd45bd77b2) |
+| Phase 1 passed (+0.5 %) | 3:00 | open [`ed0cde7845…`](https://stellar.expert/explorer/testnet/tx/ed0cde784542e974708b507670d2f08c1431489894a178e7f625a95c780ddd3d), close [`358a7b1e52…`](https://stellar.expert/explorer/testnet/tx/358a7b1e52b63196638114ab6c839eee91b69d03a202365aa20be5dc0c575400), progress [`f35901b3a0…`](https://stellar.expert/explorer/testnet/tx/f35901b3a0432756eee9481612dc52fdd70d0d4a9314c0ec9529cc4cda9bd1a3) |
+| Phase 2 passed (+1 %), funded | 4:10 | open [`790544aa7b…`](https://stellar.expert/explorer/testnet/tx/790544aa7b228ebd452f28bf0683c6b4f273e3a40c3ff212f8f33ba1c9c8954a), close [`08a4f97c12…`](https://stellar.expert/explorer/testnet/tx/08a4f97c1238724a4525ea4fbc0dac621da50af1dde2d74137dc430156b8c15c), progress [`f3797dc357…`](https://stellar.expert/explorer/testnet/tx/f3797dc3575b4b5bd20b0962a790e3caa7abc915eefabf5580093b50b7d72db3) |
+| 8 USDC paid from the vault | 9:14 | open [`ac25b87316…`](https://stellar.expert/explorer/testnet/tx/ac25b873161017d64a964598475aafbf1ba7e6808f3d293fb1962d5a0148c689), close [`1082c604ea…`](https://stellar.expert/explorer/testnet/tx/1082c604ea6a5f65517f10439b9942523a77ed3146f5a502e2dbdbb535074217), claim [`f53ae7d86c…`](https://stellar.expert/explorer/testnet/tx/f53ae7d86cac4f502e4a1f20fe414a523b055bdb6f644a08a3ee77264b3e50f7) |
 
 The SDK verifier finds all three accounts clean. A run can take a few minutes
 more or less: five minutes are the plan's wait before a payout, and the rest
 depends on where the demo series is.
 
-One `pnpm demo` run (16 Dec 2026, on the contracts before these):
-- join (fee 10 USDC, 8 USDC reserved for payouts): [`3fd59cdc8e…`](https://stellar.expert/explorer/testnet/tx/3fd59cdc8ec795dcd320b5808255a1acdd098a79d0c1e994fe14b32dca1545d9)
-- market order: [`50faafb1fc…`](https://stellar.expert/explorer/testnet/tx/50faafb1fcc5551b67bde32bd690f1e690d839c356fd1b060f9ed260f9a327fb), filled by the keeper: [`69d78d55c8…`](https://stellar.expert/explorer/testnet/tx/69d78d55c84745736dea60523afa510b96ab5012c26b5d5eb5c01b1f338459f8)
-- stop loss and take profit: [`f2f648ac54…`](https://stellar.expert/explorer/testnet/tx/f2f648ac54db5d2b9f53e8001b79151843689f24d684098ea9c5037403ff2e78)
-- limit order, then its cancel: [`dca4b82b0c…`](https://stellar.expert/explorer/testnet/tx/dca4b82b0c2ea50981f045497afdf2e10f515b0bca361021d4f51539abe8c950), [`c99f0a1cdf…`](https://stellar.expert/explorer/testnet/tx/c99f0a1cdf2a6ddce257d302ee57a14536347a5539a9a2f9b700dd1aa3430b73)
-- close: [`65c081541e…`](https://stellar.expert/explorer/testnet/tx/65c081541ef8f34d825cc67a3e43d32158e6b65df53ea85b3e2e3eddf224afe9), filled by the keeper: [`5a20b8de1a…`](https://stellar.expert/explorer/testnet/tx/5a20b8de1aea767067f4af50e0f350e7aa44ee603bef25c231eaef05b7b10532)
+One `pnpm demo` run (17 Dec 2026):
+- join (fee 10 USDC, 8 USDC reserved for payouts): [`1663d15564…`](https://stellar.expert/explorer/testnet/tx/1663d1556448fd552ebb0d40c4b9adea205d463ca6c15846d9544963444a7930)
+- market order: [`646def7ee3…`](https://stellar.expert/explorer/testnet/tx/646def7ee38da0c3ed24443d84977e7fb40b0b2ff2ad359f2b3404f92815b1ef), filled by the keeper: [`cae5097c3f…`](https://stellar.expert/explorer/testnet/tx/cae5097c3f14d5bddfdb08f0a23e605aca3b6beb1fc532d9e979bdfba85a35ee)
+- stop loss and take profit: [`6690ed1cae…`](https://stellar.expert/explorer/testnet/tx/6690ed1caea10b0a9721a5713b3765beca23e371ef1974631f6c059c68c524d2)
+- limit order, then its cancel: [`7c1e3287b0…`](https://stellar.expert/explorer/testnet/tx/7c1e3287b06efc2684b90bdac8e8ecd17f50fdac7dea35496e02aaa6e3b3050e), [`d30da14ffd…`](https://stellar.expert/explorer/testnet/tx/d30da14ffd3d6230fe3cf48a244e2d0576d4045b423ecc523bd202b5aadb9362)
+- close: [`3631fb341e…`](https://stellar.expert/explorer/testnet/tx/3631fb341ed004c31d801fa15c7625ff51621806e21d46860426f4887c95083a), filled by the keeper: [`63fce3d633…`](https://stellar.expert/explorer/testnet/tx/63fce3d633323ed74923524f26302ecc713bcd0ce6ffad3007e8425ab2a6ed1a)
 
 `pnpm proofs` (17 Dec 2026) tries what should not work, with fresh keys,
 and puts each refusal on chain as a failed transaction; `/verify` lists them
