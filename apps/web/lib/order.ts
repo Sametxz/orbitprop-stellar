@@ -157,6 +157,18 @@ export function floorPrice(
   return at > 0n ? at : undefined;
 }
 
+/**
+ * The size at which an order that fills at `at` loses `risk` when its stop
+ * loss fills at its price, with the fees of both fills. Nothing without a move
+ * between the two.
+ */
+export function sizeFor(risk: bigint, at: bigint, stopLoss: bigint, feePpm: number): bigint | undefined {
+  const move = at > stopLoss ? at - stopLoss : stopLoss - at;
+  if (risk <= 0n || at <= 0n || move === 0n) return undefined;
+  const size = (risk * at * 1_000_000n) / (move * 1_000_000n + 2n * BigInt(feePpm) * at);
+  return size > 0n ? size : undefined;
+}
+
 const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) + 999_999n) / 1_000_000n;
 
 /** A price move against the open positions that the largest size leaves room for: 0.5 %. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Side, U64_MAX, type AccountInfo, type AccountState } from "@orbitprop/sdk";
-import { checkExits, checkOrder, floorPrice, readNumber, roomFor, type Draft, type Market } from "../lib/order.ts";
+import { checkExits, checkOrder, floorPrice, readNumber, roomFor, sizeFor, type Draft, type Market } from "../lib/order.ts";
 
 const T = 10_000_000n; // one token
 const P = 10n ** 14n; // price 1
@@ -109,4 +109,19 @@ test("the price where the loss floor is reached", () => {
 
 test("nothing fits without free margin", () => {
   assert.ok(check({}, { free: 0n }).problems.size);
+});
+
+test("a size chosen by its risk loses that much at the stop loss, fees in", () => {
+  for (const [side, last, stop, risk] of [
+    [Side.Long, 103_000n * P, 101_000n * P, 100n * T],
+    [Side.Short, 103_000n * P, 103_500n * P, 50n * T],
+    [Side.Long, (12n * P) / 100n, (11n * P) / 100n, 7n * T],
+  ] as const) {
+    const size = sizeFor(risk, last, stop, btc.feePpm)!;
+    const c = check({ side, size: `${size / T}.${String(size % T).padStart(7, "0")}`, stopLoss: `${stop / P}.${String(stop % P).padStart(14, "0")}` }, { last, free: 10n ** 15n });
+    const lost = c.risk! + 2n * c.fee;
+    assert.ok(lost <= risk + 2n && lost > risk - T / 1_000n, `${lost} of ${risk}`);
+  }
+  assert.equal(sizeFor(T, P, P, 450), undefined, "no distance, no size");
+  assert.equal(sizeFor(0n, P, 2n * P, 450), undefined);
 });
