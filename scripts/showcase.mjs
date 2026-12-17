@@ -202,7 +202,10 @@ log(`paid ${formatUnits(paid)} ${USDC} to ${kp.publicKey()}; the vault has paid 
 const e = await program.evaluate(id);
 log(`challenge ${id}: stage ${Stage[e.stage]}`);
 
-const took = (ms) => `${Math.floor(ms / 60_000)}:${String(Math.round(ms / 1000) % 60).padStart(2, "0")}`;
+const took = (ms) => {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 console.log("\nTime from the start (and for the step), in minutes:");
 marks.forEach(([what, at], i) => console.log(`  ${what.padEnd(24)} ${took(at - t0).padStart(6)}  (${took(at - (marks[i - 1]?.[1] ?? t0))})`));
 
