@@ -102,9 +102,10 @@ test("an archive within the alert window raises nothing", async () => {
 
 /**
  * A chain as the keeper reads it: the accounts 1.. of our program, `open` of
- * them with a challenge that goes on, and a page of events per read.
+ * them with a challenge that goes on, `failed` with one that does not, those
+ * of `holding` stored with a position, and a page of events per read.
  */
-function chain(accounts: number, open: bigint[]) {
+function chain(accounts: number, open: bigint[], failed: bigint[] = [], holding: bigint[] = []) {
   const asked: string[] = [];
   const state = { ledger: 1_000, events: [] as unknown[], failReads: false, failEvents: undefined as Error | undefined, time: 5_000, touchedAt: 5_000n };
   const { k, logs } = keeper({ head: 1n, newTicks: 0, gapsFail: false });
@@ -126,7 +127,7 @@ function chain(accounts: number, open: bigint[]) {
         asked.push(`challenges ${ids[0]}-${ids.at(-1)}`);
         if (state.failReads) throw new Error("rpc timeout");
         assert.deepEqual(programs, [program]);
-        return { ledger: state.ledger, found: ids.filter((id) => open.includes(id)).map((id) => ({ program, challenge: { id, account: id, phase2: 0n, stage: Stage.Phase1 } })) };
+        return { ledger: state.ledger, found: ids.filter((id) => open.includes(id) || failed.includes(id)).map((id) => ({ program, challenge: { id, account: id, phase2: 0n, stage: failed.includes(id) ? Stage.Failed : Stage.Phase1 } })) };
       },
       accounts: async (ids: bigint[]) => {
         asked.push(`accounts ${ids.join(" ")}`);
@@ -135,7 +136,7 @@ function chain(accounts: number, open: bigint[]) {
           found: ids.map((id) => ({
             id,
             info: { finality_lag: 0n, resolution: 10n, limits: { idle_secs: 86_400n }, oracle: "O", manager: program, owner: "G" },
-            state: { status: Status.Active, orders: [], positions: [], intents: [], touched_at: state.touchedAt },
+            state: { status: Status.Active, orders: [], positions: holding.includes(id) ? [{ id: 1 }] : [], intents: [], touched_at: state.touchedAt },
           })),
         };
       },
@@ -185,6 +186,17 @@ test("what is stored is read once, in steps, and a failed read goes on where it 
   state.failEvents = undefined;
   await k.tick();
   assert.deepEqual(asked, ["events", "events"]);
+});
+
+test("after a restart, a challenge that is over is followed only while the venue does not have its end", async () => {
+  // Both were recorded as failed; the venue still stores account 2 with the position that the end closed.
+  const { k } = chain(3, [3n], [1n, 2n], [2n]);
+  const sent: bigint[] = [];
+  Object.assign(k, { venue: { advance: async (id: bigint) => (sent.push(id), { more: false, status: Status.Halted }) }, releaseEnded: async () => undefined });
+  await k.tick();
+  assert.deepEqual([...k.tracks.keys()], [2n, 3n]);
+  assert.deepEqual(sent, [2n]);
+  assert.equal(k.tracks.get(2n)!.over, true);
 });
 
 test("a pass reads a bounded part of what is stored", async () => {
