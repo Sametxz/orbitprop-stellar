@@ -1,1 +1,117 @@
 /* The trading terminal. */
+
+/* ---------- chart ---------- */
+/* What a canvas draws with: components/terminal/chart/inks.ts reads these. */
+.term-chart {
+  --chart-ground: #0b1517;
+  --chart-raised: #1b2a2e;
+  --chart-grid: #15252a;
+  --chart-text: #f6f1ea;
+  --chart-label: #879799;
+  --chart-up: #5cc0a0;
+  --chart-down: #ec6f58;
+  --chart-fast: #ebe08a;
+  --chart-slow: #8fb3d9;
+  --chart-band: #6f8f94;
+  --chart-rsi: #c9b3e0;
+  --chart-drawing: #9db4ff;
+  --chart-entry: #c6d3d2;
+  --chart-order: #e3cfaf;
+  --chart-stop: #ec6f58;
+  --chart-profit: #5cc0a0;
+  --chart-floor: #e08a63;
+  --chart-draft: #ebe08a;
+}
+.chart-frame {
+  position: absolute;
+  inset: 0;
+  height: auto;
+}
+.price-chart {
+  position: absolute;
+  inset: 0;
+  font-family: var(--sans);
+  outline: 0;
+}
+.price-chart[data-over="level"] canvas {
+  cursor: ns-resize !important;
+}
+.price-chart[data-over="drawing"] canvas {
+  cursor: move !important;
+}
+.price-chart[data-over="remove"] canvas {
+  cursor: pointer !important;
+}
+.price-chart.drawing canvas {
+  cursor: crosshair !important;
+}
+.legend {
+  position: absolute;
+  z-index: 3;
+  top: 6px;
+  left: 10px;
+  right: auto;
+  max-width: calc(100% - 90px);
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--chart-label);
+  font-variant-numeric: tabular-nums;
+}
+.legend p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+.aim {
+  position: absolute;
+  z-index: 4;
+  top: -10px;
+  left: -10px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--chart-label);
+  background: var(--chart-raised);
+  cursor: pointer;
+}
+.aim::before,
+.aim::after {
+  content: "";
+  position: absolute;
+  inset: 8.5px 5px;
+  background: var(--chart-text);
+}
+.aim::after {
+  transform: rotate(90deg);
+}
+.aim[hidden] {
+  display: none;
+}
+.unmark,
+.latest {
+  position: absolute;
+  z-index: 4;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--chart-label);
+  border-radius: 0;
+  background: var(--chart-raised);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--chart-text);
+  cursor: pointer;
+}
+.unmark {
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.latest {
+  right: 84px;
+  bottom: 36px;
+}
+.unmark:hover,
+.latest:hover {
+  border-color: var(--chart-text);
+}
