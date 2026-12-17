@@ -34,9 +34,9 @@ export function questions(links: { venue?: string; prices?: string; code: string
         <>
           An account’s orders are in the {to(links.venue, "trading venue")} and its prices in the {to(links.prices, "price adapter")}. Both are
           public. <a href="/verify">The verify page</a> replays an account from them in your browser, and an agent can do the same with{" "}
-          <code>verify_account</code>. It reads about the last week, which is how long public nodes keep events. It checks every order and
-          fill, and if the account was opened within that week also its balance, its margin and both loss limits at every price, so whether it ended
-          when it should and not before.
+          <code>verify_account</code>. It checks every order and fill, the balance, the margin and both loss limits at every price, so whether the
+          account ended when it should and not before. Public nodes forget events after about a week. Older ones come from a copy we keep, and each is
+          compared with the hash that the ledger holds of every transaction, so you do not have to trust the copy.
         </>
       ),
     },

@@ -1,14 +1,13 @@
 // Prices read from the entries that a price contract keeps them in. Its own
 // `prices_range` gives 32 ticks of one market per call; one request for
 // entries brings days of every market. The contract answers with exactly what
-// it has stored, so both ways give the same prices. Verifying an account does
-// not use this: it asks the contract itself.
+// it has stored, so both ways give the same prices.
 
 import { Address, nativeToScVal, scValToNative, xdr, type rpc } from "@stellar/stellar-sdk";
 import { instanceKey, instanceStore, readEntries } from "./ledger.js";
 import { reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
 import type { Asset } from "./oracle.js";
-import { rangeReader, readMarks, usable, type Marks } from "./verify.js";
+import { rangeReader, readMarks, usable, type Marks } from "./marks.js";
 
 /** Ticks per entry of an adapter's archive (CHUNK_TICKS in contracts/reflector-adapter). */
 const ARCHIVE_TICKS = 32n;

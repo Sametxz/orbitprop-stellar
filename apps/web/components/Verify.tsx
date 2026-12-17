@@ -410,11 +410,13 @@ function CheckAccount({ example }: { example?: string }) {
           limits and take profits at their own price once a published one reaches it. Fees, profits, cancels and refused requests have to match, too.
         </p>
         <p>
-          If the account was opened within the last week, all of it has to come out the same: the balance, the margin of every order, and the equity at
-          every price, held against both loss limits. It has to end at the first price that breaks one, or once nobody has used it for too long, and
-          not before.
+          All of it has to come out the same: the balance, the margin of every order, and the equity at every price, held against both loss limits. The
+          account has to end at the first price that breaks one, or once nobody has used it for too long, and not before.
         </p>
-        <p>Public nodes keep events for about a week. Of an older account it checks what is left. Checks it could not make are listed.</p>
+        <p>
+          Public nodes keep events for about a week. Older ones come from a copy we keep, and nobody has to trust it: the ledger holds a hash of what every
+          transaction did, for good, and each copy is compared with it. Checks it could not make are listed.
+        </p>
       </details>
     </>
   );
@@ -430,6 +432,14 @@ function verdict({ ending: end, unwritten }: AccountAudit): string {
   const at = dateTime(end.tick);
   if (end.breach === undefined) return `It ended on ${at}, as nobody had used it for too long. At no price was its equity below a loss limit.`;
   return `It ended on ${at}, at the first price that took its equity, ${tokens(end.equity)}, below ${end.breach === Breach.Daily ? "that day’s loss limit" : "its max-loss floor"}.`;
+}
+
+/** Where the events came from that public nodes no longer have. */
+function copied({ transactions: n, matched }: NonNullable<AccountAudit["kept"]>): string {
+  const one = n === 1;
+  return `Public nodes no longer have the events of ${one ? "one of its transactions" : `${n} of its transactions`}, so ${one ? "it was" : "they were"} read from our copy. The ledger keeps a hash of what every transaction did, and ${
+    matched === n ? (one ? "the copy matches it" : "every copy matches its own") : `${matched} of ${n} could be matched with it`
+  }.`;
 }
 
 function AuditView({ audit }: { audit: AccountAudit }) {
@@ -461,6 +471,7 @@ function AuditView({ audit }: { audit: AccountAudit }) {
         <p>Its balance of {tokens(audit.balance)} is the start plus its profits minus its fees.</p>
       )}
       {audit.limitsReplayed && <p>{verdict(audit)}</p>}
+      {audit.kept && <p>{copied(audit.kept)}</p>}
       {!ok && (
         <ul className="note bad">
           {audit.problems.map((p) => (

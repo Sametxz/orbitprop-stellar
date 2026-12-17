@@ -190,7 +190,7 @@ function Sealed() {
       "Your prices",
       "Reflector, a public oracle, publishes a price every five minutes: the average of the trades in them. Your order fills at the first one that begins after it, so nobody can know it in advance. Sprint, the demo, runs on made-up prices that are public in advance, so its maximum reward is below its fee.",
     ],
-    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can work it out again and compare, for as long as public nodes keep an account’s events: about a week."],
+    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can work it out again in a browser and compare."],
     ["Your reward", "The most you can earn moves into a reserve in the same transaction that sells you the challenge. The admin cannot withdraw it. Your claim pays it out, or it returns to the vault if the challenge ends."],
   ];
   return (
@@ -385,7 +385,7 @@ function Compare() {
         The contract decides, and your own <code>claim()</code> pays it.
       </Fragment>,
     ],
-    ["Can I check all this?", "Partly.", "Usually payouts, not the evaluation.", "Yes.", "Orders, prices and results are on chain; the full check reaches back about a week."],
+    ["Can I check all this?", "Partly.", "Usually payouts, not the evaluation.", "Yes.", "Orders, prices and results are on chain, and your browser can replay them."],
     ["Is it real money today?", "In part.", "Fees and payouts are real; trading is often simulated.", "No.", "Testnet only. Test assets have no value."],
   ];
   return (

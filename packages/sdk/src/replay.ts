@@ -6,7 +6,8 @@
 
 import { Breach, CancelReason, type AccountInfo } from "@orbitprop/contracts/venue";
 import { dailyFloor, divFloor, positionPnl } from "./pnl.js";
-import { fillFee, isEntry, lastMark, type Fill, type Marks, type PlacedOrder, type Reached } from "./verify.js";
+import { lastMark, type Marks } from "./marks.js";
+import { fillFee, isEntry, type Fill, type PlacedOrder, type Reached } from "./verify.js";
 
 const DAY_SECS = 86_400n;
 

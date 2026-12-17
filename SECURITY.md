@@ -280,9 +280,16 @@ their free funds are 0:
 - They take the venue's word for what a trader asked for. The proof of that is
   the transaction the trader signed, which is on chain too. A request that is
   refused at once is a failed transaction and leaves no event.
-- They can only read events the RPC still keeps (about 7 days on testnet). Of
-  an older account they check what is left, without its balance, margin and
-  loss limits, and report it as not fully verified rather than as clean.
+- Public RPCs forget events after about 7 days. Before that,
+  `pnpm keep:events` writes those of our two contracts to
+  `deployments/<network>-events.json`, and what an RPC no longer has is read
+  from there. Nobody has to trust the file. The result of every contract call
+  in the ledger is the SHA-256 of what the call returned and emitted; Horizon
+  keeps that result long after the events are gone, and every transaction
+  taken from the file is compared with it (`packages/sdk/src/kept.ts`). One
+  with another hash is a problem, and one that could not be looked up an open
+  check. What neither the RPC nor the file has is reported as not checked,
+  never as clean.
 - The contracts' WASM hashes on chain are compared with those recorded at
   deployment; the README says how CI builds and records them. With the pinned
   toolchain a build repeats: on 17 Dec 2026 a Windows computer and CI's Linux

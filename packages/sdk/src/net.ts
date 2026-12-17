@@ -1,5 +1,6 @@
 import { rpc, scValToNative } from "@stellar/stellar-sdk";
 import type { ChainlinkFeeds } from "./chainlink.js";
+import type { ReadKept } from "./kept.js";
 
 /** One entry of config/networks.json. */
 export interface Network {
@@ -78,6 +79,8 @@ export interface Deployment {
   };
   /** Deployments with a venue of their own that this one took the place of, newest first. */
   earlier?: Array<{ deployedAt?: string; venue: string; programs: string[] }>;
+  /** Reads events that the RPC has forgotten. Not in the file: whoever loads it knows where they are kept. */
+  kept?: ReadKept;
 }
 
 /** Every Reflector adapter of a deployment, the current one first. Accounts keep the one they were opened on. */

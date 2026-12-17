@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Error as VenueError } from "@orbitprop/contracts/venue";
-import { CancelReason, Side, Status, auditAccount, type AccountRecord, type IntentReq, type OrbitEvent, type OrderReq, type RangeReader } from "../src/index.js";
+import { CancelReason, Side, Status, auditAccount, usable, type AccountRecord, type IntentReq, type MarksReader, type OrbitEvent, type OrderReq } from "../src/index.js";
 
 // Accounts as the Rust engine ran them (crates/orbit-core/examples/accounts.rs):
 // the check must find nothing wrong with them, and must find what is changed.
@@ -94,13 +94,13 @@ function recordOf(r: Run): AccountRecord {
   };
 }
 
-const reader = (r: Run): RangeReader => async (asset, from, n) => {
+const reader = (r: Run): MarksReader => async (asset, from, to, resolution) => {
   const series = r.prices[Number(asset.values[0])]!;
-  return Array.from({ length: n }, (_, i) => {
-    const timestamp = from + BigInt(i * r.resolution);
-    const price = series[(Number(timestamp) - r.first) / r.resolution];
-    return price === null || price === undefined ? undefined : { price: BigInt(price), timestamp };
+  const marks = Array.from({ length: Number((to - from) / resolution) + 1 }, (_, i) => {
+    const price = series[(Number(from) - r.first) / r.resolution + i];
+    return price === null || price === undefined ? undefined : usable(BigInt(price));
   });
+  return { from, resolution, marks };
 };
 
 const audit = (r: Run, shown: Run = r) => auditAccount(recordOf(shown), reader(r));

@@ -372,6 +372,8 @@ export class OrbitTools {
         : null,
       /** A later price has ended it, and no transaction has written that yet: the rest here is of the account before. */
       ended_but_not_written: a.unwritten !== undefined,
+      /** Transactions whose events the RPC no longer has, read from our copy, and how many of them match the ledger's own hash. */
+      from_copy: a.kept ?? null,
       problems: a.problems,
       unverified: a.unverified,
     };

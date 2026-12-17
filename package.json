@@ -13,6 +13,7 @@
     "showcase": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/showcase.mjs",
     "orders": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/orders.mjs",
     "proofs": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/proofs.mjs",
+    "keep:events": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/keep-events.mjs",
     "deploy:local": "node scripts/deploy.mjs local",
     "deploy:testnet": "node scripts/deploy.mjs testnet",
     "gen:clients": "node scripts/gen-clients.mjs",

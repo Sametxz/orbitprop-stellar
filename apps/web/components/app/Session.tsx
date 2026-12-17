@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { holdings, paymentAsset, pickRpc, type Deployment, type Holdings, type Network } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { explorer } from "@/lib/explorer";
+import { readKept } from "@/lib/kept";
 import { short, tokens } from "@/lib/format";
 import { WalletMissing, connectWallet, forgetWallet, guestSecret, rememberWallet, restoreWallet, stopWaiting, walletOptions, type Connection, type WalletOption } from "@/lib/wallets";
 
@@ -43,7 +44,8 @@ export function useSession(): Session {
 }
 
 /** Network, deployment and wallet for every page of the app, with the wallet dialog. */
-export function SessionProvider({ network: given, deployment, children }: { network: Network; deployment: Deployment; children: ReactNode }) {
+export function SessionProvider({ network: given, deployment: read, children }: { network: Network; deployment: Deployment; children: ReactNode }) {
+  const deployment = useMemo(() => ({ ...read, kept: readKept }), [read]);
   // The server chose an RPC that answered as the page was made. An open page outlives that.
   const [network, setNetwork] = useState(given);
   const looked = useRef(-Infinity);
