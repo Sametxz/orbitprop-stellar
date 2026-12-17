@@ -433,6 +433,9 @@ export function rangeReader(network: Network, deployment: Deployment, oracle: st
 /** Most ticks of each market read before the account's cursor. */
 export const MAX_SCAN_TICKS = 2_048;
 
+/** A price, if it is one the engine would use. */
+export const usable = (price: bigint | undefined): bigint | undefined => (price !== undefined && price >= 1n && price <= MAX_PRICE ? price : undefined);
+
 /** Prices `from..=to` of one asset, keeping only those the engine would use. */
 export async function readMarks(read: RangeReader, asset: Asset, from: bigint, to: bigint, res: bigint): Promise<Marks> {
   const marks: Array<bigint | undefined> = [];
@@ -442,7 +445,7 @@ export async function readMarks(read: RangeReader, asset: Asset, from: bigint, t
     const got = await read(asset, t, Math.min(want, 32));
     if (got.length === 0) break;
     for (const p of got) {
-      marks.push(p && p.timestamp === t && p.price >= 1n && p.price <= MAX_PRICE ? p.price : undefined);
+      marks.push(p && p.timestamp === t ? usable(p.price) : undefined);
       t += res;
     }
   }

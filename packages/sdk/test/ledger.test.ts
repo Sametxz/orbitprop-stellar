@@ -61,8 +61,8 @@ function server(stored: Map<string, xdr.ScVal>, ledgers = [100]) {
       const entries = keys.flatMap((k) => {
         assert.ok(k.type === "contractData");
         const { contract, key, durability } = k.contractData;
-        const [name, id] = scValToNative(key) as [string, bigint | string];
-        const val = stored.get(`${Address.fromScAddress(contract).toString()} ${name} ${id}`);
+        const name = key.type === "scvLedgerKeyContractInstance" ? "itself" : (scValToNative(key) as [string, bigint | string]).join(" ");
+        const val = stored.get(`${Address.fromScAddress(contract).toString()} ${name}`);
         if (!val) return [];
         const data = new xdr.ContractDataEntry({ ext: xdr.ExtensionPoint.v0(), contract, key, durability, val });
         return [{ key: k, val: xdr.LedgerEntryData.contractData(data) }];
@@ -126,4 +126,29 @@ test("each program's accounts are a row of their own; one that opened none has n
   const { ledger, found } = await new LedgerReader(network, VENUE, s).opened([BEFORE, OURS]);
   assert.deepEqual([ledger, s.asked], [100, [2]]);
   assert.deepEqual(found, [{ program: OURS, first: 1_000_000_001n, count: 12n }]);
+});
+
+test("a challenge, its account, its delegate and the archive's newest tick take one request", async () => {
+  const instance = xdr.ScVal.scvContractInstance(
+    new xdr.ScContractInstance({
+      executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
+      storage: [new xdr.ScMapEntry({ key: xdr.ScVal.scvVec([sym("Head")]), val: u64(1_200n) })],
+    }),
+  );
+  const stored = new Map<string, xdr.ScVal>([
+    [`${OURS} Challenge 3`, struct({ account: u64(7n), id: u64(3n), phase2: u64(7n), stage: u32(1), trader: at(TRADER) })],
+    [`${VENUE} State 7`, state],
+    [`${VENUE} Delegate 7`, struct({ key: at(TRADER), until_ledger: u32(101) })],
+    [`${ORACLE} itself`, instance],
+  ]);
+  const s = server(stored, [101, 102]);
+  const reader = new LedgerReader(network, VENUE, s);
+  const now = await reader.standing(OURS, 3n, 7n, ORACLE);
+  assert.deepEqual([now!.ledger, now!.challenge.account, now!.state.balance, now!.head], [101, 7n, 990n, 1_200n]);
+  assert.deepEqual(now!.delegate, { key: TRADER, until_ledger: 101 });
+  assert.equal((await reader.standing(OURS, 3n, 7n, ORACLE))!.delegate, undefined, "a ledger later it may not act any more");
+  assert.deepEqual(s.asked, [4, 4]);
+  stored.delete(`${ORACLE} itself`);
+  assert.equal((await reader.standing(OURS, 3n, 7n, ORACLE))!.head, undefined);
+  assert.equal(await reader.standing(OURS, 3n, 8n, ORACLE), undefined, "an account that is not there");
 });
