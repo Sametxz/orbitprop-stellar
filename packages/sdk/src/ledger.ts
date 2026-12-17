@@ -31,6 +31,12 @@ export interface Row {
   count: bigint;
 }
 
+/** How many challenges somebody has bought from one program. */
+export interface Bought {
+  program: string;
+  challenges: number;
+}
+
 export interface StoredAccount {
   id: bigint;
   info: venueGen.AccountInfo;
@@ -92,6 +98,12 @@ export class LedgerReader {
       ledger,
       found: found.map(({ contract, val }) => ({ program: contract, challenge: challengeFrom(scValToNative(val) as object) })),
     };
+  }
+
+  /** How many challenges `trader` has bought from each of `programs`; one they bought nothing from is left out. */
+  async bought(programs: readonly string[], trader: string): Promise<Read<Bought>> {
+    const { ledger, found } = await this.entries(programs.map((p) => entryKey(p, "Trader", trader)));
+    return { ledger, found: found.map(({ contract, val }) => ({ program: contract, challenges: (scValToNative(val) as bigint[]).length })) };
   }
 
   /** The accounts among `ids` that exist: their terms and their state as written on chain. */

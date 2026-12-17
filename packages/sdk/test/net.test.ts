@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDeployment, reflectorAdapters, rpcServer, type Network } from "../src/index.js";
+import { parseDeployment, reflectorAdapters, replacedPrograms, rpcServer, type Network } from "../src/index.js";
 
 const local: Network = {
   name: "local",
@@ -31,6 +31,22 @@ test("reflectorAdapters lists the current adapter, then those it replaced", () =
   const at = (a: object) => ({ ...d, contracts: { ...d.contracts, reflector_adapter: { id: "C1", source: "C0", ...a } } });
   assert.deepEqual(reflectorAdapters(at({})), ["C1"]);
   assert.deepEqual(reflectorAdapters(at({ replaces: ["C2", "C3"] })), ["C1", "C2", "C3"]);
+});
+
+test("replacedPrograms lists those on this venue, then those on the venues before it", () => {
+  const d = parseDeployment(good, local);
+  assert.deepEqual(replacedPrograms(d), []);
+  const all = {
+    ...d,
+    contracts: { ...d.contracts, prop_challenge: { ...d.contracts.prop_challenge, replaces: ["P2"] } },
+    earlier: [
+      { venue: "V2", programs: ["P3", "P4"] },
+      { venue: "V1", programs: ["P5"] },
+    ],
+  };
+  assert.deepEqual(replacedPrograms(all), ["P2", "P3", "P4", "P5"]);
+  assert.throws(() => parseDeployment(all, local), /replaced program/);
+  assert.equal(parseDeployment({ ...good, earlier: [{ venue: ID, programs: [ID] }] }, local).earlier!.length, 1);
 });
 
 test("rpcServer allows http only for http URLs", () => {

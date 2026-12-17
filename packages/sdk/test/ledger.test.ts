@@ -92,6 +92,13 @@ test("accounts are read in bulk, with their orders, and one without both entries
   assert.deepEqual(st.orders[0]!.req, { tag: "Open", values: [{ market: 0, side: Side.Short, notional: 50n }] });
 });
 
+test("what somebody bought from several programs takes one request, and none of their code", async () => {
+  const s = server(new Map([[`${BEFORE} Trader ${TRADER}`, xdr.ScVal.scvVec([u64(3n), u64(8n)])]]));
+  const { found } = await new LedgerReader(network, VENUE, s).bought([OURS, BEFORE], TRADER);
+  assert.deepEqual(found, [{ program: BEFORE, challenges: 2 }]);
+  assert.deepEqual(s.asked, [2]);
+});
+
 test("challenges of several programs are found among the venue's accounts, 200 keys a request", async () => {
   const challenge = (id: bigint) => struct({ account: u64(id), id: u64(id), stage: u32(0), trader: at(TRADER) });
   const s = server(

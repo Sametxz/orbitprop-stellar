@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Stage, isAccountAddress, isOver } from "@orbitprop/sdk";
+import { OnReplaced } from "@/components/app/Replaced";
 import { Track } from "@/components/app/Track";
 import { Figure, Head } from "@/components/app/ui";
 import { assetName, displayName } from "@/lib/catalog";
-import { readTrader } from "@/lib/chain";
+import { readBefore, readTrader } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { explorer } from "@/lib/explorer";
 import { day, short, tokens } from "@/lib/format";
@@ -24,7 +25,7 @@ export default async function TraderPage({ params }: Props) {
   const { address } = await params;
   if (!isAccountAddress(address)) notFound();
   const { network, deployment } = await liveConfig();
-  const rows = await readTrader(network, deployment, address);
+  const [rows, before] = await Promise.all([readTrader(network, deployment, address), readBefore(network, deployment, address)]);
   const asset = assetName(deployment);
   const funded = rows.filter((r) => r.challenge.funded_at > 0n).length;
   const paid = rows.reduce((a, r) => a + r.challenge.paid, 0n);
@@ -44,7 +45,11 @@ export default async function TraderPage({ params }: Props) {
       </Head>
       <section className="block on-dark">
         <div className="wrap">
-          {rows.length === 0 && <p className="lead">This address has not bought a challenge.</p>}
+          {rows.length === 0 && (
+            <p className="lead">
+              {before?.length === 0 ? "This address has not bought a challenge." : "This address has bought no challenge from the current contracts."}
+            </p>
+          )}
           <ul className="challenges">
             {rows.map(({ challenge: c, product, evaluation, summary }) => {
               const s = standing(product.product, evaluation.stage, summary);
@@ -88,6 +93,7 @@ export default async function TraderPage({ params }: Props) {
               );
             })}
           </ul>
+          <OnReplaced network={network} bought={before ?? []} />
         </div>
       </section>
     </>

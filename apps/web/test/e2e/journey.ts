@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { chromium, type Page } from "playwright-core";
-import { PropChallenge, Stage, Venue, rpcServer } from "@orbitprop/sdk";
+import { PropChallenge, Stage, Venue, replacedPrograms, rpcServer } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { ASSETS, RESOLUTION, pingPong, syntheticSeries } from "../../../../scripts/lib/series.mjs";
 import { bestWindow } from "../../../../scripts/lib/windows.mjs";
@@ -237,6 +237,20 @@ async function closeAll(page: Page) {
   log("one button closed two positions");
 }
 
+/** Contracts that were replaced are listed, and the record of somebody who bought there says so. */
+async function replaced(page: Page) {
+  const programs = replacedPrograms(deployment);
+  if (programs.length === 0) return log("no contracts were replaced here");
+  const first = await Promise.all(programs.map((id) => new PropChallenge(network, id).challenge(1n).catch(() => undefined)));
+  const trader = first.find((c) => c)?.trader;
+  assert.ok(trader, "a replaced program sold challenge 1");
+  await page.goto(`${SITE}/trader/${trader}`);
+  await page.getByText("on contracts that newer ones have replaced").waitFor();
+  await page.goto(`${SITE}/transparency`);
+  await page.getByRole("heading", { name: "Contracts before these." }).waitFor();
+  log("the public record and /transparency name the contracts that were replaced");
+}
+
 async function journey() {
   const browser = await chromium.launch({ channel });
   try {
@@ -353,6 +367,7 @@ async function journey() {
       log("the payout is claimed, and the certificate shows it");
     }
 
+    await replaced(page);
     await page.goto(SITE);
     await page.getByRole("heading", { level: 1 }).waitFor();
     assert.equal((await page.goto(`${SITE}/no-such-page`))?.status(), 404);

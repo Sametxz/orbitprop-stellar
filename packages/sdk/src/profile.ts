@@ -4,8 +4,8 @@
 
 import { scValToNative } from "@stellar/stellar-sdk";
 import { Stage, type Challenge, type Evaluation, type ProductEntry } from "@orbitprop/contracts/prop-challenge";
-import { LedgerReader, entryKey } from "./ledger.js";
-import { rpcServer, type Deployment, type Network } from "./net.js";
+import { LedgerReader, entryKey, type Bought } from "./ledger.js";
+import { replacedPrograms, rpcServer, type Deployment, type Network } from "./net.js";
 import { PropChallenge, isOver } from "./programs.js";
 import { Venue, type AccountSummary } from "./venue.js";
 
@@ -92,6 +92,18 @@ export async function traderChallenges(network: Network, deployment: Deployment,
     }),
   );
   return rows.reverse();
+}
+
+/**
+ * What a trader bought from programs that were replaced since, newest first.
+ * {@link traderChallenges} does not have these: they run on contracts that
+ * this version of the SDK may no longer know how to read. One request.
+ */
+export async function boughtBefore(network: Network, deployment: Deployment, trader: string): Promise<Bought[]> {
+  const programs = replacedPrograms(deployment);
+  if (programs.length === 0) return [];
+  const { found } = await new LedgerReader(network, deployment.contracts.venue.id).bought(programs, trader);
+  return programs.flatMap((p) => found.filter((f) => f.program === p));
 }
 
 /**

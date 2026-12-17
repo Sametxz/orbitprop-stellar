@@ -76,6 +76,8 @@ export interface Deployment {
       replaces?: string[];
     };
   };
+  /** Deployments with a venue of their own that this one took the place of, newest first. */
+  earlier?: Array<{ deployedAt?: string; venue: string; programs: string[] }>;
 }
 
 /** Every Reflector adapter of a deployment, the current one first. Accounts keep the one they were opened on. */
@@ -88,6 +90,15 @@ export function reflectorAdapters(deployment: Deployment): string[] {
 export function challengePrograms(deployment: Deployment): string[] {
   const p = deployment.contracts.prop_challenge;
   return [p.id, ...(p.replaces ?? [])];
+}
+
+/**
+ * Every challenge program that was replaced, newest first: those on this
+ * venue, then those on the venues before it. They sell nothing any more, but
+ * the challenges bought there go on there.
+ */
+export function replacedPrograms(deployment: Deployment): string[] {
+  return [...(deployment.contracts.prop_challenge.replaces ?? []), ...(deployment.earlier ?? []).flatMap((d) => d.programs)];
 }
 
 /** Validate a parsed deployments/<network>.json against its network. */
@@ -104,6 +115,7 @@ export function parseDeployment(json: unknown, network: Network): Deployment {
   if (pc.asset && !(typeof pc.asset.code === "string" && /^G[A-Z2-7]{55}$/.test(pc.asset.issuer ?? ""))) {
     throw new Error("deployment: prop_challenge.asset needs a code and an issuer");
   }
+  if (!replacedPrograms(d).every(id)) throw new Error("deployment: a replaced program has no valid id");
   return d;
 }
 

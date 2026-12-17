@@ -3,10 +3,12 @@ import {
   OrbitError,
   PropChallenge,
   allChallenges,
+  boughtBefore,
   paymentAsset,
   quoteWithXlm,
   traderChallenges,
   vaultHoldings,
+  type Bought,
   type Challenge,
   type Deployment,
   type Network,
@@ -70,6 +72,11 @@ export async function readXlmPrices(network: Network, deployment: Deployment, pl
 /** A trader's challenges, newest first. */
 export function readTrader(network: Network, deployment: Deployment, trader: string): Promise<TraderChallenge[]> {
   return traders.get(`${keyOf("trader", deployment)}:${trader}`, () => traderChallenges(network, deployment, trader));
+}
+
+/** What a trader bought from contracts that were replaced since; nothing when that cannot be read. */
+export function readBefore(network: Network, deployment: Deployment, trader: string): Promise<Bought[] | undefined> {
+  return traders.get(`${keyOf("before", deployment)}:${trader}`, () => boughtBefore(network, deployment, trader)).catch(() => undefined);
 }
 
 /** One challenge with its product; nothing if there is no such challenge. */

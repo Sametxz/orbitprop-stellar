@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Stage, challengeTotals } from "@orbitprop/sdk";
+import { Stage, challengeTotals, replacedPrograms } from "@orbitprop/sdk";
+import { Contracts } from "@/components/app/Replaced";
 import { Figure, Head, Section, TxLink } from "@/components/app/ui";
 import { assetName } from "@/lib/catalog";
 import { readBooks, readPlans } from "@/lib/chain";
@@ -38,6 +39,7 @@ export default async function TransparencyPage() {
   const share = (v: bigint) => (held > 0n ? `${Number((v * 10_000n) / held) / 100}%` : "0%");
 
   const cheats = cheatProofs();
+  const replaced = replacedPrograms(deployment);
 
   return (
     <>
@@ -226,6 +228,18 @@ export default async function TransparencyPage() {
             <Link className="link" href="/verify">
               Check the contracts and any account yourself
             </Link>
+          </p>
+        </Section>
+      )}
+
+      {replaced.length > 0 && (
+        <Section tone="night" title="Contracts before these.">
+          <p className="lead">
+            Nobody can change a contract here, so every fix is a new contract. Those it replaced sell nothing any more. Challenges bought there go on by
+            the rules they were sold with, and what was set aside for them stays there. The figures above leave them out.
+          </p>
+          <p className="after">
+            Newest first: <Contracts network={network} ids={replaced} />
           </p>
         </Section>
       )}

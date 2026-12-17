@@ -201,7 +201,9 @@ program, and those challenges keep running under the old code.
 - **A new program on the same venue** (`deploy.mjs --program-only`): our
   keeper serves the old program's challenges until they end, and goes on
   archiving prices for them if the price archive was replaced too. The web
-  app lists challenges through the current program only.
+  app lists challenges through the current program only; of an address with
+  challenges on a program before it, it says how many and where, and
+  `/transparency` names every program that was replaced.
 - **A new venue** (`deploy.mjs`): our keeper and web app serve the current
   one. Anyone can still advance accounts on an earlier one, extend its price
   archive and claim from its program, with the code of the commit it was

@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Stage, Status, isOver, traderChallenges, type TraderChallenge } from "@orbitprop/sdk";
+import { Stage, Status, boughtBefore, isOver, traderChallenges, type Bought, type TraderChallenge } from "@orbitprop/sdk";
 import { assetName, displayName } from "@/lib/catalog";
 import { errorText } from "@/lib/errors";
 import { dateTime, day, short, signed, tokens } from "@/lib/format";
 import { STAGES, endsSoon, standing } from "@/lib/standing";
+import { OnReplaced } from "./Replaced";
 import { HeldText, useHoldings, useSession } from "./Session";
 import { Track } from "./Track";
 import { Figure, Head } from "./ui";
@@ -19,6 +20,7 @@ export function Dashboard() {
   const address = connection?.signer.address;
   const held = useHoldings();
   const [rows, setRows] = useState<TraderChallenge[]>();
+  const [before, setBefore] = useState<Bought[]>([]);
   const [error, setError] = useState<string>();
   const asset = assetName(deployment);
 
@@ -47,6 +49,20 @@ export function Dashboard() {
     return () => {
       live = false;
       clearInterval(t);
+    };
+  }, [network, deployment, address]);
+
+  useEffect(() => {
+    setBefore([]);
+    if (!address) return;
+    let live = true;
+    // If it cannot be read, the page only says less.
+    boughtBefore(network, deployment, address).then(
+      (b) => live && setBefore(b),
+      () => undefined,
+    );
+    return () => {
+      live = false;
     };
   }, [network, deployment, address]);
 
@@ -98,7 +114,7 @@ export function Dashboard() {
           {!rows && !error && <p className="soft">Reading your challenges from the chain…</p>}
           {rows?.length === 0 && (
             <div className="empty">
-              <h2>No challenge yet.</h2>
+              <h2>{before.length > 0 ? "No challenge on the current contracts." : "No challenge yet."}</h2>
               <p className="lead">Pick a size, or try Sprint: a demo on replayed prices that takes minutes instead of weeks.</p>
               <div className="row">
                 <Link className="btn" href="/plans">
@@ -156,6 +172,7 @@ export function Dashboard() {
               </div>
             </>
           )}
+          <OnReplaced network={network} bought={before} />
           {rows && rows.length > 0 && (
             <div className="row after">
               <Link className="btn quiet" href="/plans">
