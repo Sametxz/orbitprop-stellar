@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { candles, frameName, frames, span, type Span } from "@/lib/candles";
+import { candles, frameName, frames, span } from "@/lib/candles";
 import { assetLabel, clock, price } from "@/lib/format";
+import { fillOf, windowName, windowOf } from "@/lib/market";
 import { PriceChart, type ChartKind, type FillMark, type Level } from "./PriceChart";
 import { minutes, useClock } from "./Status";
 import { signedPercent } from "./Strip";
 import type { Account, AccountSetup } from "./useAccount";
-import type { Prices } from "./usePrices";
+import { seriesOf, type Prices } from "./usePrices";
 
 interface Look {
   kind: ChartKind;
@@ -45,16 +46,10 @@ export function useLook(resolution: bigint | undefined) {
   return { ...look, size, sizes: all.all, change, setSize: (s: number) => change({ size: { ...look.size, [String(resolution)]: s } }) };
 }
 
-/** High, low and change are over a day, or over an hour of the fast demo prices. */
-export const windowOf = (resolution: bigint) => (resolution < 60n ? 3_600 : 86_400);
-
-/** "24 h", or less when the prices do not go back that far. */
-const windowName = (s: Span, want: number) => (s.secs >= want * 0.95 ? `${want / 3_600} h` : s.secs >= 3_600 ? `${Math.floor(s.secs / 3_600)} h` : `${Math.floor(s.secs / 60)} min`);
-
 /** The markets, and the price of the one on screen with its recent range. */
 export function Quote({ setup, market, onMarket, prices }: { setup: AccountSetup; market: number; onMarket: (i: number) => void; prices: Prices }) {
   const { info, decimals } = setup;
-  const { ticks } = prices;
+  const { ticks } = seriesOf(prices, market);
   const last = ticks.at(-1);
   const want = windowOf(info.resolution);
   const recent = useMemo(() => span(ticks, want), [ticks, want]);
@@ -112,7 +107,7 @@ export function Market(props: {
 }) {
   const { a, setup, market, prices, look } = props;
   const { info, decimals } = setup;
-  const { ticks } = prices;
+  const { ticks } = seriesOf(prices, market);
   const list = useMemo(() => candles(ticks, look.size), [ticks, look.size]);
   return (
     <div className="market">
@@ -164,16 +159,12 @@ export function Market(props: {
   );
 }
 
-/** Seconds until an order sent now is in a ledger: they close about every five. */
-const LANDS_SECS = 5;
-
 /** How long a market order sent now takes: to a ledger, to the next tick after it, and until that price is final. */
 function NextFill({ a, resolution, lag }: { a: Account; resolution: bigint; lag: bigint }) {
   const now = Math.floor(useClock(a));
-  const res = Number(resolution);
   return (
     <p className="soft next">
-      Next fill in about <b>{minutes((Math.floor((now + LANDS_SECS) / res) + 1) * res + Number(lag) - now)}</b>
+      Next fill in about <b>{minutes(fillOf(now, resolution, lag).known - now)}</b>
     </p>
   );
 }

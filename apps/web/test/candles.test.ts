@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { average, candles, frameName, frames, span, suggestExits, type Tick } from "../lib/candles.ts";
+import { candles, frameName, frames, span, suggestExits, type Tick } from "../lib/candles.ts";
 
 const ticks = (start: number, step: number, prices: number[]): Tick[] => prices.map((p, i) => ({ tick: BigInt(start + i * step), price: BigInt(p) }));
 
@@ -51,11 +51,6 @@ test("every candle length is a whole number of ticks", () => {
   }
   assert.deepEqual(frames(10n).all.map(frameName), ["30s", "1m", "5m", "15m"]);
   assert.deepEqual(frames(300n).all.map(frameName), ["5m", "15m", "1h", "4h"]);
-});
-
-test("the average starts at the nth close", () => {
-  assert.deepEqual(average([2, 4, 6, 10], 3), [undefined, undefined, 4, 7]);
-  assert.deepEqual(average([1], 3), [undefined]);
 });
 
 test("the span covers the time asked for, or what there is", () => {

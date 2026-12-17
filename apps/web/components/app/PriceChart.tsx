@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AutoscaleInfo, IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, SeriesMarker, Time, UTCTimestamp } from "lightweight-charts";
-import { average, frameName, type Candle } from "@/lib/candles";
+import { frameName, type Candle } from "@/lib/candles";
 import { clock, dateTime, price, priceDigits } from "@/lib/format";
+import { ema } from "@/lib/indicators";
 import { Extremes } from "./extremes";
 import { signedPercent } from "./Strip";
 
@@ -219,7 +220,7 @@ export function PriceChart(props: {
     const of = (v: bigint) => Number(v) / scale;
     const closes = list.map((b) => of(b.close));
     const bar = (b: Candle) => ({ time: b.time as UTCTimestamp, open: of(b.open), high: of(b.high), low: of(b.low), close: of(b.close), value: of(b.close) });
-    const means = c.averages.map(({ n, series }) => ({ series, values: average(closes, n) }));
+    const means = c.averages.map(({ n, series }) => ({ series, values: ema(closes, n) }));
     const old = shown.current;
     const first = list[0]?.time;
     if (old.key === key && old.first === first && first !== undefined) {
@@ -345,7 +346,7 @@ function Legend({ name, size, c, list, decimals, averages }: { name: string; siz
   const means = useMemo(() => {
     if (!averages) return undefined;
     const closes = list.map((b) => Number(b.close));
-    return AVERAGES.map(({ n, color }) => ({ n, color, values: average(closes, n) }));
+    return AVERAGES.map(({ n, color }) => ({ n, color, values: ema(closes, n) }));
   }, [averages, list]);
   const i = means ? list.indexOf(c) : -1;
   return (

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Oracle,
   PriceArchive,
   PropChallenge,
   Venue,
@@ -13,20 +12,18 @@ import {
   rpcServer,
   reflectorAdapters,
   savedSession,
-  type AccountInfo,
   type AccountState,
-  type AccountView,
-  type Challenge,
-  type Delegate,
-  type Evaluation,
   type Freshness,
   type Signer,
 } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { secondsLeft, type Ask, type Flow } from "@/lib/flow";
+import { Watch, sourceOf, type AccountLive, type AccountSetup, type Pulse, type Reading, type Start } from "@/lib/watch";
 import { useSession } from "./Session";
 import { useFlows, type Landed, type Sent } from "./useFlows";
 import { useHistory, type HistoryReading } from "./useHistory";
+
+export type { AccountLive, AccountSetup, Pulse };
 
 const POLL_MS = 3_000;
 /** While a price that decides an order is due, and for how long: a late price is waited for at the usual pace. */
@@ -34,6 +31,9 @@ const DUE_POLL_MS = 1_000;
 const DUE_SECS = 15;
 /** While nobody looks, and the reader wants to be told of fills. */
 const HIDDEN_POLL_MS = 15_000;
+/** Wait for a node that is behind before it is asked again, and how often, after something was sent. */
+const BEHIND_MS = 1_000;
+const BEHIND_TRIES = 4;
 /** How long one-click trading lasts once turned on (one day of ~5 s ledgers). */
 const SESSION_LEDGERS = 17_280;
 /** Least time between two advances this page sends on its own. */
@@ -41,28 +41,11 @@ const SELF_ADVANCE_MS = 30_000;
 /** Most advance calls one self-advance makes for an account far behind. */
 const SELF_ADVANCE_CALLS = 5;
 
-/** What does not change while a challenge stays on one account. */
-export interface AccountSetup {
-  info: AccountInfo;
-  /** Decimals of the oracle's prices. */
-  decimals: number;
-}
-
-export interface AccountLive {
-  view: AccountView;
-  stored: AccountState;
-  /** The account's delegate while it may act. */
-  delegate?: Delegate;
-  /** The last price of each market with a position: what its equity counts it at. */
-  marks: ReadonlyMap<number, bigint>;
-  challenge: Challenge;
-  evaluation: Evaluation;
-}
-
 export interface Account {
   id: bigint;
   setup?: AccountSetup;
   live?: AccountLive;
+  pulse?: Pulse;
   fresh?: Freshness;
   /** The connected wallet owns the challenge, so it may trade and claim. */
   mine: boolean;
@@ -96,17 +79,16 @@ export interface Account {
 }
 
 /** A challenge's current account: polled, and everything its owner can do with it. */
-export function useAccount(challengeId: bigint, watchHidden = false): Account {
+export function useAccount(challengeId: bigint, start?: Start, watchHidden = false): Account {
   const { network, deployment, connection } = useSession();
   const owner = connection?.signer;
   const contracts = deployment.contracts;
-  const [live, setLive] = useState<AccountLive>();
-  const [setup, setSetup] = useState<AccountSetup & { account: bigint }>();
+  const [reading, setReading] = useState<Reading>();
+  const { live, setup, pulse } = reading ?? {};
   const [loadError, setLoadError] = useState<string>();
   /** This browser's one-click key for the account. */
   const [session, setSession] = useState<Signer>();
 
-  const reader = useMemo(() => new Venue(network, contracts.venue.id), [network, contracts]);
   const onSigned = useRef<(hash: string) => void>(() => undefined);
   const signer = useMemo(() => owner && checkedSigner(owner, network.networkPassphrase, (hash) => onSigned.current(hash)), [owner, network]);
   const program = useMemo(() => new PropChallenge(network, contracts.prop_challenge.id, signer), [network, contracts, signer]);
@@ -114,43 +96,21 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
   const account = live?.challenge.account;
 
   // ---------- reading ----------
-  const before = useRef<{ account: bigint; state: AccountState } | undefined>(undefined);
-  const setupRef = useRef<(AccountSetup & { account: bigint }) | undefined>(undefined);
-  /** Chain time minus this computer's, in seconds. */
-  const offset = useRef<number | undefined>(undefined);
-  const now = useCallback(() => Date.now() / 1000 + (offset.current ?? 0), []);
+  const first = useRef(start);
+  const watch = useMemo(() => new Watch(sourceOf(network, deployment, challengeId), first.current), [network, deployment, challengeId]);
+  const { now } = watch;
+  const read = useCallback(
+    async (whole: boolean) => {
+      const next = await watch.read(whole);
+      if (next) setReading(next);
+      return !!next;
+    },
+    [watch],
+  );
+  /** After something was sent: until a node answers that is not behind. */
   const refresh = useCallback(async () => {
-    const challenge = await program.challenge(challengeId);
-    const id = challenge.account;
-    // An RPC node that lags behind the last one can still name the account of
-    // the phase before; new accounts have higher numbers.
-    if (before.current && id < before.current.account) return;
-    let s = setupRef.current;
-    if (!s || s.account !== id) {
-      const info = await reader.info(id);
-      s = { account: id, info, decimals: await new Oracle(network, info.oracle).decimals() };
-      setupRef.current = s;
-      setSetup(s);
-    }
-    const [view, stored, delegate, evaluation] = await Promise.all([
-      reader.view(id),
-      reader.state(id),
-      reader.delegate(id),
-      program.evaluate(challengeId),
-    ]);
-    // The challenge moved to a new account between these reads: read again next time.
-    if (evaluation.account !== id) return;
-    // Another reading may have moved on to the next account in the meantime.
-    if (before.current && id < before.current.account) return;
-    const old = before.current?.account === id ? before.current.state : undefined;
-    // The same goes for an older state of this account.
-    if (old && (view.state.next_id < old.next_id || view.state.cursor < old.cursor)) return;
-    before.current = { account: id, state: view.state };
-    // A reading is at least as old as it took: the freshest one tells the chain's clock best.
-    const ahead = Number(view.as_of) - Date.now() / 1000;
-    if (offset.current === undefined || ahead > offset.current) offset.current = ahead;
-    setLive({ view, stored, delegate, evaluation, challenge, marks: new Map(view.state.positions.map((p) => [p.market, p.mark])) });
-  }, [program, reader, network, challengeId]);
+    for (let i = 0; i < BEHIND_TRIES && !(await read(true)); i++) await new Promise((r) => setTimeout(r, BEHIND_MS));
+  }, [read]);
 
   // ---------- acting ----------
   // Whatever may have added a fill, and whatever wrote one on chain, has the history read again.
@@ -176,7 +136,7 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
       running.current = true;
       started.current = Date.now();
       try {
-        await refresh();
+        await read(false);
         setLoadError(undefined);
       } catch (e) {
         setLoadError(errorText(e));
@@ -188,7 +148,7 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
     void tick();
     const t = setInterval(tick, DUE_POLL_MS);
     return () => clearInterval(t);
-  }, [refresh, watchHidden]);
+  }, [read, watchHidden]);
 
   const scope = account === undefined ? undefined : `${contracts.venue.id}:${account}`;
   const delegate = live?.delegate?.key;
@@ -295,7 +255,7 @@ export function useAccount(challengeId: bigint, watchHidden = false): Account {
     [act, advance, signer, owner],
   );
 
-  return { id: challengeId, setup, live, fresh, mine, trader, program, oneClick, separate, history, flows, send, now, helps: !!helper, locked, asks, loadError, act, setOneClick, giveAccess, removeAccess, catchUp };
+  return { id: challengeId, setup, live, pulse, fresh, mine, trader, program, oneClick, separate, history, flows, send, now, helps: !!helper, locked, asks, loadError, act, setOneClick, giveAccess, removeAccess, catchUp };
 }
 
 /** Changes with every fill, entry and cancel of an account. */

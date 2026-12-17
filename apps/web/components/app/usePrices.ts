@@ -1,139 +1,116 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { chartHistory, priceHistory, type ChartMarks, type Marks } from "@orbitprop/sdk";
-import type { Tick } from "@/lib/candles";
+import { PriceReader, type ChartMarks, type Deployment, type Marks, type Network } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
+import { open, withNewer, withOlder, type Book, type Series } from "@/lib/series";
+import type { AccountSetup } from "@/lib/watch";
 import { useSession } from "./Session";
-import type { AccountSetup } from "./useAccount";
 
-/** Least time between two reads of one market's newest price; doubled after each failed one, up to a minute. */
-const RETRY_MS = 5_000;
-const MOST_RETRY_MS = 60_000;
-/** Candles asked for at a time, within these many ticks. */
-const CANDLES_PER_READ = 90;
-const MIN_TICKS = 360;
-const MAX_TICKS = 2_880;
+/** Ticks of the first read and of each one into the past: five days of Reflector's prices, half a day of the demo's. */
+const READ_TICKS = 1_440n;
+const READ_FAST_TICKS = 4_320n;
 /** Where a chart stops asking for older prices. */
 const MOST_TICKS = 20_000;
-
-interface Book {
-  ticks: Tick[];
-  /** The oldest tick asked for. */
-  from?: bigint;
-  /** Where the account's own oracle begins, when older prices are on the chart too. */
-  own?: bigint;
-  /** There is nothing older, or enough. */
-  done: boolean;
-  newer: boolean;
-  older: boolean;
-  asked: number;
-  /** Reads of the newest price that failed in a row. */
-  failed: number;
-}
+/** Wait after a failed read; doubled after each further one, up to a minute. */
+const RETRY_MS = 5_000;
+const MOST_RETRY_MS = 60_000;
+/** Wait for a node that does not have the newest price yet, though another one told of it. */
+const BEHIND_MS = 2_000;
 
 export interface Prices {
-  /** Oldest first; a tick without a price is left out. */
-  ticks: Tick[];
-  own?: bigint;
-  done: boolean;
+  /** By market, as the account numbers them; empty until they are read. */
+  series: readonly Series[];
+  /** The newest price could not be read; it is tried again. */
   error?: string;
-  /** Read more of the past; does nothing while a read runs or when there is none. */
+  /** Read more of the past, for every market; does nothing while a read runs or when there is none. */
   older: () => void;
 }
 
-const NONE: Tick[] = [];
+const NONE: readonly Series[] = [];
+const EMPTY: Series = { ticks: [] };
 
-const ticksOf = (m: Marks): Tick[] => m.marks.flatMap((p, i) => (p === undefined ? [] : [{ tick: m.from + BigInt(i) * m.resolution, price: p }]));
+/** The prices of one market. */
+export const seriesOf = (p: Prices, market: number): Series => p.series[market] ?? EMPTY;
 
-/** An asset's prices from the account's own oracle: extended as new ones appear, and into the past on request. */
-export function usePrices(setup: AccountSetup | undefined, market: number, size: number, asOf: bigint | undefined): Prices {
+const readers = new WeakMap<Deployment, PriceReader>();
+
+/** The page's one reader of a deployment's prices: it keeps what never changes. */
+export function readerOf(network: Network, deployment: Deployment): PriceReader {
+  const reader = readers.get(deployment) ?? new PriceReader(network, deployment);
+  readers.set(deployment, reader);
+  return reader;
+}
+
+/**
+ * The prices of every market of an account, from its own oracle: read on
+ * whenever `newest`, the last tick the oracle has, moves, and into the past
+ * on request. One request each time, however many markets there are.
+ */
+export function usePrices(setup: AccountSetup | undefined, newest: bigint | undefined): Prices {
   const { network, deployment } = useSession();
-  const [error, setError] = useState<string>();
-  const [, redraw] = useState(0);
+  const reader = readerOf(network, deployment);
   const info = setup?.info;
-  const asset = info?.markets[market]?.asset;
-  const newest = info && asOf !== undefined ? (asOf / info.resolution) * info.resolution : undefined;
-  const key = info && `${info.oracle}:${market}`;
-  // What each market has loaded, kept while the reader looks at another one.
-  const books = useRef(new Map<string, Book>());
-  const shown = useRef(key);
-  shown.current = key;
-  const book = key ? books.current.get(key) : undefined;
-  const chunk = info ? BigInt(Math.min(MAX_TICKS, Math.max(MIN_TICKS, (size / Number(info.resolution)) * CANDLES_PER_READ))) : 0n;
+  const key = info && `${info.oracle} ${info.markets.map((m) => m.asset.values[0]).join(" ")}`;
+  const [read, setRead] = useState<{ key: string; book: Book }>();
+  const [error, setError] = useState<string>();
+  /** Counts the looks at whether something is missing. */
+  const [again, setAgain] = useState(0);
+  const now = useRef({ key, read });
+  now.current = { key, read };
+  const under = useRef({ newer: false, older: false, failed: 0 });
+  const some = info && info.resolution < 60n ? READ_FAST_TICKS : READ_TICKS;
 
-  const settle = useCallback((of: string, problem?: unknown) => {
-    if (shown.current !== of) return;
-    setError(problem === undefined ? undefined : errorText(problem));
-    redraw((n) => n + 1);
-  }, []);
-
-  // Runs at every poll: a price is published and archived some time after its
-  // tick, so the newest one is asked for again until it is there.
   useEffect(() => {
-    if (!info || !asset || !key || newest === undefined) return;
-    const b: Book = books.current.get(key) ?? { ticks: [], done: false, newer: false, older: false, asked: 0, failed: 0 };
-    books.current.set(key, b);
-    const res = info.resolution;
-    const first = newest - res * (chunk - 1n);
-    let known = b.ticks.at(-1)?.tick;
-    if (b.newer || (known !== undefined && known >= newest) || Date.now() - b.asked < Math.min(MOST_RETRY_MS, RETRY_MS * 2 ** b.failed)) return;
-    // The page was away for longer than one read covers: start over from the newest prices.
-    if (known !== undefined && known < first && !b.older) {
-      known = undefined;
-      Object.assign(b, { from: undefined, own: undefined, done: false });
-    }
-    b.newer = true;
-    b.asked = Date.now();
-    const from = known === undefined ? (first > 0n ? first : 0n) : known + res;
-    const read: Promise<ChartMarks> = (known === undefined ? chartHistory : priceHistory)(network, deployment, info.oracle, asset, from, newest, res);
-    read
-      .then(
-        (m) => {
-          const found = ticksOf(m);
-          b.failed = 0;
-          if (found.length) b.ticks = known === undefined ? found : [...b.ticks, ...found];
-          if (known === undefined && found.length) {
-            b.from = m.from;
-            b.own = m.own;
-          }
-          settle(key);
-        },
-        (e) => {
-          b.failed++;
-          settle(key, e);
-        },
-      )
-      .finally(() => (b.newer = false));
-  }, [network, deployment, info, asset, key, newest, asOf, chunk, settle]);
+    if (!info || !key || newest === undefined || under.current.newer) return;
+    const { resolution, oracle, markets } = info;
+    const assets = markets.map((m) => m.asset);
+    const book = now.current.read?.key === key ? now.current.read.book : undefined;
+    if (book && book.upTo >= newest) return;
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    const look = (ms: number) => (wait = setTimeout(() => setAgain((n) => n + 1), ms));
+    under.current.newer = true;
+    const first = newest - resolution * (some - 1n);
+    const marks: Promise<Marks[]> = book
+      ? reader.prices(oracle, assets, book.upTo + resolution, newest, resolution)
+      : reader.chart(oracle, assets, first > 0n ? first : 0n, newest, resolution);
+    marks.then(
+      (found) => {
+        under.current = { ...under.current, newer: false, failed: 0 };
+        // Another stage's account may have taken the place of this one, and
+        // another price become final meanwhile: both are looked for at once.
+        if (now.current.key !== key) return void look(0);
+        const next = book ? withNewer(book, found) : open(found as ChartMarks[]);
+        look(next === book ? BEHIND_MS : 0);
+        setError(undefined);
+        setRead((r) => ({ key, book: r?.key === key ? withNewer(r.book, found) : next }));
+      },
+      (e) => {
+        const { failed } = under.current;
+        under.current = { ...under.current, newer: false, failed: failed + 1 };
+        if (now.current.key === key) setError(errorText(e));
+        look(Math.min(MOST_RETRY_MS, RETRY_MS * 2 ** failed));
+      },
+    );
+    return () => clearTimeout(wait);
+  }, [reader, info, key, newest, some, again]);
 
   const older = useCallback(() => {
-    const b = key ? books.current.get(key) : undefined;
-    if (!info || !asset || !key || !b || b.from === undefined || b.done || b.older) return;
-    const res = info.resolution;
-    const to = b.from - res;
-    const first = to - res * (chunk - 1n);
-    const from = first > 0n ? first : 0n;
-    if (to <= 0n) return;
-    b.older = true;
-    chartHistory(network, deployment, info.oracle, asset, from, to, res)
+    const { read } = now.current;
+    if (!info || !key || read?.key !== key || read.book.done || under.current.older) return;
+    const { resolution, oracle, markets } = info;
+    const { from } = read.book;
+    const first = from - resolution * some;
+    under.current.older = true;
+    reader
+      .chart(oracle, markets.map((m) => m.asset), first > 0n ? first : 0n, from - resolution, resolution)
       .then(
-        (m) => {
-          const found = ticksOf(m);
-          // Where the own archive begins is found once: by the first read that reaches past it.
-          if (b.own === undefined || b.own <= to + res) b.own = m.own ?? b.own;
-          b.from = from;
-          b.ticks = [...found, ...b.ticks];
-          b.done = found.length === 0 || b.ticks.length >= MOST_TICKS;
-          settle(key);
-        },
-        // Not a problem to report: the chart is whole, only shorter. Asked again when it is moved.
+        (found) => setRead((r) => (r?.key === key && r.book.from === from ? { key, book: withOlder(r.book, found, MOST_TICKS) } : r)),
+        // Not a problem to report: the chart is whole, only shorter. It asks again when it is moved.
         () => undefined,
       )
-      .finally(() => (b.older = false));
-  }, [network, deployment, info, asset, key, chunk, settle]);
+      .finally(() => (under.current.older = false));
+  }, [reader, info, key, some]);
 
-  const ticks = book?.ticks ?? NONE;
-  const own = book?.own;
-  return { ticks, own: own !== undefined && ticks[0] && own > ticks[0].tick ? own : undefined, done: book?.done ?? false, error, older };
+  return { series: read && read.key === key ? read.book.series : NONE, error, older };
 }

@@ -18,6 +18,7 @@ import {
 } from "@orbitprop/sdk";
 import { plansOf, type Plan } from "./catalog.ts";
 import { Shared } from "./shared.ts";
+import { readSetup, type Start } from "./watch.ts";
 
 /** What every page shares: plans, the books, prices. Never pushed out by visitors. */
 const site = new Shared(60_000);
@@ -26,6 +27,8 @@ const traders = new Shared(60_000, 200);
 const challenges = new Shared(5_000, 200);
 /** A product never changes. */
 const sold = new Shared(3_600_000);
+/** Neither does what an account was opened with. */
+const setups = new Shared(3_600_000, 200);
 
 const program = (network: Network, deployment: Deployment) => new PropChallenge(network, deployment.contracts.prop_challenge.id);
 const keyOf = (what: string, d: Deployment) => `${what}:${d.contracts.prop_challenge.id}`;
@@ -92,4 +95,9 @@ export function readChallenge(network: Network, deployment: Deployment, id: bigi
       throw e;
     }
   });
+}
+
+/** Where the trading page begins to read; nothing if that fails, as the page can find out by itself. */
+export function readStart(network: Network, deployment: Deployment, { account }: Challenge): Promise<Start | undefined> {
+  return setups.get(`${keyOf("setup", deployment)}:${account}`, async () => ({ account, setup: await readSetup(network, deployment, account) })).catch(() => undefined);
 }

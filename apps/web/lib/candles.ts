@@ -49,16 +49,6 @@ export function candles(ticks: readonly Tick[], size: number): Candle[] {
   return out;
 }
 
-/** Exponential moving average of the closes, from the `n`th candle on; it starts as their plain average. */
-export function average(closes: readonly number[], n: number): Array<number | undefined> {
-  let value = 0;
-  return closes.map((c, i) => {
-    if (i < n) value += c / n;
-    else value += ((c - value) * 2) / (n + 1);
-    return i < n - 1 ? undefined : value;
-  });
-}
-
 export interface Span {
   high: bigint;
   low: bigint;

@@ -6,12 +6,15 @@ import { Breach, Side, Stage, Status, U64_MAX, challengeAccounts, isOver, positi
 import { span, suggestExits } from "@/lib/candles";
 import { assetName, displayName, percent } from "@/lib/catalog";
 import { clock, dateTime, day, duration, signed, tokens, typed } from "@/lib/format";
+import { windowOf } from "@/lib/market";
 import { EMPTY, floorPrice, readNumber, type Draft } from "@/lib/order";
+import { ownFrom } from "@/lib/series";
 import { STAGES, endsSoon, endsUnused, standing } from "@/lib/standing";
+import type { Start } from "@/lib/watch";
 import { Access } from "./Access";
 import { Equity } from "./Equity";
 import { History } from "./History";
-import { Market, Quote, useLook, windowOf } from "./Market";
+import { Market, Quote, useLook } from "./Market";
 import { CloseAll, Orders, Positions, exitsOf, type Edit } from "./Positions";
 import { INK, type FillMark, type Level } from "./PriceChart";
 import { useSession } from "./Session";
@@ -20,7 +23,7 @@ import { Button, Spinner, Toasts } from "./Status";
 import { Strip } from "./Strip";
 import { outcome } from "./useFlows";
 import { useAccount, type Account, type AccountLive, type AccountSetup } from "./useAccount";
-import { usePrices } from "./usePrices";
+import { seriesOf, usePrices } from "./usePrices";
 
 const TABS = ["Positions", "Orders", "History", "Equity"] as const;
 /** What a narrow screen shows one at a time; a wide one shows all three. */
@@ -28,16 +31,16 @@ const VIEWS = { chart: "Chart", trade: "Trade", positions: "Positions" } as cons
 type View = keyof typeof VIEWS;
 
 /** A challenge's page: where it stands, the market, and (for its owner) trading and payouts. */
-export function Desk({ id, product }: { id: bigint; product: Product }) {
+export function Desk({ id, product, start }: { id: bigint; product: Product; start?: Start }) {
   const alerts = useAlerts();
-  const a = useAccount(id, alerts.on);
+  const a = useAccount(id, start, alerts.on);
   const { deployment } = useSession();
   const { live, setup } = a;
   const [market, setMarket] = useState(0);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Positions");
   const [view, setView] = useState<View>("chart");
   const look = useLook(setup?.info.resolution);
-  const prices = usePrices(setup, market, look.size, live?.view.as_of);
+  const prices = usePrices(setup, a.pulse?.newest);
   const account = live?.challenge.account;
   const { h } = a.history;
   useNotices(a, alerts.on);
@@ -59,7 +62,9 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
     setEdit(undefined);
   };
 
-  const { ticks } = prices;
+  const series = seriesOf(prices, market);
+  const { ticks } = series;
+  const own = ownFrom(series);
   const recent = useMemo(() => (setup ? span(ticks, windowOf(setup.info.resolution)) : undefined), [ticks, setup]);
   const suggest = useCallback((side: Side, at: bigint) => suggestExits(side === Side.Long, at, recent), [recent]);
 
@@ -220,7 +225,7 @@ export function Desk({ id, product }: { id: bigint; product: Product }) {
             Candles are
             drawn from these prices alone, the same ones that orders and loss limits are checked against, so a high or low on the chart is never a price
             the rules did not see. Times are in UTC.
-            {prices.own !== undefined && ` Candles before ${dateTime(prices.own)} come from the price adapter this one replaced, which archived the same feed.`}{" "}
+            {own !== undefined && ` Candles before ${dateTime(own)} come from the price adapter this one replaced, which archived the same feed.`}{" "}
             The account is computed up to {clock(now.state.cursor)}. The price at which a limit would be hit assumes that the other markets stay where they
             are. <Link href={`/verify?account=${c.account}`}>Verify this account yourself</Link>
             {challengeAccounts(c)
