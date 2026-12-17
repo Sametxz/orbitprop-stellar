@@ -4,7 +4,7 @@
 import { Asset, Keypair, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { behindBy, deliver, hex, type Delivered } from "./deliver.js";
 import { OrbitError } from "./errors.js";
-import { INCLUSION_FEE, rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
+import { INCLUSION_FEE, clientOptions, rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
 import type { Signer } from "./signers.js";
 import { refusal } from "./tx.js";
 import { TOKEN_DECIMALS, formatUnits, toUnits } from "./units.js";
@@ -168,7 +168,7 @@ export async function buyWithXlm(network: Network, signer: Signer, quote: Quote)
 }
 
 async function swap(network: Network, signer: Signer, quote: Quote, behind = 0): Promise<{ hash: string; sent: Delivered }> {
-  const server = rpcServer(network);
+  const { server } = clientOptions(network);
   const asset = classicAsset(quote.asset);
   const { trusted } = await holdings(network, quote.asset, signer.address);
   const build = new TransactionBuilder(await server.getAccount(signer.address), {

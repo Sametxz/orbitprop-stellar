@@ -7,6 +7,9 @@ import { price, tokens } from "./format.ts";
 
 export type Kind = "market" | "limit" | "stop";
 
+/** 0.01 USD. A smaller order would be told as one of 0. */
+const CENT = 100_000n;
+
 export interface Read {
   value?: bigint;
   problem?: string;
@@ -60,6 +63,16 @@ export interface Draft {
 }
 
 export const EMPTY: Draft = { side: Side.Long, kind: "market", size: "", risk: "", trigger: "", stopLoss: "", takeProfit: "" };
+
+/**
+ * The form after a change. Prices typed for one direction are on the wrong
+ * side for the other, and so is a limit's price for a stop: those go.
+ */
+export function revised(d: Draft, p: Partial<Draft>): Draft {
+  const turned = p.side !== undefined && p.side !== d.side;
+  const other = p.kind !== undefined && p.kind !== d.kind;
+  return { ...d, ...(turned && { stopLoss: "", takeProfit: "" }), ...((turned || other) && { trigger: "" }), ...p };
+}
 
 export interface Market {
   decimals: number;
@@ -122,6 +135,8 @@ export function checkOrder(d: Draft, m: Market): Checked {
         ? `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`
         : `This needs ${tokens(margin + fee)} of margin. Of the ${tokens(m.free)} that is free, limits that already wait have set ${tokens(aside)} aside, and this one would be cancelled.`;
   }
+
+  if (notional !== undefined && notional < CENT) problems.size = "Use at least 0.01 USD.";
 
   const result = (exit: bigint | undefined, problem: string | undefined) => {
     if (at === undefined || at === 0n || exit === undefined || problem || notional === undefined) return undefined;
@@ -190,8 +205,9 @@ export function readRisk(text: string, start: bigint): Read {
 
 /**
  * The size of a draft as its field shows it. With a risk it is the size that
- * loses it at the stop loss, in whole USD, and no more than `most` fits:
- * `less` says that it was cut to that. It is empty until there is a stop loss.
+ * loses it at the stop loss, in whole USD from 100 up, and no more than
+ * `most` fits: `less` says that it was cut to that. It is empty until there
+ * is a stop loss.
  */
 export function sizeOf(d: Draft, m: { at?: bigint; decimals: number; feePpm: number; start: bigint; most: bigint }): { size: string; less: boolean; problem?: string } {
   if (!d.risk) return { size: d.size, less: false };
@@ -203,7 +219,9 @@ export function sizeOf(d: Draft, m: { at?: bigint; decimals: number; feePpm: num
   if (d.side === Side.Long ? stop >= m.at : stop <= m.at) return { size: "", less: false };
   const size = sizeFor(risk.value, m.at, stop, m.feePpm) ?? 0n;
   const less = size > m.most;
-  return { size: tokens(less ? m.most : size, 0).replaceAll(",", ""), less };
+  const fits = less ? m.most : size;
+  if (less && fits < CENT) return { size: "", less, problem: "No margin is free for another position." };
+  return { size: tokens(fits, fits < 10_000n * CENT ? 2 : 0).replaceAll(",", ""), less };
 }
 
 /** What one fill of `notional` costs: opening and closing a position each are one. */

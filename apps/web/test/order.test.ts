@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Side, U64_MAX, type AccountInfo, type AccountState } from "@orbitprop/sdk";
-import { checkExits, checkOrder, floorPrice, readNumber, readRisk, roomFor, sizeFor, sizeOf, type Draft, type Market } from "../lib/order.ts";
+import { checkExits, checkOrder, floorPrice, readNumber, readRisk, roomFor, revised, sizeFor, sizeOf, type Draft, type Market } from "../lib/order.ts";
 
 const T = 10_000_000n; // one token
 const P = 10n ** 14n; // price 1
@@ -164,7 +164,22 @@ test("a risk chooses the size, and the margin limits it", () => {
   assert.deepEqual(size({ stopLoss: "" }), { size: "", less: false }, "until there is a stop loss");
   assert.deepEqual(size({ stopLoss: "104000" }), { size: "", less: false }, "or on its wrong side");
   assert.match(size({ risk: "0.555" }).problem!, /two decimals/);
+  assert.deepEqual(size({}, 0n), { size: "", less: true, problem: "No margin is free for another position." });
+  assert.deepEqual(size({}, 12n * T + T / 4n), { size: "12.25", less: true }, "a small size keeps its cents");
   assert.equal(readRisk("1.25", start).value, 125n * T);
   assert.ok(readRisk("101", start).problem);
   assert.deepEqual(readRisk("", start), { problem: undefined });
+});
+
+test("a change of direction or type takes the prices with it that no longer fit", () => {
+  const d: Draft = { side: Side.Long, kind: "limit", size: "100", risk: "", trigger: "99", stopLoss: "95", takeProfit: "110" };
+  assert.deepEqual(revised(d, { side: Side.Short }), { ...d, side: Side.Short, trigger: "", stopLoss: "", takeProfit: "" });
+  assert.deepEqual(revised(d, { kind: "stop" }), { ...d, kind: "stop", trigger: "" }, "its exits may still do");
+  assert.deepEqual(revised(d, { side: Side.Long, kind: "limit", size: "5" }), { ...d, size: "5" }, "nothing changed but the size");
+  assert.equal(revised(d, { side: Side.Short, trigger: "103" }).trigger, "103", "what comes with the change stays");
+});
+
+test("a size too small to be told is refused", () => {
+  assert.equal(checkOrder({ ...draft, size: "0.009" }, btc).problems.size, "Use at least 0.01 USD.");
+  assert.equal(checkOrder({ ...draft, size: "0.01" }, btc).problems.size, undefined);
 });

@@ -1,6 +1,8 @@
 "use client";
 
-import type { Product } from "@orbitprop/sdk";
+import { useEffect } from "react";
+import { Status, type Product } from "@orbitprop/sdk";
+import { assetLabel, price, signed } from "@/lib/format";
 import type { Start } from "@/lib/watch";
 import { Opening } from "./Opening";
 import { Shell } from "./Shell";
@@ -18,7 +20,27 @@ export function Frame({ base, ...o }: Opened) {
   return base ? <Open key={base.live.challenge.account.toString()} base={base} /> : <Opening {...o} />;
 }
 
+/** "BTC 45,554.03 · -28.58 today · 10K" in the window's title: a trader keeps the page behind others. */
+function useTitle({ last, market, setup, live, s, name }: Base) {
+  const { sod, status } = live.view.state;
+  const title = [
+    last !== undefined && `${assetLabel(setup.info.markets[market]!.asset)} ${price(last, setup.decimals)}`,
+    status === Status.Active && `${signed(s.equity - sod)} today`,
+    name,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  useEffect(() => {
+    const before = document.title;
+    document.title = title;
+    return () => {
+      document.title = before;
+    };
+  }, [title]);
+}
+
 function Open({ base }: { base: Base }) {
+  useTitle(base);
   const acts = useActs(base);
   const order = useOrder(base, acts);
   return (

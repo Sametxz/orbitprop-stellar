@@ -10,7 +10,7 @@ import { assetName, displayName } from "@/lib/catalog";
 import type { Edit, Suggest } from "@/lib/exits";
 import { fillsOf, levelsOf, type FillMark, type Level } from "@/lib/levels";
 import { windowOf } from "@/lib/market";
-import { EMPTY, type Draft } from "@/lib/order";
+import { EMPTY, revised, type Draft } from "@/lib/order";
 import { allowances, ifClosed } from "@/lib/risk";
 import { standing, type Standing } from "@/lib/standing";
 import type { Start } from "@/lib/watch";
@@ -104,7 +104,7 @@ export function useBase({ id, product, a, prices, alerts }: Pick<Base, "id" | "p
   /** One market's prices mean nothing on another: each keeps what was typed for it. */
   const typed = useRef(new Map<number, Pick<Draft, "trigger" | "stopLoss" | "takeProfit">>());
   const [draft, setDraft] = useState<Draft>(EMPTY);
-  const change = useCallback((p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p })), []);
+  const change = useCallback((p: Partial<Draft>) => setDraft((d) => revised(d, p)), []);
   const [editing, setEdit] = useState<Edit>();
   // A position that has closed leaves nothing to save.
   const edit = live?.view.state.positions.some((p) => p.id === editing?.position) ? editing : undefined;

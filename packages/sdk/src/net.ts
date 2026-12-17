@@ -122,6 +122,12 @@ export function parseDeployment(json: unknown, network: Network): Deployment {
 /** Longest one RPC request may take; without it a hung connection waits forever. */
 export const RPC_TIMEOUT_MS = 20_000;
 
+/**
+ * Longest one request of a contract call may take. The same signed
+ * transaction can be handed over again, and somebody waits in front of it.
+ */
+const CALL_TIMEOUT_MS = 8_000;
+
 /** One attempt recorded by scripts/proofs.mjs. */
 export interface ProofAttempt {
   id: string;
@@ -197,14 +203,14 @@ export function rpcServer(network: Network, timeoutMs = RPC_TIMEOUT_MS): rpc.Ser
  */
 export const INCLUSION_FEE = "10000";
 
-/** Options shared by every generated client (requests time out, see {@link RPC_TIMEOUT_MS}). */
+/** Options shared by every generated client. */
 export function clientOptions(network: Network) {
   return {
     fee: INCLUSION_FEE,
     rpcUrl: network.rpcUrl,
     networkPassphrase: network.networkPassphrase,
     allowHttp: network.rpcUrl.startsWith("http://"),
-    server: rpcServer(network),
+    server: rpcServer(network, CALL_TIMEOUT_MS),
   };
 }
 
