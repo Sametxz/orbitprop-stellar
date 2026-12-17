@@ -79,8 +79,8 @@ export async function roundAt(read: ReadRound, time: bigint): Promise<ChainlinkR
 
 /**
  * More than this many percent between our price and Chainlink's: one of the
- * two oracles is wrong, or the market is running away. Over 31 hours in
- * December 2026 it was never more than half a percent.
+ * two oracles is wrong, or the market is running away. Over 53 hours in
+ * December 2026 it was never more than one percent.
  */
 export const FAR_APART = 2;
 

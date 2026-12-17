@@ -141,7 +141,7 @@ same one. Two independent things prevent it:
 | Our keeper | Nothing is lost for most of a day, only later. Anyone may advance an account, extend the price archive or record an end, and the account page does it when the keeper is late |
 | Reflector, for a while | Accounts wait and orders queue. Nothing is skipped |
 | Reflector, for good | The archive waits two days for each price and then goes on without it. Positions can be closed at their last price once it is a day old, and accounts nobody uses expire as always. Fees are not refunded |
-| Reflector's honesty: it publishes a wrong price | It counts. The archive copies what the feed says, and nobody can take a price back. Every five minutes the keeper compares the newest prices with Chainlink's on Stellar and logs an alert when a market is more than 2 % apart (in 31 hours of December 2026 it was never more than 0.5 %), so that the admin can stop selling the plans that use it. Running challenges go on with it. `/verify` shows the same comparison. SOL has no Chainlink feed on testnet |
+| Reflector's honesty: it publishes a wrong price | It counts. The archive copies what the feed says, and nobody can take a price back. Every five minutes the keeper compares the newest prices with Chainlink's on Stellar and logs an alert when a market is more than 2 % apart (in 53 hours of December 2026 it was never more than 1 %), so that the admin can stop selling the plans that use it. Running challenges go on with it. `/verify` shows the same comparison. SOL has no Chainlink feed on testnet |
 | One market of the feed | Its positions count at their last price, its market orders are cancelled after a few ticks, the other markets go on |
 | The RPC | The web server and the keeper use the second one. A transaction whose outcome nobody can tell is reported as open, with its hash; a purchase is never sent a second time |
 | The website | It only makes calls to the contracts. The SDK, the scripts and the MCP server make the same ones |
@@ -270,9 +270,7 @@ their free funds are 0:
   a mistake in one shows against the other. CI compares both on 80 random
   accounts that the engine itself played
   (`crates/orbit-core/examples/accounts.rs`). When the rules last changed, on
-  17 Dec 2026, both agreed on 200,000 accounts. Of 88,931 false records made
-  by 35 engines that each break one rule, none passed as long as every event
-  of the account was there.
+  17 Dec 2026, both agreed on 200,000 accounts.
 - They take the venue's word for what a trader asked for. The proof of that is
   the transaction the trader signed, which is on chain too. A request that is
   refused at once is a failed transaction and leaves no event.

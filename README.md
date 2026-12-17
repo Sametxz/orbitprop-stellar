@@ -4,15 +4,16 @@ A transparent prop-trading-challenge platform on Stellar/Soroban (testnet).
 Simulated positions are priced by a SEP-40 oracle; the rules and the price
 source are on-chain and verifiable.
 
-> Status: early development (hackathon). This README lists only what is built.
-> Everything else is in the NOT BUILT table below.
+> Status: a hackathon entry that works from purchase to payout on testnet,
+> with test money only and without an outside audit. This README lists only
+> what is built. Everything else is in the NOT BUILT table below.
 
 **Try it on testnet:** https://orbitprop.vercel.app. Five plans, paid in test
 USDC (or in XLM, which the checkout swaps on Stellar's built-in exchange):
 
 - **Sprint** is the demo: small targets and 10-second prices, so a challenge
-  can go from purchase to a payout in about ten minutes. Its prices are a
-  public synthetic series, so its payouts stay below its fee.
+  can go from purchase to a payout in about ten minutes. Its prices are made
+  up and public in advance, so its payouts stay below its fee.
 - **10K, 25K, 50K and 100K** run on real BTC, ETH, SOL and XLM prices from
   Reflector's public feed. Its prices are 5-minute averages, and an order
   only gets one made after it, so it fills 6 to 11 minutes later.
@@ -103,7 +104,8 @@ recorded when it built commit ddab92e. They took the place of an earlier
 set on 17 Dec 2026; "Replaced contracts" in [SECURITY.md](SECURITY.md) says why.
 
 One `pnpm showcase` run (17 Dec 2026) took a fresh key from purchase to a
-payout in **9 min 14 s**. Each stage ran on its own account (3, 5, 6):
+payout in **9 min 14 s**. It is [challenge 3](https://orbitprop.vercel.app/account/3), and
+each stage ran on an account of its own in the venue (3, 5 and 6):
 
 | Stage | Reached after | On chain |
 |---|---|---|
@@ -241,8 +243,8 @@ neither is implemented.
 
 **Why Stellar.** Ledgers close about every 5 seconds, and processing ticks
 on chain is cheap: in the `pnpm demo` run above, the keeper's advance that
-filled the market order cost 0.002 XLM in fees (placing the order cost 0.24
-XLM and joining 2.2 XLM, mostly rent for the new storage entries).
+filled the market order cost 0.0006 XLM in fees (placing the order cost 0.33
+XLM and joining 2.74 XLM, mostly rent for the new storage entries).
 Reflector publishes SEP-40 prices on chain. Fees and payouts are transfers
 of a regular Stellar asset (Circle's test USDC), and a trader who holds only
 XLM swaps to exactly the fee on the built-in exchange. Friendbot lets a new
@@ -278,7 +280,7 @@ A mainnet launch would need legal advice in each market it serves.
 | Part | Planned |
 |---|---|
 | Faster fills on real prices | Pyth Pro and Chainlink's Data Streams sign prices all the time, so an order could fill in well under a minute. Both have a verifier on Stellar testnet that accepts a genuine signed price and refuses a changed one (tried by simulation). Pyth's suits our rules best: it signs the price of one exact second, all four coins in one message. Reading either takes a key or subscription that we do not have. It would mean another price adapter; the venue stays as it is. |
-| Live price source | A real historical replay series for the demo product. |
+| Real prices for Sprint | A series of real past prices in place of the made-up one. |
 | Web | Signing tried with each extension wallet, other languages. |
 | Builds vouched for by others | A third party that builds the contracts from source and confirms the hashes (for example SEP-55 tooling). Our own builds repeat: a Windows computer and CI's Linux made the same files from one commit. |
 | Mainnet rules | Production rule set with exposure and per-trade profit limits, rolling payout reserve. |
