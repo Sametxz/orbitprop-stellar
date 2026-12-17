@@ -166,7 +166,7 @@ async function main() {
     page = await reader.read({ cursor: page.cursor });
   }
   const names = mine.map((e) => e.event.name);
-  for (const n of ["AccountOpened", "Joined", "OrderPlaced", "OrderFilled", "OrderCancelled", "DelegateSet", "DelegateRevoked"]) {
+  for (const n of ["AccountOpened", "Joined", "OrderPlaced", "OrderFilled", "CancelAccepted", "OrderCancelled", "DelegateSet", "DelegateRevoked"]) {
     assert.ok(names.includes(n as never), `missing ${n} in ${names.join(",")}`);
   }
   console.log(`events: ${names.join(", ")}`);
@@ -174,11 +174,11 @@ async function main() {
   // Anyone can check the account and the contracts from public data.
   const audit = await verifyAccount(network, deployment, account);
   assert.deepEqual(audit.problems, [], "verifyAccount found problems");
+  assert.deepEqual(audit.unverified, [], "verifyAccount could not check everything");
   assert.ok(audit.complete, "the account's opening event was not read");
   assert.equal(audit.expectedBalance, audit.balance);
   assert.ok(audit.fills.length >= 2, "open and close fills");
-  assert.ok(audit.fills.every((f) => f.unverified.length === 0), JSON.stringify(audit.unverified));
-  assert.ok(audit.limitsReplayed, `the loss limits were not judged again: ${JSON.stringify(audit.unverified)}`);
+  assert.ok(audit.limitsReplayed, "the loss limits were not judged again");
   assert.equal(audit.ending, undefined);
   const code = await verifyContracts(network, deployment);
   assert.ok(code.every((c) => c.matches), JSON.stringify(code.filter((c) => !c.matches).map((c) => c.name)));

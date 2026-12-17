@@ -43,7 +43,7 @@ jobs:
       - name: test
         run: cargo test --locked --workspace
       - name: the accounts that test the SDK's own check are up to date
-        run: cargo run --locked -q -p orbit-core --example accounts -- 40 | diff - packages/sdk/test/accounts.jsonl
+        run: cargo run --locked -q -p orbit-core --example accounts -- 80 | diff - packages/sdk/test/accounts.jsonl
       - name: orbit-core builds for wasm32v1-none
         run: cargo build --locked -p orbit-core --target wasm32v1-none --release
       # soroban-sdk 30 only builds contracts through stellar-cli.

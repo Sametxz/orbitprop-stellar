@@ -24,17 +24,31 @@ export interface BrokenLimit {
   breach: Breach;
 }
 
-export interface Replay {
-  broken?: BrokenLimit;
-  /** Equity at the last tick replayed, if its prices were read. */
-  equity?: bigint;
-  /** The account's own figures at the last tick replayed, or where a limit was broken. */
+/** What an account keeps of itself: its balance, the highest it had, the floor that follows that, and the balance its day began with. */
+export interface Figures {
   balance: bigint;
   hwm: bigint;
   floor: bigint;
   sod: bigint;
+}
+
+/** Its figures are those at the last tick replayed, or where a limit was broken. */
+export interface Replay extends Figures {
+  broken?: BrokenLimit;
+  /** Equity at the last tick replayed, if its prices were read. */
+  equity?: bigint;
   /** Ticks with open positions whose prices were not read, so they were not judged. */
   unread: number;
+}
+
+/** The figures after a fill. A close that brings the balance to a new high moves the floor, up to the start at most. */
+export function afterFill({ start, trail_bps }: LossLimits, { balance, hwm, floor, sod }: Figures, f: Fill): Figures {
+  const now = balance + f.realized - f.fee;
+  if (!f.closing) return { balance: now, hwm, floor, sod };
+  const best = now > hwm ? now : hwm;
+  const behind = best - divFloor(start * BigInt(trail_bps), 10_000n);
+  const locked = behind < start ? behind : start;
+  return { balance: now, hwm: best, floor: locked > floor ? locked : floor, sod };
 }
 
 /**
@@ -44,8 +58,8 @@ export interface Replay {
  * broken limit.
  */
 export function replayLimits(limits: LossLimits, fills: readonly Fill[], marks: ReadonlyMap<number, Marks>, openedAt: bigint, to: bigint, res: bigint): Replay {
-  const trail = divFloor(limits.start * BigInt(limits.trail_bps), 10_000n);
-  const r: Replay = { balance: limits.start, hwm: limits.start, floor: limits.start - trail, sod: limits.start, unread: 0 };
+  const { start } = limits;
+  const r: Replay = { balance: start, hwm: start, floor: start - divFloor(start * BigInt(limits.trail_bps), 10_000n), sod: start, unread: 0 };
   const open = new Map<number, Fill>();
   const due = fills.filter((f) => f.order !== 0);
   let day = openedAt / DAY_SECS;
@@ -64,15 +78,9 @@ export function replayLimits(limits: LossLimits, fills: readonly Fill[], marks: 
     }
     for (; i < due.length && due[i]!.tick <= t; i++) {
       const f = due[i]!;
-      r.balance += f.realized - f.fee;
-      if (!f.closing) {
-        open.set(f.position, f);
-        continue;
-      }
-      open.delete(f.position);
-      if (r.balance > r.hwm) r.hwm = r.balance;
-      const locked = r.hwm - trail < limits.start ? r.hwm - trail : limits.start;
-      if (locked > r.floor) r.floor = locked;
+      Object.assign(r, afterFill(limits, r, f));
+      if (f.closing) open.delete(f.position);
+      else open.set(f.position, f);
     }
     r.equity = r.balance;
     for (const p of open.values()) {

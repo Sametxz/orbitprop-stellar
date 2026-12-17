@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { Side, Status, auditAccount, type AccountRecord, type IntentReq, type OrbitEvent, type OrderReq, type RangeReader } from "../src/index.js";
+import { Error as VenueError } from "@orbitprop/contracts/venue";
+import { CancelReason, Side, Status, auditAccount, type AccountRecord, type IntentReq, type OrbitEvent, type OrderReq, type RangeReader } from "../src/index.js";
 
 // Accounts as the Rust engine ran them (crates/orbit-core/examples/accounts.rs):
 // the check must find nothing wrong with them, and must find what is changed.
@@ -11,6 +12,7 @@ interface Run {
   limits: Record<"start" | "daily_bps" | "trail_bps" | "fee_ppm" | "max_positions" | "max_fill_delay_ticks" | "idle_secs", number>;
   leverage: number[];
   resolution: number;
+  lag: number;
   opened_at: number;
   first: number;
   prices: Array<Array<number | null>>;
@@ -32,17 +34,23 @@ const request = (r: Json[]): OrderReq => {
 };
 const intent = (r: Json[]): IntentReq => (r[0] === "Cancel" ? { tag: "Cancel", values: [r[1] as number] } : { tag: "Place", values: [request(r)] });
 
+const errorCode = (name: Json | undefined) => Number(Object.entries(VenueError).find(([, e]) => e.message === name)![0]);
+
+/** One event; the last thing each says is the ledger time it was written at, but for a request that waits: that is its own. */
 function event([name, ...d]: Json[]): OrbitEvent {
-  // Only of requests is it checked when their event was written.
-  const of = (event: string, data: object, closedAt: Json = 1) =>
+  const of = (event: string, data: object, closedAt = d.at(-1)) =>
     ({ source: "venue", event: { name: event, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt, txHash: "" } }) as unknown as OrbitEvent;
   switch (name) {
     case "placed":
-      return of("OrderPlaced", { order: d[0], req: request(d[1] as Json[]), active_from: big(d[2]) }, d[3]);
+      return of("OrderPlaced", { order: d[0], req: request(d[1] as Json[]), active_from: big(d[2]) });
+    case "cancel":
+      return of("CancelAccepted", { order: d[0], cancel_from: big(d[1]) });
     case "queued":
       return of("IntentQueued", { at: big(d[0]), active_from: big(d[1]), req: intent(d[2] as Json[]) }, d[0]);
     case "rejected":
-      return of("IntentRejected", { at: big(d[0]), error: 1 });
+      return of("IntentRejected", { at: big(d[0]), error: errorCode(d[1]) });
+    case "gap":
+      return of("TickGap", { market: d[0], tick: big(d[1]) });
     case "filled":
       return of("OrderFilled", {
         order: d[0], position: d[1], market: d[2], side: d[3], notional: big(d[4]), price: big(d[5]), tick: big(d[6]), fee: big(d[7]), realized: big(d[8]), closing: d[9],
@@ -69,17 +77,19 @@ function recordOf(r: Run): AccountRecord {
       owner: "G", manager: "C", oracle: "C",
       markets: r.prices.map((_, m) => ({ asset: { tag: "Other", values: [String(m)] }, leverage: r.leverage[m] })),
       limits: { ...limits, start: BigInt(start), idle_secs: BigInt(idle_secs) },
-      finality_lag: 0n, resolution: BigInt(r.resolution), opened_at: BigInt(r.opened_at),
+      finality_lag: BigInt(r.lag), resolution: BigInt(r.resolution), opened_at: BigInt(r.opened_at),
     } as AccountRecord["info"],
     stored: {
       status,
       next_id,
-      positions: positions.map(([id, market, side, notional, entry]) => ({ id, market, side, notional: big(notional), entry: big(entry) })),
-      orders: orders.map(([id, req, active_from, triggered]) => ({ id, req: request(req as Json[]), active_from: big(active_from), triggered })),
-      intents: intents.map(([at, req]) => ({ at: big(at), req: intent(req as Json[]) })),
+      positions: positions.map(([id, market, side, notional, entry, mark, at]) => ({ id, market, side, notional: big(notional), entry: big(entry), mark: big(mark), marked_at: big(at) })),
+      orders: orders.map(([id, req, active_from, triggered, until]) => ({
+        id, req: request(req as Json[]), active_from: big(active_from), triggered, cancel_from: until === null ? 2n ** 64n - 1n : big(until),
+      })),
+      intents: intents.map(([at, req, valid_at]) => ({ at: big(at), req: intent(req as Json[]), valid_at: big(valid_at) })),
       ...Object.fromEntries(Object.entries(state).map(([k, v]) => [k, BigInt(v)])),
     } as unknown as AccountRecord["stored"],
-    events: [event(["opened"]), ...r.events.map(event)],
+    events: [event(["opened", r.opened_at]), ...r.events.map(event)],
     ours: true,
   };
 }
@@ -100,7 +110,11 @@ const filled = (r: Run) => r.events.filter((e) => e[0] === "filled");
 test("the runs cover what can happen to an account", () => {
   const all = runs.flatMap((r) => r.events);
   const some = (f: (e: Json[]) => boolean) => all.some(f);
-  for (const name of ["placed", "filled", "triggered", "cancelled", "halted", "expired"]) assert.ok(some((e) => e[0] === name), name);
+  for (const name of ["placed", "cancel", "queued", "rejected", "filled", "gap", "triggered", "cancelled", "halted", "expired"]) assert.ok(some((e) => e[0] === name), name);
+  for (const why of ["NotActive", "Expired", "SlotsFull", "PositionNotFound", "BracketsCrossed", "ClosePending", "OrderNotFound", "CancelPending"]) {
+    assert.ok(some((e) => e[0] === "rejected" && e[2] === why), `nothing refused with ${why}`);
+  }
+  for (const held of ["positions", "orders", "intents"] as const) assert.ok(runs.filter((r) => r.state[held].length > 0).length > 2, `no ${held} at the end`);
   for (const tag of ["Open", "Limit", "Stop", "Close", "Brackets"]) {
     const orders = new Set(runs.flatMap((r, i) => r.events.filter((e) => e[0] === "placed" && (e[2] as Json[])[0] === tag).map((e) => `${i}:${e[1]}`)));
     assert.ok(runs.some((r, i) => filled(r).some((e) => orders.has(`${i}:${e[1]}`))), `no ${tag} filled`);
@@ -116,6 +130,95 @@ test("nothing is wrong with what the engine did", async () => {
   }
 });
 
+/** When each event was written, and where a new ledger begins. */
+const borders = ({ events }: AccountRecord) => events.flatMap((e, i) => (i > 0 && e.meta.closedAt !== events[i - 1]!.meta.closedAt ? [i] : []));
+
+test("nor with what is left of it once the RPC has dropped its oldest ledgers", async () => {
+  for (const [i, r] of runs.entries()) {
+    const whole = recordOf(r);
+    for (const from of borders(whole)) {
+      const a = await auditAccount({ ...whole, events: whole.events.slice(from) }, reader(r));
+      assert.deepEqual([a.problems, a.complete], [[], false], `account ${i + 1} from event ${from}`);
+      assert.ok(a.unverified.length > 0);
+    }
+  }
+});
+
+/** Every event of every run, with a way to look at the record once that event is changed. */
+async function eachEvent(change: (e: OrbitEvent, events: OrbitEvent[], i: number) => Array<() => void>) {
+  let n = 0;
+  for (const [k, r] of runs.entries()) {
+    const was = recordOf(r);
+    for (const i of was.events.keys()) {
+      const ways = (record: AccountRecord) => change(record.events[i]!, record.events as OrbitEvent[], i);
+      for (const w of ways(was).keys()) {
+        const shown = structuredClone(was);
+        ways(shown)[w]!();
+        const { problems } = await auditAccount(shown, reader(r));
+        assert.ok(problems.length > 0, `account ${k + 1}, event ${i} (${was.events[i]!.event.name}), change ${w}: not noticed`);
+        n++;
+      }
+    }
+  }
+  assert.ok(n > 1_000, `only ${n}`);
+}
+
+test("an event that is left out is noticed, whichever it is", () =>
+  eachEvent(({ event }, events, i) => {
+    if (i === 0) return [];
+    // A cancel that came too late to change anything.
+    if (event.name === "CancelAccepted" && !events.some((x) => x.event.name === "OrderCancelled" && x.event.data.order === event.data.order && x.event.data.reason === CancelReason.User)) return [];
+    // Without it, a request that waited but was taken before the next tick looks like one made just then, which is as good.
+    if (event.name === "IntentQueued") {
+      const { active_from: from = 0n } = event.data;
+      const answer = events.slice(i).find(({ event: x }) => (x.name === "OrderPlaced" && x.data.active_from === from) || (x.name === "CancelAccepted" && x.data.cancel_from === from));
+      if (answer && BigInt(answer.meta.closedAt) < from) return [];
+    }
+    return [() => events.splice(i, 1)];
+  }));
+
+test("whatever the venue writes, it is noticed if it is off by one", () =>
+  eachEvent((e) => {
+    const data = e.event.data as Record<string, unknown>;
+    // What was asked for is the trader's own; only whoever signed it knows better.
+    return Object.entries(data)
+      .filter(([k, v]) => k !== "account" && k !== "req" && v !== undefined)
+      .map(([k, v]) => () => (data[k] = typeof v === "bigint" ? v + 1n : typeof v === "boolean" ? !v : (v as number) + 1));
+  }));
+
+test("whatever the venue stores, it is noticed if it is off by one", async () => {
+  let n = 0;
+  for (const [i, r] of runs.entries()) {
+    const was = recordOf(r);
+    /** Every number in there, as a way to change it. */
+    const numbers = (of: unknown, path: string): Array<[string, () => void]> =>
+      of === null || typeof of !== "object" ? [] : Object.entries(of).flatMap(([k, v]): Array<[string, () => void]> => {
+        const o = of as Record<string, unknown>;
+        if (typeof v === "bigint") return [[`${path}.${k}`, () => (o[k] = v === 2n ** 64n - 1n ? v - 1n : v + 1n)]];
+        if (typeof v === "number") return [[`${path}.${k}`, () => (o[k] = v + 1)]];
+        if (typeof v === "boolean") return [[`${path}.${k}`, () => (o[k] = !v)]];
+        return numbers(v, `${path}.${k}`);
+      });
+    const all = (s: AccountRecord["stored"]) => [
+      ...numbers(s, ""),
+      ...(["positions", "orders", "intents"] as const).flatMap((k): Array<[string, () => void]> => [
+        ...s[k].map((_, j): [string, () => void] => [`one of ${k} gone`, () => s[k].splice(j, 1)]),
+        ...s[k].map((x, j): [string, () => void] => [`one of ${k} more`, () => (s[k] as unknown[]).splice(j, 0, { ...x, id: 9_999 })]),
+      ]),
+    ];
+    // How far an account was processed is up to whoever advances it.
+    for (const [j, [what]] of all(was.stored).entries()) {
+      if (what === ".cursor") continue;
+      const shown = structuredClone(was);
+      all(shown.stored)[j]![1]();
+      const { problems } = await auditAccount(shown, reader(r));
+      assert.ok(problems.length > 0, `account ${i + 1}: ${what} not noticed`);
+      n++;
+    }
+  }
+  assert.ok(n > 500, `only ${n}`);
+});
+
 /** Change every run `change` applies to; each change must be noticed, with a message like `re`. */
 async function noticed(change: (r: Run) => boolean, re: RegExp) {
   let n = 0;
@@ -128,6 +231,142 @@ async function noticed(change: (r: Run) => boolean, re: RegExp) {
   }
   assert.ok(n > 2, `changed only ${n}`);
 }
+
+type Shown = AccountRecord & { events: OrbitEvent[] };
+/** The same for a change of the record itself. */
+async function noticedIn(change: (shown: Shown, r: Run) => boolean, re: RegExp) {
+  let n = 0;
+  for (const [i, r] of runs.entries()) {
+    const shown = recordOf(r) as Shown;
+    if (!change(shown, r)) continue;
+    n++;
+    const { problems } = await auditAccount(shown, reader(r));
+    assert.ok(problems.some((p) => re.test(p)), `account ${i + 1}: ${JSON.stringify(problems)}`);
+  }
+  assert.ok(n > 2, `changed only ${n}`);
+}
+type Named<N extends OrbitEvent["event"]["name"]> = Extract<OrbitEvent["event"], { name: N }>;
+/** Events of one name, with their place. */
+const all = <N extends OrbitEvent["event"]["name"]>({ events }: AccountRecord, name: N) =>
+  events.flatMap((e, i) => (e.event.name === name ? [{ i, data: e.event.data as unknown as Required<Named<N>["data"]>, at: BigInt(e.meta.closedAt) }] : []));
+const swap = (events: OrbitEvent[], i: number, j: number) => ([events[i], events[j]] = [events[j]!, events[i]!]);
+
+test("an order that acts from a tick whose price was known is noticed", () =>
+  noticedIn((s) => {
+    const o = all(s, "OrderPlaced").find(({ data, at }) => data.active_from > at && data.active_from - s.info.resolution > s.info.opened_at);
+    if (o) o.data.active_from -= s.info.resolution;
+    return o !== undefined;
+  }, /it was taken at \d+ and acts from tick \d+, but no event shows that it was asked for in the tick before/));
+
+test("an order or a cancel that waited, though no event shows that anyone asked for it, is noticed", () =>
+  noticedIn((s) => {
+    const late = [...all(s, "OrderPlaced").map(({ at, data }) => [at, data.active_from]), ...all(s, "CancelAccepted").map(({ at, data }) => [at, data.cancel_from])].flatMap(([at, from]) => (at! >= from! ? [from!] : []));
+    const asked = all(s, "IntentQueued").find(({ data }, _, them) => late.includes(data.active_from) && them.filter((o) => o.data.active_from === data.active_from).length === 1);
+    if (asked) s.events.splice(asked.i, 1);
+    return asked !== undefined;
+  }, /but no event shows that it was asked for in the tick before/));
+
+test("requests that are not answered first in, first out are noticed", () =>
+  noticedIn((s) => {
+    const refused = all(s, "IntentRejected").map(({ i, data, at }) => ({ i, at, of: data.at }));
+    const taken = all(s, "OrderPlaced").map(({ i, data, at }) => ({ i, at, of: data.active_from }));
+    const pair = [refused, taken].flatMap((l) => l.filter((x, k) => l[k + 1]?.i === x.i + 1 && l[k + 1]!.of !== x.of && l[k + 1]!.at === x.at && l[k + 1]!.of <= x.at))[0];
+    if (pair) swap(s.events, pair.i, pair.i + 1);
+    return pair !== undefined;
+  }, /before a request that had waited longer/));
+
+test("a request taken against the account's terms, or refused within them, is noticed", async () => {
+  const room = (by: number, re: RegExp, applies: (s: Shown) => boolean) =>
+    noticedIn((s) => {
+      const { limits } = s.info;
+      s.info = { ...s.info, limits: { ...limits, max_positions: limits.max_positions + by } };
+      return applies(s);
+    }, re);
+  await room(1, /was refused \(SlotsFull\), but (it had to be taken|that had to be for another reason)/, (s) => all(s, "IntentRejected").some(({ data }) => VenueError[data.error as keyof typeof VenueError].message === "SlotsFull"));
+  // As many at once as there is room for, all asked for before the first tick they act at.
+  await room(-1, /it was taken although it had to be refused \(SlotsFull\)/, (s) => {
+    let held = 0;
+    return s.events.some(({ event: e }) => {
+      if (e.name === "OrderFilled") held += e.data.closing ? -1 : 1;
+      return held > s.info.limits.max_positions;
+    });
+  });
+  await noticedIn((s) => {
+    const b = all(s, "OrderPlaced").find(({ data: { req } }) => req.tag === "Brackets" && req.values[0].stop_loss != null && req.values[0].take_profit != null);
+    if (b?.data.req.tag !== "Brackets") return false;
+    const [v] = b.data.req.values;
+    [v.stop_loss, v.take_profit] = [v.take_profit, v.stop_loss];
+    return true;
+  }, /it was taken although it had to be refused \(BracketsCrossed\)/);
+});
+
+test("an entry without the margin for it, or cancelled though it had that, is noticed", async () => {
+  const lend = (by: (leverage: number) => number) => (s: Shown) => (s.info = { ...s.info, markets: s.info.markets.map((m) => ({ ...m, leverage: by(m.leverage) })) });
+  await noticedIn((s) => {
+    lend(() => 1)(s);
+    return all(s, "OrderFilled").some(({ data }) => !data.closing && data.notional > 2n * s.info.limits.start);
+  }, /filled at tick \d+, but it needed \d+ of margin and -?\d+ was free/);
+  await noticedIn((s) => {
+    lend((l) => 1_000 * l)(s);
+    return all(s, "OrderCancelled").some(({ data }) => data.reason === CancelReason.Margin);
+  }, /for want of margin, but it needed \d+ and \d+ was free/);
+});
+
+test("an order that outlives its cancel, newer brackets or its position is noticed", async () => {
+  for (const [reason, re] of [[CancelReason.User, /stood on although (its trader|later brackets) had ended it/], [CancelReason.PositionGone, /had to go with its position at tick \d+, but did not/]] as const) {
+    await noticedIn((s) => {
+      const gone = all(s, "OrderCancelled").find(({ i, data, at }) => data.reason === reason && data.tick <= at && s.events[i + 1]);
+      if (!gone) return false;
+      gone.data.tick += s.info.resolution;
+      swap(s.events, gone.i, gone.i + 1);
+      return true;
+    }, re);
+  }
+});
+
+test("ticks processed too early, out of order or in two goes are noticed", async () => {
+  const ticks = (s: Shown) => s.events.flatMap((e, i) => ("tick" in e.event.data && !(e.event.name === "OrderCancelled" && e.event.data.tick! > BigInt(e.meta.closedAt)) ? [{ i, e, tick: e.event.data.tick! }] : []));
+  await noticedIn((s) => {
+    const first = ticks(s)[0];
+    if (first) first.e.meta.closedAt = Number(first.tick + s.info.finality_lag) - 1;
+    return first !== undefined;
+  }, /was processed at \d+, before its price was final/);
+  await noticedIn((s) => {
+    const all = ticks(s);
+    const k = all.findIndex((t, j) => all[j + 1] && all[j + 1]!.i === t.i + 1 && all[j + 1]!.tick > t.tick);
+    if (k >= 0) swap(s.events, all[k]!.i, all[k]!.i + 1);
+    return k >= 0;
+  }, /was processed after tick \d+/);
+  await noticedIn((s) => {
+    const all = ticks(s);
+    const k = all.findIndex((t, j) => all[j + 1]?.tick === t.tick);
+    if (k >= 0) all[k + 1]!.e.meta.closedAt++;
+    return k >= 0;
+  }, /was processed at \d+ and again at \d+/);
+});
+
+test("orders that have their turn in another order than by number are noticed", () =>
+  noticedIn((s) => {
+    const fills = all(s, "OrderFilled").filter(({ data }) => !data.closing);
+    const k = fills.findIndex((f, j) => fills[j + 1]?.i === f.i + 1 && fills[j + 1]!.data.tick === f.data.tick && [f, fills[j + 1]!].every(({ data }) => all(s, "OrderPlaced").find((p) => p.data.order === data.order)!.data.req.tag === "Open"));
+    if (k >= 0) swap(s.events, fills[k]!.i, fills[k]!.i + 1);
+    return k >= 0;
+  }, /had its turn at tick \d+ after orders that come later/));
+
+test("a missing price that is kept quiet, or made up, is noticed", async () => {
+  await noticedIn((s) => {
+    const gap = all(s, "TickGap")[0];
+    if (gap) s.events.splice(gap.i, 1);
+    return gap !== undefined;
+  }, /had its turn at tick \d+, but no event says what came of it|no event says that there was none/);
+  await noticedIn((s) => {
+    const fill = all(s, "OrderFilled").find(({ data }) => !data.closing);
+    if (!fill) return false;
+    const { closedAt } = s.events[fill.i]!.meta;
+    s.events.splice(fill.i, 0, event(["gap", fill.data.market, Number(fill.data.tick), closedAt]));
+    return true;
+  }, /an event says that market \d+ had no price at tick \d+, but it had/);
+});
 
 test("a price that is off by the least amount is noticed, on every fill", async () => {
   for (const by of [-1, 1]) {
@@ -185,7 +424,7 @@ test("what an event says of the price that reached a stop is checked", async () 
   }
   await change((r, e) => (r.events = r.events.filter((x) => x !== e)), /was reached at tick \d+ \(price \d+\), but no event says so/);
   await change((r, e) => r.events.push([...e]), /its stop was reached twice/);
-  await change((_, e) => (e[1] = 9_999), /its stop was reached but it was never placed/);
+  await change((_, e) => (e[1] = 9_999), /its stop was reached, but it was never placed/);
 });
 
 test("an order that is said to have been reached by a price, but was not, is noticed", async () => {
@@ -220,7 +459,7 @@ test("a cancel that comes twice, or for a reason that was not there, is noticed"
       const e = r.events.find((x) => x[0] === "cancelled" && x[2] !== claimed && !both(x));
       if (e) e[2] = claimed;
       return e !== undefined;
-    }, /was cancelled at tick \d+ (for its margin|because)|for its margin at tick|its wait for a price was not over|should have (filled|been cancelled) at tick/);
+    }, /was cancelled at tick \d+ (for|because)|for its margin at tick|its wait for a price was not over|should have (filled|been cancelled) at tick|had to go|stood on although/);
   }
 });
 

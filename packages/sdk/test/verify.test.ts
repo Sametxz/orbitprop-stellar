@@ -214,6 +214,10 @@ test("a market order fills within its wait, and never after a cancel", () => {
   bad(checkFill(fill(), late), /wait for a price ended \(40\)/);
   ok(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n), 30n, { maxFillDelayTicks: 2 })));
   bad(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n), 30n, { cancelledAt: 50n })), /cancelled at tick 50/);
+  for (const by of ["its trader", "later brackets"] as const) {
+    bad(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n), 30n, { dropped: { from: fill().tick, by } })), new RegExp(`filled although ${by} had ended it from tick`));
+    assert.deepEqual(checkFill(fill(), ctx(open(), marks(undefined, undefined, 100n), 30n, { dropped: { from: fill().tick + 1n, by } })).problems, []);
+  }
 });
 
 test("followOrder says where an order's stop was reached, where it fills and when it gives up", () => {
