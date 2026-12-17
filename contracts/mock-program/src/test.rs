@@ -12,7 +12,7 @@ use soroban_sdk::{
     token::StellarAssetClient,
     vec,
 };
-use venue::{Asset, OpenReq, OrderReq, Side, Status, Venue};
+use venue::{Asset, OpenReq, OrderReq, Side, Venue};
 
 const RES: u64 = 10;
 const START_TIME: u64 = 1_765_000_000;
@@ -218,7 +218,10 @@ fn programs_cannot_reach_each_others_accounts() {
     );
     s.at(START_TIME + 10 * RES);
     v.advance(&b, &u64::MAX);
-    assert_eq!(v.state(&b).status, Status::Halted);
+    let halted = v.state(&b);
+    assert_eq!(halted.status, Status::Halted);
+    assert!(halted.balance > 0);
+    assert_eq!(s.competition().score(&b), 0, "a halt leaves no score");
     assert_eq!(v.state(&a).status, Status::Active);
     assert_eq!(s.program().vault(), vault);
     assert_eq!(

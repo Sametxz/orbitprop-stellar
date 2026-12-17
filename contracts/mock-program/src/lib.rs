@@ -10,7 +10,7 @@
 #![no_std]
 
 use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env, Vec};
-use venue::{Limits, MarketSpec, VenueClient};
+use venue::{Limits, MarketSpec, Status, VenueClient};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -81,14 +81,22 @@ impl Competition {
         Ok(account)
     }
 
-    /// The realised balance of an entry, as the venue reports it now.
+    /// The realised balance of an entry, as the venue reports it now; nothing
+    /// for one that broke a loss limit. The halt closes it at the very price
+    /// that broke the limit, the one exit that is not blind (T9), so no program
+    /// may pay or rank by what it leaves.
     pub fn score(env: Env, account: u64) -> Result<i128, Error> {
         let c = config(&env)?;
         let venue = VenueClient::new(&env, &c.venue);
         if venue.info(&account).manager != env.current_contract_address() {
             return Err(Error::NotOurs);
         }
-        Ok(venue.summary(&account).balance)
+        let s = venue.summary(&account);
+        Ok(if s.status == Status::Halted {
+            0
+        } else {
+            s.balance
+        })
     }
 
     pub fn entries(env: Env) -> Vec<u64> {
