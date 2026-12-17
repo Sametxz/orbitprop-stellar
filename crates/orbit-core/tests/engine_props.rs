@@ -149,6 +149,7 @@ enum Accepted {
     },
     Cancel {
         order: u32,
+        cancel_from: u64,
     },
 }
 
@@ -177,9 +178,13 @@ fn record(log: &mut Vec<Log>, e: Event) {
                 active_from,
             }),
         },
-        Event::CancelAccepted { order, at } => Log::Intent {
+        Event::CancelAccepted {
+            order,
+            cancel_from,
             at,
-            result: Ok(Accepted::Cancel { order }),
+        } => Log::Intent {
+            at,
+            result: Ok(Accepted::Cancel { order, cancel_from }),
         },
         Event::Rejected { at, error } => Log::Intent {
             at,
@@ -274,13 +279,17 @@ impl Runner<'_> {
                     }),
                 })
             }
-            Ok(Submitted::Cancelled(removed)) => {
+            Ok(Submitted::Cancelled {
+                cancel_from,
+                removed,
+            }) => {
                 let IntentKind::Cancel(order) = kind else {
                     unreachable!()
                 };
+                assert_eq!(cancel_from, next_tick(at, cfg.resolution).unwrap());
                 self.log.push(Log::Intent {
                     at,
-                    result: Ok(Accepted::Cancel { order }),
+                    result: Ok(Accepted::Cancel { order, cancel_from }),
                 });
                 if let Some(e) = removed {
                     record(&mut self.log, e);
@@ -1083,7 +1092,7 @@ proptest! {
         let (out, _) = reference(&sc);
         let res = sc.res();
         let mut placed_at = HashMap::new();
-        let mut cancel_from = HashMap::new();
+        let mut ends = HashMap::new();
         // Latest brackets per position: new brackets cancel them from their tick.
         let mut brackets = HashMap::new();
         for l in &out.log {
@@ -1093,23 +1102,24 @@ proptest! {
                     placed_at.insert(*id, *at);
                     if let OrderKind::Brackets { position, .. } = kind {
                         if let Some(old) = brackets.insert(*position, *id) {
-                            cancel_from.entry(old).or_insert(*active_from);
+                            ends.entry(old).or_insert(*active_from);
                         }
                     }
                 }
-                Log::Intent { at, result: Ok(Accepted::Cancel { order }) } => {
-                    cancel_from.insert(*order, next_tick(*at, res).unwrap());
+                Log::Intent { at, result: Ok(Accepted::Cancel { order, cancel_from }) } => {
+                    prop_assert_eq!(*cancel_from, next_tick(*at, res).unwrap());
+                    prop_assert_eq!(ends.insert(*order, *cancel_from), None, "cancelled twice");
                 }
                 Log::Event(Event::Filled { order, tick, .. } | Event::Triggered { order, tick, .. })
                     if *order != 0 =>
                 {
                     prop_assert!(*tick > placed_at[order], "acted on a known price");
-                    if let Some(from) = cancel_from.get(order) {
+                    if let Some(from) = ends.get(order) {
                         prop_assert!(*tick < *from, "acted after its cancel took effect");
                     }
                 }
                 Log::Event(Event::Cancelled { order, reason: CancelReason::User, tick }) => {
-                    prop_assert_eq!(Some(tick), cancel_from.get(order));
+                    prop_assert_eq!(Some(tick), ends.get(order));
                 }
                 _ => {}
             }

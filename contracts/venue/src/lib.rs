@@ -502,6 +502,18 @@ pub struct OrderCancelled {
     pub tick: u64,
 }
 
+/// The trader's cancel of an order was accepted: the order does nothing from
+/// tick `cancel_from` on. `order_cancelled` follows when that tick is
+/// processed, unless something else ends the order first.
+#[contractevent(topics = ["cancel_accepted"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CancelAccepted {
+    #[topic]
+    pub account: u64,
+    pub order: u32,
+    pub cancel_from: u64,
+}
+
 /// A price reached a stop entry or a stop loss: it fills at the next one.
 #[contractevent(topics = ["order_triggered"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -652,7 +664,7 @@ impl Venue {
                 active_from,
                 queued: true,
             },
-            Submitted::Cancelled(_) => return Err(Error::Math),
+            Submitted::Cancelled { .. } => return Err(Error::Math),
         };
         Ok(placement)
     }
@@ -662,7 +674,16 @@ impl Venue {
     pub fn cancel(env: Env, caller: Address, account: u64, order: u32) -> Result<bool, Error> {
         let kind = IntentKind::Cancel(order);
         match touch(&env, &caller, account, kind, IntentReq::Cancel(order))? {
-            Submitted::Cancelled(removed) => {
+            Submitted::Cancelled {
+                cancel_from,
+                removed,
+            } => {
+                CancelAccepted {
+                    account,
+                    order,
+                    cancel_from,
+                }
+                .publish(&env);
                 if let Some(e) = removed {
                     publish(&env, account, e);
                 }
@@ -1214,8 +1235,14 @@ fn publish(env: &Env, account: u64, e: CoreEvent) {
             active_from,
         }
         .publish(env),
-        // A pending cancel shows up as `order_cancelled` when it takes effect.
-        CoreEvent::CancelAccepted { .. } => {}
+        CoreEvent::CancelAccepted {
+            order, cancel_from, ..
+        } => CancelAccepted {
+            account,
+            order,
+            cancel_from,
+        }
+        .publish(env),
         CoreEvent::Rejected { at, error } => IntentRejected {
             account,
             at,

@@ -25,7 +25,9 @@
 //!   that reached it, and why the margin an entry may use is counted from the
 //!   prices before the tick: neither the tick price, nor a bracket that fills
 //!   at it, changes what fits. For the same reason an active limit entry sets
-//!   its margin aside from later ones whether or not it is reached.
+//!   its margin aside from later ones whether or not it is reached. One exit is
+//!   not blind: an account that breaks a loss limit is closed at the price that
+//!   broke it. So what a halt leaves is nothing a program may pay or rank by.
 //! - **Brackets.** A stop loss / take profit order belongs to a position, or to
 //!   the position a pending entry will open (a position's id is the id of the
 //!   order that opened it). Placing brackets replaces the position's earlier
@@ -368,8 +370,12 @@ pub enum Submitted {
         order: u32,
         active_from: u64,
     },
-    /// A cancel; the event if the order was removed at once.
-    Cancelled(Option<Event>),
+    /// A cancel: the order does nothing from tick `cancel_from` on. `removed`
+    /// is the event if it was removed at once.
+    Cancelled {
+        cancel_from: u64,
+        removed: Option<Event>,
+    },
     /// Waiting for the account to reach `valid_at`; an order would take
     /// effect from `active_from`.
     Queued {
@@ -446,9 +452,13 @@ pub enum Event {
         active_from: u64,
         at: u64,
     },
-    /// A queued cancel was accepted (a `Cancelled` event follows if the order
-    /// was removed at once).
-    CancelAccepted { order: u32, at: u64 },
+    /// A queued cancel was accepted: the order does nothing from tick
+    /// `cancel_from` on (a `Cancelled` event follows if it was removed at once).
+    CancelAccepted {
+        order: u32,
+        cancel_from: u64,
+        at: u64,
+    },
     /// A queued intent failed its checks; nothing changed.
     Rejected { at: u64, error: EngineError },
 }
@@ -600,7 +610,10 @@ impl Account {
             IntentKind::Place(k) => self
                 .place(config, k, at)
                 .map(|(order, active_from)| Submitted::Placed { order, active_from }),
-            IntentKind::Cancel(id) => self.cancel(config, id, at).map(Submitted::Cancelled),
+            IntentKind::Cancel(id) => Ok(Submitted::Cancelled {
+                removed: self.cancel(config, id, at)?,
+                cancel_from: next_tick(at, config.resolution)?,
+            }),
         }
     }
 
@@ -623,10 +636,14 @@ impl Account {
                         });
                     }
                 }
-                Ok(Submitted::Cancelled(removed)) => {
+                Ok(Submitted::Cancelled {
+                    cancel_from,
+                    removed,
+                }) => {
                     if let IntentKind::Cancel(order) = intent.kind {
                         emit(Event::CancelAccepted {
                             order,
+                            cancel_from,
                             at: intent.at,
                         });
                     }

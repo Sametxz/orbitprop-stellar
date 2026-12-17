@@ -545,6 +545,20 @@ export interface AccountExpiredEvent {
 }
 
 /**
+ * The trader's cancel of an order was accepted: the order does nothing from
+ * tick `cancel_from` on. `order_cancelled` follows when that tick is
+ * processed, unless something else ends the order first.
+ */
+export interface CancelAcceptedEvent {
+  name: "CancelAccepted";
+  data: {
+    account: bigint;
+    order?: number;
+    cancel_from?: bigint;
+  };
+}
+
+/**
  * A queued intent failed its checks when applied; nothing changed.
  */
 export interface IntentRejectedEvent {
@@ -594,4 +608,4 @@ export interface DelegateRevokedEvent {
     account: bigint;
   };
 }
-    export type ContractEvent = TickGapEvent | DelegateSetEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | AccountExpiredEvent | IntentRejectedEvent | OrderCancelledEvent | OrderTriggeredEvent | DelegateRevokedEvent;
+    export type ContractEvent = TickGapEvent | DelegateSetEvent | OrderFilledEvent | OrderPlacedEvent | IntentQueuedEvent | AccountHaltedEvent | AccountOpenedEvent | AccountExpiredEvent | CancelAcceptedEvent | IntentRejectedEvent | OrderCancelledEvent | OrderTriggeredEvent | DelegateRevokedEvent;

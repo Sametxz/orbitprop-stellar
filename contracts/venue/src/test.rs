@@ -347,6 +347,67 @@ fn cancel_before_active_never_fills() {
     );
 }
 
+/// What a trader has the venue accept can be read from its events, also a
+/// cancel that came too late to stop a fill.
+#[test]
+fn an_accepted_cancel_leaves_an_event() {
+    const LAG: u64 = RES / 2;
+    let s = Setup::new(&flat(2_000), &flat(2_000));
+    let id = s.open_with(LAG, 2);
+    let c = s.client();
+    let accepted = |order, cancel_from| {
+        CancelAccepted {
+            account: id,
+            order,
+            cancel_from,
+        }
+        .to_xdr(&s.env, &s.venue)
+    };
+    let cancelled = |order, tick| {
+        OrderCancelled {
+            account: id,
+            order,
+            reason: CancelReason::User,
+            tick,
+        }
+        .to_xdr(&s.env, &s.venue)
+    };
+    let events = || s.env.events().all().events().to_vec();
+    let tick = |k: u64| START_TIME + k * RES;
+    let far = OrderReq::Limit(priced(0, Side::Long, 1, 50 * P));
+
+    // An order that does not act yet is gone at once.
+    c.place(&s.owner, &id, &far);
+    c.cancel(&s.owner, &id, &1);
+    assert_eq!(events(), [accepted(1, tick(1)), cancelled(1, tick(1))]);
+
+    // One that does is gone when the next tick is processed.
+    c.place(&s.owner, &id, &far);
+    s.at(tick(1));
+    c.cancel(&s.owner, &id, &2);
+    assert_eq!(events(), [accepted(2, tick(2))]);
+    s.at(tick(2) + LAG);
+    c.advance(&id, &u64::MAX);
+    assert_eq!(events(), [cancelled(2, tick(2))]);
+
+    // At a tick that has begun it still fills.
+    c.place(&s.owner, &id, &long_btc(10));
+    s.at(tick(3) + 1);
+    c.cancel(&s.owner, &id, &3);
+    assert_eq!(events(), [accepted(3, tick(4))]);
+    s.at(tick(4) + LAG);
+    c.advance(&id, &u64::MAX);
+    assert_eq!(c.state(&id).positions.len(), 1);
+
+    // An account that is behind takes it when it gets there.
+    c.place(&s.owner, &id, &far);
+    s.at(tick(1_000));
+    assert!(c.cancel(&s.owner, &id, &4));
+    assert!(!events().contains(&accepted(4, tick(1_001))));
+    while c.advance(&id, &u64::MAX).more {}
+    assert_eq!(events().last(), Some(&accepted(4, tick(1_001))));
+}
+
 #[test]
 fn only_the_owner_trades() {
     let s = Setup::new(&flat(300), &flat(300));

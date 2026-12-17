@@ -309,8 +309,10 @@ fn account(d: &mut Dice) -> String {
                 let what = intent(&kind);
                 events.push(format!(r#"["queued",{now},{active_from},{what}]"#));
             }
-            Ok(Submitted::Cancelled(Some(e))) => events.extend(event(&e, now)),
-            Ok(Submitted::Cancelled(None)) | Err(_) => {}
+            Ok(Submitted::Cancelled { removed, .. }) => {
+                events.extend(removed.and_then(|e| event(&e, now)))
+            }
+            Err(_) => {}
         }
     }
 
