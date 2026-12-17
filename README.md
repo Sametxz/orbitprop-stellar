@@ -93,18 +93,16 @@ hash on chain against this file and against the build.
 
 | Contract | Address | Role | WASM sha256 |
 |---|---|---|---|
-| `venue` | [`CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7`](https://stellar.expert/explorer/testnet/contract/CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7) | Trading core: accounts, orders, ticks | `5537aa2f9a96…` |
-| `prop_challenge` | [`CDTULPW5XOBT62MB2C4UQJKLVOKE2XTUNNBXC62J26VYV7LWXX3KNDI3`](https://stellar.expert/explorer/testnet/contract/CDTULPW5XOBT62MB2C4UQJKLVOKE2XTUNNBXC62J26VYV7LWXX3KNDI3) | Challenge program and payout vault (test USDC) | `4a8e61e2b8dc…` |
-| `reflector_adapter` | [`CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH`](https://stellar.expert/explorer/testnet/contract/CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH) | Archive of Reflector's BTC, ETH, SOL and XLM prices for the 10K to 100K plans | `5c617bec971c…` |
-| `demo_oracle` | [`CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA`](https://stellar.expert/explorer/testnet/contract/CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA) | Sealed synthetic series for Sprint | `419981b2b598…` |
+| `venue` | [`CCIBGKYQ6QNQQAIJINA2CE4U3ZAREC6YRZ6I3CSMWOQU3CLIBFMSD47B`](https://stellar.expert/explorer/testnet/contract/CCIBGKYQ6QNQQAIJINA2CE4U3ZAREC6YRZ6I3CSMWOQU3CLIBFMSD47B) | Trading core: accounts, orders, ticks | `f3433162aabf…` |
+| `prop_challenge` | [`CCTMX3VNNGZVIOVJKZZVP3NJXCVW4CYUHTQWUOAF5Z25ISSJL7DCNVAT`](https://stellar.expert/explorer/testnet/contract/CCTMX3VNNGZVIOVJKZZVP3NJXCVW4CYUHTQWUOAF5Z25ISSJL7DCNVAT) | Challenge program and payout vault (test USDC) | `5a851f94a207…` |
+| `reflector_adapter` | [`CDGX5EPXXVJAVAXHAWUUK7A6D7YU5RRLI6IGRVNF4XHLSKC56XO3SIOS`](https://stellar.expert/explorer/testnet/contract/CDGX5EPXXVJAVAXHAWUUK7A6D7YU5RRLI6IGRVNF4XHLSKC56XO3SIOS) | Archive of Reflector's BTC, ETH, SOL and XLM prices for the 10K to 100K plans | `8150e3ec1131…` |
+| `demo_oracle` | [`CAK74M3N4ML5N6IAI7BQ5UBQJKSXKGPPT4KOVBRMDNKN74PANVVI3GHY`](https://stellar.expert/explorer/testnet/contract/CAK74M3N4ML5N6IAI7BQ5UBQJKSXKGPPT4KOVBRMDNKN74PANVVI3GHY) | Sealed synthetic series for Sprint | `ffe485bb4c2c…` |
 
-`venue`, `prop_challenge` and `reflector_adapter` have the hashes that [CI run 49795940741](https://github.com/Sametxz/orbitprop-stellar/actions/runs/49795940741)
-recorded when it built commit d06f5a7. The
-deployed `demo_oracle` is older: commit 3a34b09 later replaced its
-`unwrap()` calls with error codes (no change in behaviour), so a build of
-the current source does not match it.
+All four have the hashes that [CI run 50044027962](https://github.com/Sametxz/orbitprop-stellar/actions/runs/50044027962)
+recorded when it built commit ddab92e. They took the place of an earlier
+set on 17 Dec 2026; "Replaced contracts" in [SECURITY.md](SECURITY.md) says why.
 
-One `pnpm showcase` run (16 Dec 2026) took a fresh key from purchase to a
+One `pnpm showcase` run (16 Dec 2026, on the contracts before these) took a fresh key from purchase to a
 payout in **9 min 33 s**. Each stage ran on its own account (13, 15, 16):
 
 | Stage | Reached after | On chain |
@@ -118,24 +116,24 @@ The SDK verifier finds all three accounts clean. A run can take a few minutes
 more or less: five minutes are the plan's wait before a payout, and the rest
 depends on where the demo series is.
 
-One `pnpm demo` run (16 Dec 2026):
+One `pnpm demo` run (16 Dec 2026, on the contracts before these):
 - join (fee 10 USDC, 8 USDC reserved for payouts): [`3fd59cdc8e…`](https://stellar.expert/explorer/testnet/tx/3fd59cdc8ec795dcd320b5808255a1acdd098a79d0c1e994fe14b32dca1545d9)
 - market order: [`50faafb1fc…`](https://stellar.expert/explorer/testnet/tx/50faafb1fcc5551b67bde32bd690f1e690d839c356fd1b060f9ed260f9a327fb), filled by the keeper: [`69d78d55c8…`](https://stellar.expert/explorer/testnet/tx/69d78d55c84745736dea60523afa510b96ab5012c26b5d5eb5c01b1f338459f8)
 - stop loss and take profit: [`f2f648ac54…`](https://stellar.expert/explorer/testnet/tx/f2f648ac54db5d2b9f53e8001b79151843689f24d684098ea9c5037403ff2e78)
 - limit order, then its cancel: [`dca4b82b0c…`](https://stellar.expert/explorer/testnet/tx/dca4b82b0c2ea50981f045497afdf2e10f515b0bca361021d4f51539abe8c950), [`c99f0a1cdf…`](https://stellar.expert/explorer/testnet/tx/c99f0a1cdf2a6ddce257d302ee57a14536347a5539a9a2f9b700dd1aa3430b73)
 - close: [`65c081541e…`](https://stellar.expert/explorer/testnet/tx/65c081541ef8f34d825cc67a3e43d32158e6b65df53ea85b3e2e3eddf224afe9), filled by the keeper: [`5a20b8de1a…`](https://stellar.expert/explorer/testnet/tx/5a20b8de1aea767067f4af50e0f350e7aa44ee603bef25c231eaef05b7b10532)
 
-`pnpm proofs` (16 Dec 2026) tries what should not work, with fresh keys,
+`pnpm proofs` (17 Dec 2026) tries what should not work, with fresh keys,
 and puts each refusal on chain as a failed transaction; `/verify` lists them
 and re-checks their status:
-- an order placed at 11:06:49 could not use the 11:06:40 price; it filled at
-  the next tick's price: [`6e34a3c3be…`](https://stellar.expert/explorer/testnet/tx/6e34a3c3be48dc5b4fef6c1cf9f7f9897a8449686e7708a1edbfb9619590939d)
-- a stranger may advance the account ([`7aafa3b7c8…`](https://stellar.expert/explorer/testnet/tx/7aafa3b7c83f1910ca520f8d61847cff731443b2b20080bdab34e8184a64c573)) but not cancel
-  its order: refused with `NotOwner`, [`37629b194e…`](https://stellar.expert/explorer/testnet/tx/37629b194e4b4ed099e558842c2352ffc8b4763969a0b8da4267b8ab0247bd64)
-- an AI agent's delegate key places orders ([`5400c09a43…`](https://stellar.expert/explorer/testnet/tx/5400c09a433a4f0015e758dfed4fdbdd7187484168cb51d5060088384162caf0)) but cannot
-  extend its own access: refused for want of the trader's signature, [`d10d9e6393…`](https://stellar.expert/explorer/testnet/tx/d10d9e6393e4012a00184636d5d5d65db42b48ebab5af370057e35f07adc5b12)
+- an order placed at 12:09:54 could not use the 12:09:50 price; it filled at
+  the next tick's price: [`c08e538a5b…`](https://stellar.expert/explorer/testnet/tx/c08e538a5b2c5eeaa7b4d7e4c674d55a12d95c27c7f5cd3524cc4b403465eecb)
+- a stranger may advance the account ([`9df1ed9add…`](https://stellar.expert/explorer/testnet/tx/9df1ed9addf6083a7ef9f7396fcfeb0e5db41ea65b626940affccdce1839b27d)) but not cancel
+  its order: refused with `NotOwner`, [`e5d4ba3eca…`](https://stellar.expert/explorer/testnet/tx/e5d4ba3eca8fead88bdbe5bb69f10656bcde473038b3fd90acf7a4e3095b04ea)
+- an AI agent's delegate key places orders ([`60b2d2f0bf…`](https://stellar.expert/explorer/testnet/tx/60b2d2f0bf66557e566b1f74ff02060f999a119ac14965b3e8b370b63043366e)) but cannot
+  extend its own access: refused for want of the trader's signature, [`ccbf72de05…`](https://stellar.expert/explorer/testnet/tx/ccbf72de056a8919f1270e24d3950639a23b4282090b19ebf73631cc9293d958)
 - the program's admin cannot withdraw funds reserved for payouts: refused
-  with `InsufficientFree`, [`89eb6f84c6…`](https://stellar.expert/explorer/testnet/tx/89eb6f84c6c199c54a239271a38083a7e9133caec5d1a1b6e0d23aefa407b30c)
+  with `InsufficientFree`, [`20ac12aa9a…`](https://stellar.expert/explorer/testnet/tx/20ac12aa9ad92af38677c6b71a89dd818eb813f551132887929660873a3599cd)
 
 The ledger records only that a refused call failed; the error code is in
 each transaction's diagnostic events, and the script checks it there before

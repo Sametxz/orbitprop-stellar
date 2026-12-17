@@ -1,35 +1,48 @@
 {
   "network": "testnet",
-  "startLedger": 6263344,
+  "startLedger": 6297004,
   "networkPassphrase": "Test SDF Network ; September 2015",
-  "deployedAt": "2026-12-16T10:54:59.753Z",
+  "deployedAt": "2026-12-17T12:01:02.369Z",
+  "build": {
+    "ciRun": 50044027962,
+    "commit": "ddab92e0903f62f28b874ff42904daccccfd421f",
+    "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/50044027962"
+  },
   "contracts": {
     "demo_oracle": {
-      "id": "CDJBXAUX5X3EY55WW5XVUJT6COCBDS42SVXO52QTSFLHX3JUEGIZKWKA",
-      "wasmSha256": "419981b2b598e695f9abdf259ca276a8c8a7c24dfb0f7a60bedd5bd1b3beb2f1",
-      "t0": 1797340450,
+      "id": "CAK74M3N4ML5N6IAI7BQ5UBQJKSXKGPPT4KOVBRMDNKN74PANVVI3GHY",
+      "wasmSha256": "ffe485bb4c2cefee536ff9a8f125e68642c187ef356a1fb6d9446a52da32992d",
+      "t0": 1797508780,
       "series": "synthetic"
     },
     "reflector_adapter": {
-      "id": "CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH",
-      "wasmSha256": "5c617bec971c30356e232cf9adabebf657474c864284ce50bd176013c2a7ca42",
+      "id": "CDGX5EPXXVJAVAXHAWUUK7A6D7YU5RRLI6IGRVNF4XHLSKC56XO3SIOS",
+      "wasmSha256": "8150e3ec1131b90d4654b5f08a8e6892acd5638ebcdfd7ca4f5d12e9f94367be",
       "source": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+      "labels": "start",
       "build": {
-        "ciRun": 49795940741,
-        "commit": "d06f5a7f9eba4296520d265b7909e7787b855284",
-        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49795940741"
+        "ciRun": 50044027962,
+        "commit": "ddab92e0903f62f28b874ff42904daccccfd421f",
+        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/50044027962"
       },
-      "replaces": [
-        "CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY"
+      "earlier": [
+        {
+          "id": "CBY5JMXKUNW2G5IONCTS45OKYQTJW5T5KVDLNV5JTLV4LWVCHLIXNQDH",
+          "later": 300
+        },
+        {
+          "id": "CC5XQDW4HO2TIQJFI7NKV4PGKZWACNASHQEC3SDLGTDWIPMJTOIIBACY",
+          "later": 300
+        }
       ]
     },
     "venue": {
-      "id": "CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7",
-      "wasmSha256": "5537aa2f9a9697e5a13002f6ced9e714851b323439d1aaa1486f96eb0c9e8840"
+      "id": "CCIBGKYQ6QNQQAIJINA2CE4U3ZAREC6YRZ6I3CSMWOQU3CLIBFMSD47B",
+      "wasmSha256": "f3433162aabfde1c222233cc2ddbd497c02a2d7037e0b189fc05bace1736aa1f"
     },
     "prop_challenge": {
-      "id": "CDTULPW5XOBT62MB2C4UQJKLVOKE2XTUNNBXC62J26VYV7LWXX3KNDI3",
-      "wasmSha256": "4a8e61e2b8dc79a060f30bb8948b72a3f508229cdf008f647eef175302681785",
+      "id": "CCTMX3VNNGZVIOVJKZZVP3NJXCVW4CYUHTQWUOAF5Z25ISSJL7DCNVAT",
+      "wasmSha256": "5a851f94a207c5d002fd0134d05f52b5139410dec0f3e8a309bf2882e8166483",
       "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
       "asset": {
         "code": "USDC",
@@ -41,16 +54,18 @@
         "25k": 2,
         "50k": 3,
         "100k": 4
-      },
-      "build": {
-        "ciRun": 49795940741,
-        "commit": "d06f5a7f9eba4296520d265b7909e7787b855284",
-        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/49795940741"
-      },
-      "replaces": [
+      }
+    }
+  },
+  "earlier": [
+    {
+      "deployedAt": "2026-12-16T10:54:59.753Z",
+      "venue": "CCJ7XEYCAWNNKTOE37BGQNYXUDESMRNJSNALGE36GHTZNO4WVYJSCIL7",
+      "programs": [
+        "CDTULPW5XOBT62MB2C4UQJKLVOKE2XTUNNBXC62J26VYV7LWXX3KNDI3",
         "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT",
         "CDTEMT3EG2DY26N2GTKOCUQ5BHA2FCELLPWSHCTPZQJMFMXXDCVVT4TM"
       ]
     }
-  }
+  ]
 }
