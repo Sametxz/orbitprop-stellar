@@ -370,6 +370,8 @@ export class OrbitTools {
       ended: a.ending
         ? { tick: new Date(Number(a.ending.tick) * 1000).toISOString(), equity: tokens(a.ending.equity), why: a.ending.breach === undefined ? "expired" : Breach[a.ending.breach] }
         : null,
+      /** A later price has ended it, and no transaction has written that yet: the rest here is of the account before. */
+      ended_but_not_written: a.unwritten !== undefined,
       problems: a.problems,
       unverified: a.unverified,
     };

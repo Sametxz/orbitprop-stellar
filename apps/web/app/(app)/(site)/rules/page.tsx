@@ -105,6 +105,10 @@ export default async function RulesPage() {
             <li>A market order fills at the next price.</li>
             <li>A limit order and a take profit fill at exactly their own price, once the market reaches it.</li>
             <li>
+              If the price is already past a take profit when it starts to count, the position still closes at the take profit’s own price, which is
+              worse than the market’s by then. A market or stop order can open past the take profit set for it: it then closes at once, at a loss.
+            </li>
+            <li>
               A stop order and a stop loss wait until a price reaches theirs, and fill at the price after that one. It can be worse than the one you set.
             </li>
             <li>A price timed before your cancel can still fill the order, even if it arrives after it.</li>

@@ -7,6 +7,7 @@ import {
   FAR_APART,
   PropChallenge,
   Side,
+  Status,
   rpcServer,
   secondOpinion,
   verifyAccount,
@@ -362,7 +363,11 @@ function CheckAccount({ network, deployment }: { network: Network; deployment: D
 }
 
 /** What the loss limits, worked out again at every price, say of how the account ended, or that it goes on. */
-function verdict({ ending: end }: AccountAudit): string {
+function verdict({ ending: end, unwritten }: AccountAudit): string {
+  if (!end && unwritten !== undefined) {
+    const why = unwritten === Status.Halted ? "at a loss limit" : "as nobody had used it for too long";
+    return `At none of the prices written to it was its equity below a loss limit. A later price has ended it, ${why}, and no transaction has written that yet. Anyone may send the one that does.`;
+  }
   if (!end) return "At no price was its equity below a loss limit, and it is still open.";
   const at = dateTime(end.tick);
   if (end.breach === undefined) return `It ended on ${at}, as nobody had used it for too long. At no price was its equity below a loss limit.`;

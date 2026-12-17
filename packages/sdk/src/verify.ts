@@ -7,7 +7,7 @@ import { contract, nativeToScVal, rpc } from "@stellar/stellar-sdk";
 import * as demoGen from "@orbitprop/contracts/demo-oracle";
 import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
 import * as programGen from "@orbitprop/contracts/prop-challenge";
-import { CancelReason, Side, type AccountInfo, type AccountState, type OrderReq } from "@orbitprop/contracts/venue";
+import { CancelReason, Side, Status, type AccountInfo, type AccountState, type OrderReq } from "@orbitprop/contracts/venue";
 import { checkStored, readBook, type Dropped } from "./book.js";
 import { EventReader, isLastPage, ledgerOf, type OrbitEvent } from "./events.js";
 import { challengePrograms, clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
@@ -334,6 +334,11 @@ export interface AccountAudit {
   balance: bigint;
   /** How the account ended, if it has. */
   ending?: Ending;
+  /**
+   * A later price has ended the account, and no transaction has written that yet: all else here is of the account as
+   * it is stored. Recording a challenge's result does not write it to the venue. Set by {@link verifyAccount}.
+   */
+  unwritten?: Status;
   /** Every tick since the opening was judged by the loss limits, with the same result as on chain. */
   limitsReplayed: boolean;
   /** Rules broken. Empty means no fill broke a rule that could be checked. */
@@ -480,7 +485,10 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
   events = events.filter((e) => e.meta.ledger <= ledger);
 
   const ours = challengePrograms(deployment).includes(info.manager);
-  return auditAccount({ account, info, stored: state, events, ours }, rangeReader(network, deployment, info.oracle));
+  const audit = await auditAccount({ account, info, stored: state, events, ours }, rangeReader(network, deployment, info.oracle));
+  if (state.status !== Status.Active) return audit;
+  const { status } = await new Venue(network, deployment.contracts.venue.id).summary(account);
+  return status === Status.Active ? audit : { ...audit, unwritten: status };
 }
 
 /** An account's terms and its state as stored on chain, and the ledger they are of. */
