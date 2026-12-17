@@ -33,6 +33,8 @@ export interface Order {
   left: bigint;
   /** Nothing is wrong with the size, but prices can move before it fills and leave no room for it. */
   tight: boolean;
+  /** It takes margin that waiting limits have set aside: they are cancelled when their price comes, unless enough is free again. */
+  starves: boolean;
   /** As many positions and waiting entries as the plan allows; of those, how many wait. */
   full: boolean;
   waiting: number;
@@ -81,8 +83,8 @@ export function useOrder(t: Base, acts: Acts): Order {
 
   const spec = info.markets[market]!;
   const name = assetLabel(spec.asset);
-  const { free, most } = roomFor(market, info, state, equity, inUse);
-  const terms = { decimals, leverage: spec.leverage, feePpm: info.limits.fee_ppm, last, free };
+  const { free, aside, most } = roomFor(market, info, state, equity, inUse, t.draft.kind);
+  const terms = { decimals, leverage: spec.leverage, feePpm: info.limits.fee_ppm, last, free, aside };
   const level = checkOrder(t.draft, terms).level;
   const at = t.draft.kind === "market" ? last : level;
   const size = sizeOf(t.draft, { at, decimals, feePpm: info.limits.fee_ppm, start: stand.start, most });
@@ -97,6 +99,7 @@ export function useOrder(t: Base, acts: Acts): Order {
   const crowded = !full && state.orders.length + (exits ? 2 : 1) > MAX_ORDERS;
   const tight = !c.problems.size && c.notional !== undefined && c.notional > most;
   const sized = c.notional !== undefined && !c.problems.size;
+  const starves = sized && kind !== "limit" && c.margin + c.fee > free - aside;
   const order = sized ? { market, side, notional: c.notional!, fee: c.fee } : undefined;
   const mark = live.marks.get(market) ?? last;
   const ends: Order["ends"] = order ? breachesWith(order, at, state.positions, mark, equity, floors) : breaches(market, state.positions, mark, equity, floors);
@@ -181,6 +184,7 @@ export function useOrder(t: Base, acts: Acts): Order {
     inUse,
     left: free > c.margin + c.fee ? free - c.margin - c.fee : 0n,
     tight,
+    starves,
     full,
     waiting,
     crowded,

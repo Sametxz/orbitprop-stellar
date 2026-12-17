@@ -69,6 +69,8 @@ export interface Market {
   last?: bigint;
   /** Margin not used by open positions. */
   free: bigint;
+  /** What of it waiting limits have set aside: a new limit does not get it. */
+  aside?: bigint;
 }
 
 export interface Checked {
@@ -113,7 +115,13 @@ export function checkOrder(d: Draft, m: Market): Checked {
   const notional = size.value;
   const margin = notional === undefined ? 0n : (notional + lev - 1n) / lev;
   const fee = notional === undefined ? 0n : feeOf(notional, m.feePpm);
-  if (notional !== undefined && margin + fee > m.free) problems.size = `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`;
+  const aside = d.kind === "limit" ? (m.aside ?? 0n) : 0n;
+  if (notional !== undefined && margin + fee > m.free - aside) {
+    problems.size =
+      margin + fee > m.free
+        ? `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`
+        : `This needs ${tokens(margin + fee)} of margin. Of the ${tokens(m.free)} that is free, limits that already wait have set ${tokens(aside)} aside, and this one would be cancelled.`;
+  }
 
   const result = (exit: bigint | undefined, problem: string | undefined) => {
     if (at === undefined || at === 0n || exit === undefined || problem || notional === undefined) return undefined;
@@ -205,9 +213,13 @@ export const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) 
 const CUSHION_BPS = 50n;
 
 /**
- * Margin free now, and the largest size that should still fit at the next
- * price: it leaves room for the entries already waiting and for a small move
- * against the open positions. The engine cancels an entry it has no margin for.
+ * Margin free now; what of it waiting limits have set aside; and the largest
+ * size that should still fit at the next price: it leaves room for the entries
+ * already waiting and for a small move against the open positions. The engine
+ * cancels an entry it has no margin for. A limit that waits keeps its margin
+ * from the limits placed after it, whether or not its price is reached. Market
+ * orders have their turn before any limit, so none of that counts for them:
+ * they may leave the limit without.
  */
 export function roomFor(
   market: number,
@@ -215,22 +227,26 @@ export function roomFor(
   state: Pick<AccountState, "orders" | "positions">,
   equity: bigint,
   usedMargin: bigint,
-): { free: bigint; most: bigint } {
+  kind: Kind = "limit",
+): { free: bigint; aside: bigint; most: bigint } {
   const ppm = info.limits.fee_ppm;
   const free = equity > usedMargin ? equity - usedMargin : 0n;
   let kept = 0n;
+  let aside = 0n;
   for (const p of state.positions) kept += (p.notional * CUSHION_BPS) / 10_000n;
-  for (const o of state.orders) {
+  for (const o of [...state.orders].sort((x, y) => x.id - y.id)) {
     if (o.cancel_from !== U64_MAX) continue;
     if (o.req.tag !== "Open" && o.req.tag !== "Limit" && o.req.tag !== "Stop") continue;
     const { market: m, notional } = o.req.values[0];
     const lev = BigInt(info.markets[m]!.leverage);
-    kept += (notional + lev - 1n) / lev + feeOf(notional, ppm);
+    const needs = (notional + lev - 1n) / lev + feeOf(notional, ppm);
+    if (kind !== "market" || o.req.tag === "Open" || o.triggered) kept += needs;
+    if (o.req.tag === "Limit" && aside + needs <= free) aside += needs;
   }
   const spare = free > kept ? free - kept : 0n;
   const lev = BigInt(info.markets[market]!.leverage);
   let most = (spare * lev * 1_000_000n) / (1_000_000n + BigInt(ppm) * lev);
   // The margin and the fee are rounded up each.
   while (most > 0n && (most + lev - 1n) / lev + feeOf(most, ppm) > spare) most -= 1n;
-  return { free, most };
+  return { free, aside, most };
 }

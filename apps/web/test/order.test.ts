@@ -109,6 +109,29 @@ test("the price where the loss floor is reached", () => {
   assert.equal(floorPrice(0, [at(Side.Long, 2_000n)], 100_000n * P, 980n * T, 980n * T), 100_000n * P);
 });
 
+test("a later limit does not get the margin that a waiting one has set aside", () => {
+  const equity = 1_000n * T;
+  const order = (id: number, tag: string, market: number, notional: bigint, cancel_from = U64_MAX) => ({ id, ...waiting(tag, market, notional, cancel_from) });
+  // 4,000 at 5x: 800 of margin and 1.80 of fee.
+  const { free, aside } = roomFor(1, info, state([], [order(1, "Limit", 0, 4_000n * T)]), equity, 0n);
+  assert.deepEqual([free, aside], [equity, 8_018_000_000n]);
+  const eth: Partial<Draft> = { kind: "limit", size: "1500", trigger: "3000" };
+  const m = { last: 3_100n * P, leverage: 2, free, aside };
+  assert.match(check(eth, m).problems.size!, /Of the 1,000 that is free, limits that already wait have set 801\.8 aside/);
+  assert.equal(check({ ...eth, size: "300" }, m).ok, true);
+  // A market order has its turn before any limit, and gets that margin.
+  assert.equal(check({ ...eth, kind: "market" }, m).ok, true);
+  // One that does not fit, waits as a stop, or is being cancelled has set nothing aside; the earlier of two goes first.
+  for (const o of [order(1, "Limit", 0, 6_000n * T), order(1, "Stop", 0, 4_000n * T), order(1, "Limit", 0, 4_000n * T, 5n)]) {
+    assert.equal(roomFor(1, info, state([], [o]), equity, 0n).aside, 0n);
+  }
+  assert.equal(roomFor(1, info, state([], [order(2, "Limit", 0, 4_000n * T), order(1, "Limit", 0, 2_000n * T)]), equity, 0n).aside, 4_009_000_000n);
+  // So the largest market order is that of an account where nothing waits, unless another market order does.
+  const most = (orders: unknown[], kind?: "market") => roomFor(0, info, state([], orders), equity, 0n, kind).most;
+  assert.equal(most([order(1, "Limit", 0, 4_000n * T), order(2, "Stop", 0, 500n * T)], "market"), most([]));
+  assert.ok(most([order(1, "Open", 0, 4_000n * T)], "market") < most([]) / 4n);
+});
+
 test("nothing fits without free margin", () => {
   assert.ok(check({}, { free: 0n }).problems.size);
 });

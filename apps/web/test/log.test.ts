@@ -58,7 +58,7 @@ test("what did not go as asked says why, and the rest is left out", () => {
     lines.map((l) => `${l.refused ? "! " : ""}${l.text}`),
     [
       "Buy BTC, 1,000 USD: placed, counts from the 19:35:00 UTC price on",
-      "! Buy BTC, 1,000 USD did not fill. Not enough free margin when its turn came.",
+      "! Buy BTC, 1,000 USD did not fill. Not enough margin was free when its turn came: open positions, and the orders before it, come first.",
       "Sell BTC, 500 USD, limit at 110.00: placed, counts from the 19:35:00 UTC price on",
       "Sell BTC, 500 USD, limit at 110.00: cancel accepted, counts from the 19:40:00 UTC price on",
       "Sell BTC, 500 USD, limit at 110.00 was cancelled",

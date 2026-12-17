@@ -39,7 +39,7 @@ const TEXT: Record<string, string> = {
 /** Why an entry was cancelled or refused without a fill, as a sentence. */
 export const whyUnfilled = (reason: string): string =>
   reason === "margin"
-    ? "Not enough free margin when its turn came."
+    ? "Not enough margin was free when its turn came: open positions, and the orders before it, come first."
     : reason === "no-price"
       ? "No price arrived in time."
       : errorText(new OrbitError("venue", reason));
