@@ -35,6 +35,18 @@ export async function read<T>(c: ContractRef, tx: Tx<contract.Result<T>>): Promi
   return simulated(c, await tx);
 }
 
+/** What was read, and the ledger it was read at. */
+export interface At<T> {
+  ledger: number;
+  value: T;
+}
+
+/** {@link read}, with the ledger: nodes of one RPC are not all at the same one. */
+export async function readAt<T>(c: ContractRef, tx: Tx<contract.Result<T>>): Promise<At<T>> {
+  const t = await tx;
+  return { value: simulated(c, t), ledger: t.simulation?.latestLedger ?? 0 };
+}
+
 /**
  * Read a struct by its field names. The generated clients match fields by
  * position, so they misread a struct stored by an older build with fewer

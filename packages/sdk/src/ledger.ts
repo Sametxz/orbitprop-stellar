@@ -46,6 +46,10 @@ export interface StoredAccount {
 /** All that may change of a challenge, as written on chain at one ledger. */
 export interface Standing {
   ledger: number;
+  /** Differs whenever the challenge, its account or its delegate was written again. */
+  version: string;
+  /** The ledger at which the challenge or its account was last written: what was read at an earlier one is out of date. */
+  written: number;
   challenge: Challenge;
   /** The account asked for. The challenge names another one once it has moved on. */
   state: venueGen.AccountState;
@@ -146,15 +150,17 @@ export class LedgerReader {
       entryKey(this.venue, "Delegate", account),
       instanceKey(oracle),
     ]);
-    const of = (contract: string, name: string) => found.find((f) => f.contract === contract && f.key.type === "scvVec" && (scValToNative(f.key) as unknown[])[0] === name)?.val;
+    const of = (contract: string, name: string) => found.find((f) => f.contract === contract && f.key.type === "scvVec" && (scValToNative(f.key) as unknown[])[0] === name);
     const [c, s, d] = [of(program, "Challenge"), of(this.venue, "State"), of(this.venue, "Delegate")];
     if (!c || !s) return undefined;
-    const delegate = d && this.client.spec.scValToNative<venueGen.Delegate>(d, DELEGATE);
+    const delegate = d && this.client.spec.scValToNative<venueGen.Delegate>(d.val, DELEGATE);
     const head = instanceStore(found.filter((f) => f.contract === oracle))?.get("Head");
     return {
       ledger,
-      challenge: challengeFrom(scValToNative(c) as object),
-      state: this.client.spec.scValToNative<venueGen.AccountState>(s, STATE),
+      version: [c, s, d].map((e) => e?.modified ?? 0).join(),
+      written: Math.max(c.modified ?? 0, s.modified ?? 0),
+      challenge: challengeFrom(scValToNative(c.val) as object),
+      state: this.client.spec.scValToNative<venueGen.AccountState>(s.val, STATE),
       delegate: delegate && ledger <= delegate.until_ledger ? delegate : undefined,
       head: typeof head === "bigint" ? head : undefined,
     };
@@ -170,6 +176,8 @@ export interface StoredEntry {
   contract: string;
   key: xdr.ScVal;
   val: xdr.ScVal;
+  /** The ledger it was last written at. */
+  modified?: number;
 }
 
 /** The ledger key of what a contract keeps with itself. */
@@ -196,10 +204,10 @@ export async function readEntries(server: Pick<rpc.Server, "getLedgerEntries">, 
   for (let i = 0; i < requests.length; i += AT_ONCE) {
     for (const res of await Promise.all(requests.slice(i, i + AT_ONCE).map((r) => server.getLedgerEntries(...r)))) {
       ledger = Math.min(ledger, res.latestLedger);
-      for (const { val } of res.entries) {
+      for (const { val, lastModifiedLedgerSeq: modified } of res.entries) {
         if (val.type !== "contractData") continue;
         const { contract, key, val: value } = val.contractData;
-        found.push({ contract: Address.fromScAddress(contract).toString(), key, val: value });
+        found.push({ contract: Address.fromScAddress(contract).toString(), key, val: value, modified });
       }
     }
   }

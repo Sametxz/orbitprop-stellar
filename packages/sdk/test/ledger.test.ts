@@ -52,7 +52,7 @@ const state = struct({
 });
 
 /** An RPC that holds `stored` ("<contract> <name> <id or address>" -> value) and counts what it is asked. */
-function server(stored: Map<string, xdr.ScVal>, ledgers = [100]) {
+function server(stored: Map<string, xdr.ScVal>, ledgers = [100], modified = new Map<string, number>()) {
   const asked: number[] = [];
   return {
     asked,
@@ -65,7 +65,7 @@ function server(stored: Map<string, xdr.ScVal>, ledgers = [100]) {
         const val = stored.get(`${Address.fromScAddress(contract).toString()} ${name}`);
         if (!val) return [];
         const data = new xdr.ContractDataEntry({ ext: xdr.ExtensionPoint.v0(), contract, key, durability, val });
-        return [{ key: k, val: xdr.LedgerEntryData.contractData(data) }];
+        return [{ key: k, val: xdr.LedgerEntryData.contractData(data), lastModifiedLedgerSeq: modified.get(name) ?? 90 }];
       });
       return { entries, latestLedger: ledgers[Math.min(asked.length, ledgers.length) - 1]! } as unknown as rpc.Api.GetLedgerEntriesResponse;
     },
@@ -141,13 +141,21 @@ test("a challenge, its account, its delegate and the archive's newest tick take 
     [`${VENUE} Delegate 7`, struct({ key: at(TRADER), until_ledger: u32(101) })],
     [`${ORACLE} itself`, instance],
   ]);
-  const s = server(stored, [101, 102]);
+  const modified = new Map<string, number>();
+  const s = server(stored, [101, 102], modified);
   const reader = new LedgerReader(network, VENUE, s);
   const now = await reader.standing(OURS, 3n, 7n, ORACLE);
   assert.deepEqual([now!.ledger, now!.challenge.account, now!.state.balance, now!.head], [101, 7n, 990n, 1_200n]);
   assert.deepEqual(now!.delegate, { key: TRADER, until_ledger: 101 });
   assert.equal((await reader.standing(OURS, 3n, 7n, ORACLE))!.delegate, undefined, "a ledger later it may not act any more");
   assert.deepEqual(s.asked, [4, 4]);
+  // A new price does not change it; whatever is written to the account does.
+  modified.set("itself", 103);
+  assert.equal((await reader.standing(OURS, 3n, 7n, ORACLE))!.version, now!.version);
+  modified.set("State 7", 103);
+  const later = await reader.standing(OURS, 3n, 7n, ORACLE);
+  assert.notEqual(later!.version, now!.version);
+  assert.deepEqual([now!.written, later!.written], [90, 103]);
   stored.delete(`${ORACLE} itself`);
   assert.equal((await reader.standing(OURS, 3n, 7n, ORACLE))!.head, undefined);
   assert.equal(await reader.standing(OURS, 3n, 8n, ORACLE), undefined, "an account that is not there");

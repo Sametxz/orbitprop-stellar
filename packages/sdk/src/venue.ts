@@ -4,7 +4,7 @@ import { withSpareOrders, withSpareTicks } from "./footprint.js";
 import { clientOptions, type Network } from "./net.js";
 import { Oracle } from "./oracle.js";
 import type { Signer } from "./signers.js";
-import { read, readPlain, requireSigner, write, type ContractRef } from "./tx.js";
+import { read, readAt, readPlain, requireSigner, write, type At, type ContractRef } from "./tx.js";
 
 export { Side, Status, CancelReason, Breach } from "@orbitprop/contracts/venue";
 export type {
@@ -89,6 +89,11 @@ export class Venue {
   /** The account advanced in memory to the last final tick. Writes nothing. */
   view(account: bigint): Promise<gen.AccountView> {
     return read(C, this.reader.view({ account }));
+  }
+
+  /** {@link view}, and the ledger it was computed at. */
+  viewAt(account: bigint): Promise<At<gen.AccountView>> {
+    return readAt(C, this.reader.view({ account }));
   }
 
   /** `view` reduced to a few numbers. Writes nothing. */

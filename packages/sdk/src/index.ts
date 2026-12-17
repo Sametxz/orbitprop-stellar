@@ -8,6 +8,7 @@ export * from "./footprint.js";
 export * from "./ledger.js";
 export { checkCovers, transfer } from "./covers.js";
 export * from "./programs.js";
+export type { At } from "./tx.js";
 export * from "./events.js";
 export * from "./oracle.js";
 export * from "./chainlink.js";
