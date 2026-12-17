@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PriceArchive,
   PropChallenge,
+  Status,
   Venue,
   checkedSigner,
   dropSession,
@@ -31,6 +32,10 @@ const DUE_POLL_MS = 1_000;
 const DUE_SECS = 15;
 /** While nobody looks, and the reader wants to be told of fills. */
 const HIDDEN_POLL_MS = 15_000;
+/** Of an account that has ended. */
+const OVER_POLL_MS = 30_000;
+/** Readings in a row without an answer before another RPC is looked for. */
+const UNHEARD_MAX = 2;
 /** Wait for a node that is behind before it is asked again, and how often, after something was sent. */
 const BEHIND_MS = 1_000;
 const BEHIND_TRIES = 4;
@@ -62,6 +67,8 @@ export interface Account {
   send(ask: Ask, title: string, f: () => Promise<Landed>): Promise<Sent>;
   /** Estimated chain time in seconds, between two readings too. */
   now(): number;
+  /** Seconds since the network last answered. */
+  quiet(): number;
   /** This page catches the account up by itself, with a key that signs without asking. */
   helps: boolean;
   /** A request is on its way or its outcome is still unknown: wait. */
@@ -80,7 +87,7 @@ export interface Account {
 
 /** A challenge's current account: polled, and everything its owner can do with it. */
 export function useAccount(challengeId: bigint, start?: Start, watchHidden = false): Account {
-  const { network, deployment, connection } = useSession();
+  const { network, deployment, connection, reconnect } = useSession();
   const owner = connection?.signer;
   const contracts = deployment.contracts;
   const [reading, setReading] = useState<Reading>();
@@ -99,9 +106,13 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
   const first = useRef(start);
   const watch = useMemo(() => new Watch(sourceOf(network, deployment, challengeId), first.current), [network, deployment, challengeId]);
   const { now } = watch;
+  // By a clock that nobody sets.
+  const heard = useRef(performance.now());
+  const quiet = useCallback(() => (performance.now() - heard.current) / 1_000, []);
   const read = useCallback(
     async (whole: boolean) => {
       const next = await watch.read(whole);
+      heard.current = performance.now();
       if (next) setReading(next);
       return !!next;
     },
@@ -115,7 +126,7 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
   // ---------- acting ----------
   // Whatever may have added a fill, and whatever wrote one on chain, has the history read again.
   const history = useHistory(account, live ? `${mark(live.view.state)}|${mark(live.stored)}` : "");
-  const { list: flows, send, signed, locked } = useFlows({ account, state: live?.view.state, setup, history, refresh });
+  const { list: flows, send, signed, locked } = useFlows({ account, state: live?.view.state, setup, history, refresh, mine });
   onSigned.current = signed;
   const act = useCallback(
     (title: string, f: () => Promise<string>) => send({ kind: "call", key: title }, title, async () => ({ text: await f() })),
@@ -124,7 +135,10 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
 
   // Poll while the page is visible, faster while an order's price is due; skip a round while the last one runs.
   const running = useRef(false);
-  const started = useRef(0);
+  const started = useRef(-Infinity);
+  const unheard = useRef(0);
+  const over = useRef(false);
+  over.current = !!live && live.view.state.status !== Status.Active;
   const lag = setup?.info.finality_lag ?? 0n;
   const due = useRef(false);
   due.current = flows.some((f) => f.phase === "waiting" && f.from !== undefined && secondsLeft(f.from, lag, now()) === 0 && now() < Number(f.from + lag) + DUE_SECS);
@@ -132,23 +146,28 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
     const tick = async () => {
       const visible = document.visibilityState === "visible";
       if (running.current || (!visible && !watchHidden)) return;
-      if (Date.now() - started.current < (!visible ? HIDDEN_POLL_MS : due.current ? DUE_POLL_MS : POLL_MS) - 100) return;
+      const pace = !visible ? HIDDEN_POLL_MS : over.current ? OVER_POLL_MS : due.current ? DUE_POLL_MS : POLL_MS;
+      if (performance.now() - started.current < pace - 100) return;
       running.current = true;
-      started.current = Date.now();
+      started.current = performance.now();
       try {
         await read(false);
+        unheard.current = 0;
         setLoadError(undefined);
       } catch (e) {
+        // Asked again soon, whatever the pace.
+        started.current = Math.min(started.current, performance.now() - pace + POLL_MS);
+        if (++unheard.current >= UNHEARD_MAX) reconnect();
         setLoadError(errorText(e));
       } finally {
         running.current = false;
       }
     };
-    started.current = 0;
+    started.current = -Infinity;
     void tick();
     const t = setInterval(tick, DUE_POLL_MS);
     return () => clearInterval(t);
-  }, [read, watchHidden]);
+  }, [read, watchHidden, reconnect]);
 
   const scope = account === undefined ? undefined : `${contracts.venue.id}:${account}`;
   const delegate = live?.delegate?.key;
@@ -234,12 +253,12 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
     [account, archive, network, contracts, level],
   );
   const helper = mine ? (owner?.silent ? owner : session) : undefined;
-  const helping = useRef({ at: 0, on: false });
+  const helping = useRef({ at: -Infinity, on: false });
   useEffect(() => {
     const h = helping.current;
-    if (!helper || !level || level === "ok" || locked || h.on || Date.now() - h.at < SELF_ADVANCE_MS) return;
+    if (!helper || !level || level === "ok" || locked || h.on || performance.now() - h.at < SELF_ADVANCE_MS) return;
     if (document.visibilityState !== "visible") return;
-    helping.current = { at: Date.now(), on: true };
+    helping.current = { at: performance.now(), on: true };
     advance(helper, SELF_ADVANCE_CALLS)
       .then(refresh)
       .catch((e) => console.error("advance", e))
@@ -255,7 +274,7 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
     [act, advance, signer, owner],
   );
 
-  return { id: challengeId, setup, live, pulse, fresh, mine, trader, program, oneClick, separate, history, flows, send, now, helps: !!helper, locked, asks, loadError, act, setOneClick, giveAccess, removeAccess, catchUp };
+  return { id: challengeId, setup, live, pulse, fresh, mine, trader, program, oneClick, separate, history, flows, send, now, quiet, helps: !!helper, locked, asks, loadError, act, setOneClick, giveAccess, removeAccess, catchUp };
 }
 
 /** Changes with every fill, entry and cancel of an account. */

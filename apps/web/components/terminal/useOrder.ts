@@ -1,27 +1,17 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Side, type AccountInfo, type Brackets, type Placed } from "@orbitprop/sdk";
+import { useEffect, useRef, useState } from "react";
+import { MAX_ORDERS, Side, type AccountInfo, type AccountState, type Placed } from "@orbitprop/sdk";
+import { useSession } from "@/components/app/Session";
 import { latest } from "@/components/app/useFlows";
-import { entryOf, findOrder, isOver, type Entry, type Flow } from "@/lib/flow";
+import { entryOf, isOver, type Entry, type Flow } from "@/lib/flow";
 import { assetLabel, price, tokens } from "@/lib/format";
 import { checkOrder, roomFor, sizeOf, type Checked, type Draft } from "@/lib/order";
-import { breaches, breachesWith, endsBeforeStop } from "@/lib/risk";
+import { exitNames, exitsFrom, pendingOf, readPending, sortPending, withPending, withoutPending, type Pending } from "@/lib/pending";
+import { breaches, breachesWith, endsBeforeStop, inReach } from "@/lib/risk";
 import type { Acts } from "./useActs";
+import { useSaved } from "./useSaved";
 import type { Base } from "./useTerminal";
-
-/** Exits chosen with an entry that still need a signature of their own. */
-interface Pending {
-  /** Missing while it is not known whether the entry landed: it is looked for among the orders from `nextId` on. */
-  order?: number;
-  nextId: number;
-  ask: Entry;
-  exits: Brackets;
-  /** "Stop loss and take profit" */
-  names: string;
-  /** The market it is for, which may no longer be the one in the form. */
-  asset: string;
-}
 
 /** The order being typed: what it is worth, what it would change, and how it is sent. */
 export interface Order {
@@ -39,11 +29,17 @@ export interface Order {
   free: bigint;
   most: bigint;
   inUse: bigint;
+  /** What stays free once it has filled: its margin and its fee are gone. */
+  left: bigint;
   /** Nothing is wrong with the size, but prices can move before it fills and leave no room for it. */
   tight: boolean;
   /** As many positions and waiting entries as the plan allows; of those, how many wait. */
   full: boolean;
   waiting: number;
+  /** The account holds too many orders for this one and its exits, though there is a position free. */
+  crowded: boolean;
+  /** Open positions on the other side of this market. The order opens one beside them and closes none. */
+  against: AccountState["positions"];
   /** The price it fills at, as far as anybody can tell now: the last one, or its own. */
   at?: bigint;
   /** Where its exits could go. */
@@ -66,7 +62,7 @@ export interface Order {
   sending: boolean;
   /** The last order sent from here, until the next one is being written. */
   flow?: Flow;
-  /** An order that landed without the exits chosen for it. */
+  /** An order that landed without the exits chosen for it, perhaps before the page was opened again. */
   unset?: { asset: string; names: string; set: () => Promise<void>; leave: () => void };
 }
 
@@ -76,7 +72,10 @@ export function useOrder(t: Base, acts: Acts): Order {
   const state = live.view.state;
   const account = live.challenge.account;
   const { equity, used_margin: inUse } = live.view;
-  const [pending, setPending] = useState<Pending>();
+  const { deployment } = useSession();
+  const [pending, setPending] = useSaved<Pending[]>(`orbit:exits:${deployment.contracts.venue.id}:${account}`, readPending);
+  /** The one whose entry or exits are being sent from here. */
+  const [busy, setBusy] = useState<number>();
   /** The form as it was when the outcome of an order first stood under it. */
   const [told, setTold] = useState<{ flow: number; draft: Draft }>();
 
@@ -94,6 +93,8 @@ export function useOrder(t: Base, acts: Acts): Order {
   // An entry that waits holds its place already.
   const waiting = state.orders.filter((o) => entryOf(o.req)).length;
   const full = state.positions.length + waiting >= info.limits.max_positions;
+  const exits = (c.stopLoss ?? c.takeProfit) !== undefined;
+  const crowded = !full && state.orders.length + (exits ? 2 : 1) > MAX_ORDERS;
   const tight = !c.problems.size && c.notional !== undefined && c.notional > most;
   const sized = c.notional !== undefined && !c.problems.size;
   const order = sized ? { market, side, notional: c.notional!, fee: c.fee } : undefined;
@@ -103,30 +104,37 @@ export function useOrder(t: Base, acts: Acts): Order {
   const beforeStop = !!order && !ends.fatal && c.risk !== undefined && endsBeforeStop(c.stopLoss!, order, at, state.positions, mark, equity, floors);
   const after = (v: bigint | undefined) => (v === undefined || !sized ? undefined : equity + v - 2n * c.fee);
 
-  // Set meanwhile by hand, filled and closed, or cancelled: nothing left to do.
-  const entry = pending && (pending.order ?? findOrder(pending.nextId, pending.ask, { state }));
-  const there = entry !== undefined && [...state.orders, ...state.positions].some((o) => o.id === entry);
-  const unset = pending && there && !state.orders.some((o) => o.req.tag === "Brackets" && o.req.values[0].position === entry) ? { ...pending, order: entry } : undefined;
+  const { open, over } = sortPending(pending, state, Date.now());
+  const unset = busy === undefined ? open[0] : undefined;
+  const done = over.map((p) => p.at).join();
+  useEffect(() => {
+    if (done) setPending((list) => done.split(",").reduce((l, at) => withoutPending(l, Number(at)), list));
+  }, [done, setPending]);
+  const assetOf = (p: Pending) => assetLabel(info.markets[p.market]!.asset);
   const sendExits = async (p: Pending & { order: number }) => {
-    const sent = await acts.setExits(p.order, `${p.names} for ${p.asset}`, p.exits);
-    setPending(sent === "landed" ? undefined : p);
+    setBusy(p.at);
+    const sent = await acts.setExits(p.order, `${exitNames(p)} for ${assetOf(p)}`, exitsFrom(p));
+    if (sent === "landed" || sent === "gone") setPending((l) => withoutPending(l, p.at));
+    setBusy(undefined);
   };
 
   const typedNow = useRef(t.draft);
   typedNow.current = t.draft;
-  const ready = !a.locked && !full && c.ok && !doomed;
+  const ready = !a.locked && !full && !crowded && c.ok && !doomed;
   const send = async () => {
     if (!ready) return;
     const asked = t.draft;
     const venue = a.trader!;
     const o = { market, side, notional: c.notional! };
     const ask: Entry = { kind: "open", type: kind, ...o };
-    const exits: Brackets = { stopLoss: c.stopLoss, takeProfit: c.takeProfit };
-    const names = [c.stopLoss && "Stop loss", c.takeProfit && "take profit"].filter(Boolean).join(" and ").replace(/^t/, "T");
-    const next: Pending = { nextId: state.next_id, ask, exits, names, asset: name };
+    // Kept before anything is sent: whatever happens to this page, its exits are not forgotten.
+    const next = exits ? pendingOf(Date.now(), state.next_id, ask, { stopLoss: c.stopLoss, takeProfit: c.takeProfit }) : undefined;
+    if (next) {
+      setPending((l) => withPending(l, next));
+      setBusy(next.at);
+    }
     let placed: Placed | undefined;
     const title = `${side === Side.Long ? "Buy" : "Sell"} ${name}, ${tokens(o.notional)} USD${kind === "market" ? "" : `, ${kind} at ${price(c.level!, decimals)}`}`;
-    setPending(undefined);
     const sent = await a.send(ask, title, async () => {
       placed =
         kind === "market"
@@ -136,17 +144,22 @@ export function useOrder(t: Base, acts: Acts): Order {
             : await venue.openStop(account, { ...o, price: c.level! });
       return { order: placed.order, from: placed.activeFrom };
     });
-    if (sent === "refused") return;
+    if (sent === "refused") {
+      if (next) setPending((l) => withoutPending(l, next.at));
+      setBusy(undefined);
+      return;
+    }
     // It landed, or still may: it must not be sent twice. What was typed meanwhile is another order.
     if (typedNow.current === asked) {
       t.change({ size: "", trigger: "", stopLoss: "", takeProfit: "" });
       setTold(undefined);
     }
-    if (!names) return;
+    if (!next) return;
     const known = placed && placed.order ? { ...next, order: placed.order } : undefined;
+    if (known) setPending((l) => withPending(l, known));
     // Without an order id yet, or with a wallet that opens a window per click, its exits are offered above the form.
     if (known && !a.separate) await sendExits(known);
-    else setPending(known ?? next);
+    else setBusy(undefined);
   };
 
   const flow = latest(a.flows, "open");
@@ -166,14 +179,17 @@ export function useOrder(t: Base, acts: Acts): Order {
     free,
     most,
     inUse,
+    left: free > c.margin + c.fee ? free - c.margin - c.fee : 0n,
     tight,
     full,
     waiting,
+    crowded,
+    against: state.positions.filter((p) => p.market === market && p.side !== side),
     at,
     exits: at === undefined ? undefined : t.suggest(side, at),
     atStop: after(c.risk === undefined ? undefined : -c.risk),
     atProfit: after(c.gain),
-    ends,
+    ends: { ...ends, daily: inReach(ends.daily, mark), maxLoss: inReach(ends.maxLoss, mark) },
     mark,
     doomed,
     beforeStop,
@@ -181,6 +197,6 @@ export function useOrder(t: Base, acts: Acts): Order {
     send,
     sending,
     flow: shown,
-    unset: unset && { asset: unset.asset, names: unset.names, set: () => sendExits(unset), leave: () => setPending(undefined) },
+    unset: unset && { asset: assetOf(unset), names: exitNames(unset), set: () => sendExits(unset), leave: () => setPending((l) => withoutPending(l, unset.at)) },
   };
 }

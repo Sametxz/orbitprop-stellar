@@ -10,7 +10,7 @@ const btc: Market = { decimals: 14, leverage: 5, feePpm: 450, last: 103_000n * P
 const check = (d: Partial<Draft>, m: Partial<Market> = {}) => checkOrder({ ...draft, ...d }, { ...btc, ...m });
 
 test("a decimal comma is refused, never dropped", () => {
-  for (const t of ["0,23", "0,5", "1000,50", "1,5", "12,34", "0,230", "1.000,50", "1,0000", ",5", "5.", "1 000", "-5", "1e3", "abc"]) {
+  for (const t of ["0,23", "0,5", "1000,50", "1,5", "12,34", "0,230", "1.000,50", "1,0000", ",5", ".", "1 000", "-5", "1e3", "abc"]) {
     const r = readNumber(t, 7);
     assert.equal(r.value, undefined, t);
     assert.ok(r.problem, t);
@@ -18,6 +18,8 @@ test("a decimal comma is refused, never dropped", () => {
   assert.equal(readNumber("1,250.50", 7).value, 12_505_000_000n);
   assert.equal(readNumber("103,500", 14).value, 103_500n * P);
   assert.equal(readNumber(" 0.23 ", 7).value, 2_300_000n);
+  // On the way to 5.5, and as many people write a half.
+  assert.deepEqual(["5.", ".5", "1,250."].map((t) => readNumber(t, 7).value), [50_000_000n, 5_000_000n, 12_500_000_000n]);
   assert.deepEqual(readNumber("  ", 7), {});
   assert.ok(readNumber("0", 7).problem);
   assert.ok(readNumber("0.12345678", 7).problem);

@@ -57,17 +57,19 @@ export function spark(ticks: readonly Tick[], secs: number, n: number): Array<{ 
   }));
 }
 
-/** Seconds until an order sent now is in a ledger: they close about every five. */
-export const LANDS_SECS = 5;
+/** Seconds until an order sent now is in a ledger, at the least and when somebody signs it without haste: they close about every five. */
+const LANDS = { soon: 3, late: 12 };
 
 /**
  * Where a market order sent at `now` fills: at the first tick after its
- * ledger, a price that nobody knows yet; `known` is when it is final.
+ * ledger, a price that nobody knows yet; `known` is when it is final. `late`:
+ * that tick is so near that the order may miss it, and then the next one counts.
  */
-export function fillOf(now: number, resolution: bigint, lag: bigint): { tick: number; known: number } {
+export function fillOf(now: number, resolution: bigint, lag: bigint): { tick: number; known: number; late: boolean } {
   const res = Number(resolution);
-  const tick = (Math.floor((now + LANDS_SECS) / res) + 1) * res;
-  return { tick, known: tick + Number(lag) };
+  const after = (secs: number) => (Math.floor((now + secs) / res) + 1) * res;
+  const tick = after(LANDS.soon);
+  return { tick, known: tick + Number(lag), late: after(LANDS.late) !== tick };
 }
 
 /** The next tick to become final after `now`, and when. */

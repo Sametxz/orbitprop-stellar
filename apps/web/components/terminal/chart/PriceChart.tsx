@@ -24,9 +24,8 @@ export interface Studies {
   rsi: boolean;
 }
 
-/** An account's price, with what it comes to and what its cross does. */
+/** An account's price, and what its cross does. */
 export interface ChartLevel extends Level {
-  note?: string;
   onRemove?: () => void;
 }
 

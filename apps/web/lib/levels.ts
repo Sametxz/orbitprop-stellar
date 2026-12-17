@@ -3,8 +3,9 @@
 
 import { Side, U64_MAX, positionPnl, type AccountHistory, type AccountState } from "@orbitprop/sdk";
 import { exitsOf, type Edit } from "./exits.ts";
-import { signed, typed } from "./format.ts";
-import { floorPrice, readNumber, type Draft } from "./order.ts";
+import { signed, tokens, typed } from "./format.ts";
+import { feeOf, floorPrice, readNumber, type Draft } from "./order.ts";
+import { inReach } from "./risk.ts";
 
 /** What a line stands for; the chart has a colour for each. */
 export type Ink = "entry" | "order" | "stop" | "profit" | "floor" | "draft";
@@ -14,6 +15,8 @@ export interface Level {
   id: string;
   price: bigint;
   title: string;
+  /** What it comes to: a position's profit, an exit's result after the fees of both fills, an order's size. */
+  note?: string;
   ink: Ink;
   dashed: boolean;
   /** Set when it can be dragged to another price. */
@@ -41,6 +44,7 @@ export function levelsOf(o: {
   /** The last price of each market with a position. */
   marks: ReadonlyMap<number, bigint>;
   decimals: number;
+  feePpm: number;
   market: number;
   /** The equity below which the challenge ends. */
   floor: bigint;
@@ -58,8 +62,8 @@ export function levelsOf(o: {
 
   for (const p of state.positions) {
     if (p.market !== market) continue;
-    const pnl = signed(positionPnl(p.side, p.notional, p.entry, p.mark));
-    out.push({ id: `in:${p.id}`, price: p.entry, title: `${p.side === Side.Long ? "Long" : "Short"} ${pnl}`, ink: "entry", dashed: false });
+    const worth = (at: bigint) => positionPnl(p.side, p.notional, p.entry, at);
+    out.push({ id: `in:${p.id}`, price: p.entry, title: `${p.side === Side.Long ? "Long" : "Short"} ${tokens(p.notional)}`, note: signed(worth(p.mark)), ink: "entry", dashed: false });
     const mine = edit?.position === p.id ? edit : undefined;
     const now = exitsOf(state.orders, p.id, decimals, mine);
     for (const { key, title, ink } of EXITS) {
@@ -70,6 +74,7 @@ export function levelsOf(o: {
         id: `${key}:${p.id}`,
         price: at,
         title: touched ? `${title}, not saved` : title,
+        note: signed(worth(at) - 2n * feeOf(p.notional, o.feePpm)),
         ink,
         dashed: true,
         fit: touched,
@@ -90,11 +95,13 @@ export function levelsOf(o: {
       id: `order:${w.id}`,
       price: r.price,
       title: `${r.side === Side.Long ? "Buy" : "Sell"} ${w.req.tag.toLowerCase()}${w.triggered ? ", reached" : ""}`,
+      note: tokens(r.notional),
       ink: "order",
       dashed: true,
     });
   }
-  const end = floorPrice(market, state.positions, o.marks.get(market), equity, o.floor);
+  const mark = o.marks.get(market);
+  const end = inReach(floorPrice(market, state.positions, mark, equity, o.floor), mark);
   if (end !== undefined) out.push({ id: "end", price: end, title: "Challenge ends", ink: "floor", dashed: false });
 
   if (draft) {

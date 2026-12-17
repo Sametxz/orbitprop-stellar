@@ -33,12 +33,12 @@ const EMPTY: Series = { ticks: [] };
 /** The prices of one market. */
 export const seriesOf = (p: Prices, market: number): Series => p.series[market] ?? EMPTY;
 
-const readers = new WeakMap<Deployment, PriceReader>();
+const readers = new WeakMap<Network, PriceReader>();
 
-/** The page's one reader of a deployment's prices: it keeps what never changes. */
+/** The page's one reader of prices: it keeps what never changes. Another RPC gets a new one. */
 export function readerOf(network: Network, deployment: Deployment): PriceReader {
-  const reader = readers.get(deployment) ?? new PriceReader(network, deployment);
-  readers.set(deployment, reader);
+  const reader = readers.get(network) ?? new PriceReader(network, deployment);
+  readers.set(network, reader);
   return reader;
 }
 

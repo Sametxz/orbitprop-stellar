@@ -143,6 +143,22 @@ function followCancel(f: Flow, order: number, r: Reading): Flow {
 
 const TAGS = { market: "Open", limit: "Limit", stop: "Stop" } as const;
 
+/**
+ * What the account already waits for as its page is opened: a market order, a
+ * close, or a stop that was reached. They are followed as if they had been
+ * sent from here.
+ */
+export function underWay(orders: State["orders"], title: (req: OrderReq) => string, since: number): Array<Omit<Flow, "id">> {
+  return orders.flatMap((o) => {
+    const entry = entryOf(o.req);
+    if (o.cancel_from !== U64_MAX || !(o.req.tag === "Close" || o.req.tag === "Open" || (entry && o.triggered))) return [];
+    const ask: Ask = entry
+      ? { kind: "open", type: o.req.tag === "Open" ? "market" : o.req.tag === "Limit" ? "limit" : "stop", market: entry.market, side: entry.side, notional: entry.notional }
+      : { kind: "close", position: (o.req as Extract<OrderReq, { tag: "Close" }>).values[0] };
+    return [{ ask, title: title(o.req), phase: "waiting" as const, nextId: o.id, order: o.id, from: o.active_from, since }];
+  });
+}
+
 /** The size, side and market of an order that opens a position. */
 export const entryOf = (req: OrderReq | undefined) => (req?.tag === "Open" || req?.tag === "Limit" || req?.tag === "Stop" ? req.values[0] : undefined);
 

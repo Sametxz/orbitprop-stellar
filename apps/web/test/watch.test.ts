@@ -59,7 +59,24 @@ class Chain implements Source {
 }
 
 /** A watch whose clock counts from some other moment than the chain's. */
-const watched = (chain: Chain, start?: Start) => new Watch(chain, start, () => (chain.time - 1_000_000) * 1_000);
+const watched = (chain: Chain, start?: Start) => new Watch(chain, start, () => (chain.time - 1_000_000) * 1_000, () => chain.time * 1_000);
+
+test("after the computer slept the chain's time is asked for at once", async () => {
+  const chain = new Chain();
+  let slept = 0;
+  const w = new Watch(chain, undefined, () => (chain.time - slept) * 1_000, () => chain.time * 1_000);
+  await w.read(false);
+  chain.since();
+  chain.pass(200);
+  slept = 200;
+  assert.equal(w.now(), Number(T0 + LAG), "its clock stood still");
+  await w.read(false);
+  assert.equal(chain.since(), "standing view");
+  assert.equal(w.now(), chain.time);
+  chain.pass(5);
+  await w.read(false);
+  assert.equal(chain.since(), "standing", "once is enough");
+});
 
 test("a reading with nothing new in it takes one request and gives the same account", async () => {
   const chain = new Chain();

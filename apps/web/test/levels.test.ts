@@ -19,6 +19,7 @@ const lines = (o: { positions?: never[]; orders?: never[]; market?: number; draf
     equity: 10_500n * T,
     marks: new Map([[0, 105n * P]]),
     decimals: 14,
+    feePpm: 450,
     market: o.market ?? 0,
     floor: o.floor ?? 9_500n * T,
     draft: o.draft && { ...EMPTY, ...o.draft },
@@ -26,14 +27,15 @@ const lines = (o: { positions?: never[]; orders?: never[]; market?: number; draf
     change: o.change ?? (() => undefined),
     setEdit: o.setEdit,
   });
-const told = (l: ReturnType<typeof lines>) => l.map((x) => `${x.id} ${x.title} ${Number(x.price / (P / 100n)) / 100}`);
+const told = (l: ReturnType<typeof lines>) => l.map((x) => `${x.id} ${x.title} ${Number(x.price / (P / 100n)) / 100}${x.note ? ` (${x.note})` : ""}`);
 
 test("a position shows its entry with its profit, its exits, and where it ends the challenge", () => {
   // 100 units: 10 below the price now, they have lost the 1,000 above the floor.
   assert.deepEqual(told(lines({ positions: [long], orders: [exits(2, 1, 96n * P, 120n * P)] })), [
-    "in:1 Long +500 100",
-    "stopLoss:1 Stop loss 96",
-    "takeProfit:1 Take profit 120",
+    "in:1 Long 10,000 100 (+500.00)",
+    // 100 units, and 4.50 for each of the two fills.
+    "stopLoss:1 Stop loss 96 (-409.00)",
+    "takeProfit:1 Take profit 120 (+1,991.00)",
     "end Challenge ends 95",
   ]);
   assert.deepEqual(lines({ positions: [long], market: 1 }), [], "another market's chart has none of it");
@@ -41,9 +43,9 @@ test("a position shows its entry with its profit, its exits, and where it ends t
 
 test("exits that are being replaced are no lines, and those of a waiting order say when they count", () => {
   const replaced = exits(2, 1, 96n * P, null, { cancel_from: 300n });
-  assert.deepEqual(told(lines({ positions: [long], orders: [replaced, exits(3, 1, 97n * P, null)] })).slice(1, 2), ["stopLoss:1 Stop loss 97"]);
+  assert.deepEqual(told(lines({ positions: [long], orders: [replaced, exits(3, 1, 97n * P, null)] })).slice(1, 2), ["stopLoss:1 Stop loss 97 (-309.00)"]);
   const waits = [entry(4, "Limit", Side.Long, 90n * P), exits(5, 4, 80n * P, null), entry(6, "Stop", Side.Short, 85n * P, { triggered: true }), entry(7, "Open", Side.Long, 0n), entry(8, "Limit", Side.Long, 91n * P, { cancel_from: 300n })];
-  assert.deepEqual(told(lines({ orders: waits })), ["stopLoss:4 Stop loss, once filled 80", "order:4 Buy limit 90", "order:6 Sell stop, reached 85"]);
+  assert.deepEqual(told(lines({ orders: waits })), ["stopLoss:4 Stop loss, once filled 80", "order:4 Buy limit 90 (1,000)", "order:6 Sell stop, reached 85 (1,000)"]);
 });
 
 test("a line that is dragged writes the price into the edit, or into the order form", () => {
@@ -87,7 +89,7 @@ test("an arrow points the way a fill traded, and a close says what came of it", 
     fillsOf(h, 0).map((f) => [f.buy, f.text]),
     [
       [true, ""],
-      [false, "+41"],
+      [false, "+41.00"],
       [false, ""],
     ],
   );

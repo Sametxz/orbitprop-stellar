@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { LINGER_MS, isFor, isOver, queueOf, refusalOf, secondsLeft, type Ask, type Flow } from "@/lib/flow";
 import { clock } from "@/lib/format";
 import { useSession } from "./Session";
@@ -18,6 +18,13 @@ export function useClock(a: Pick<Account, "now">, on = true): number {
   }, [on]);
   return a.now();
 }
+
+const onVisible = (f: () => void) => {
+  document.addEventListener("visibilitychange", f);
+  return () => document.removeEventListener("visibilitychange", f);
+};
+/** Whether the page is in front, so that somebody can see it. */
+export const useVisible = (): boolean => useSyncExternalStore(onVisible, () => document.visibilityState === "visible", () => true);
 
 export const minutes = (secs: number) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 
@@ -92,11 +99,13 @@ export function Toasts({ a }: { a: Account }) {
   const key = f && keyOf(f);
   const more = queue.length - 1;
   const stay = !f || !isOver(f) ? undefined : LINGER_MS[f.phase as keyof typeof LINGER_MS] / (more ? 2 : 1);
+  const visible = useVisible();
   useEffect(() => {
-    if (key === undefined) return;
+    // Its time runs while it can be read.
+    if (key === undefined || !visible) return;
     const t = setTimeout(() => (stay === undefined ? setTucked(key) : setGone((s) => new Set(s).add(key))), stay ?? TUCK_MS);
     return () => clearTimeout(t);
-  }, [key, stay]);
+  }, [key, stay, visible]);
   return (
     <>
       <p className="sr" role="status">

@@ -9,6 +9,7 @@ import {
   PropChallenge,
   Status,
   Venue,
+  rpcServer,
   type AccountInfo,
   type AccountState,
   type AccountView,
@@ -23,6 +24,10 @@ import {
 
 /** The contracts compute the account at least this often, for what changes with time alone. */
 export const WHOLE_MS = 30_000;
+/** A reading that takes longer is given up, and the next one is made. */
+const ANSWER_MS = 8_000;
+/** The two clocks of a computer move together unless it sleeps or somebody sets the time, in ms. */
+const APART_MS = 3_000;
 
 /** What does not change while a challenge stays on one account. */
 export interface AccountSetup {
@@ -80,7 +85,7 @@ export function sourceOf(network: Network, deployment: Deployment, challenge: bi
   const { venue: v, prop_challenge: p } = deployment.contracts;
   const venue = new Venue(network, v.id);
   const program = new PropChallenge(network, p.id);
-  const ledger = new LedgerReader(network, v.id);
+  const ledger = new LedgerReader(network, v.id, rpcServer(network, ANSWER_MS));
   return {
     account: async () => (await program.challenge(challenge)).account,
     setup: (account) => readSetup(network, deployment, account),
@@ -101,8 +106,8 @@ interface Known extends Reading {
   account: bigint;
   /** Of the entries that `live` was computed from. */
   version: string;
-  /** The ledger `live` was computed at, and when, in ms. */
-  computed: { ledger: number; at: number };
+  /** The ledger `live` was computed at, and when by both clocks, in ms. */
+  computed: { ledger: number; at: number; day: number };
 }
 
 export class Watch {
@@ -110,15 +115,18 @@ export class Watch {
   private readonly start?: Start;
   /** In ms, from any moment on. Not the time of day: that jumps when somebody sets it. */
   private readonly clock: () => number;
+  /** The time of day, in ms. It goes on while the computer sleeps, and `clock` may not. */
+  private readonly day: () => number;
   private known?: Known;
   /** Chain time minus {@link clock}, in seconds. */
   private offset?: number;
 
   /** With `start`, the first reading needs not ask which account it is and what it is like. */
-  constructor(source: Source, start?: Start, clock: () => number = () => performance.now()) {
+  constructor(source: Source, start?: Start, clock: () => number = () => performance.now(), day: () => number = () => Date.now()) {
     this.source = source;
     this.start = start;
     this.clock = clock;
+    this.day = day;
   }
 
   /** Estimated chain time in seconds, between two readings too; the computer's own until the first one. */
@@ -144,7 +152,7 @@ export class Watch {
       return this.known;
     }
 
-    const at = this.clock();
+    const [at, day] = [this.clock(), this.day()];
     const [view, evaluation] = await Promise.all([this.source.view(account), this.source.evaluate()]);
     // A node without the newest writes, or the challenge has just moved on to another account.
     if (Math.min(view.ledger, evaluation.ledger) < standing.written || evaluation.value.account !== account) return undefined;
@@ -162,7 +170,7 @@ export class Watch {
       evaluation: evaluation.value,
     };
     if (standing.head === undefined) pulse.newest = this.tickAt(this.now(), setup);
-    this.known = { account, setup, live, pulse, version: standing.version, computed: { ledger: view.ledger, at } };
+    this.known = { account, setup, live, pulse, version: standing.version, computed: { ledger: view.ledger, at, day } };
     return this.known;
   }
 
@@ -188,7 +196,10 @@ export class Watch {
 
   /** Whether computing the account again can tell something new. */
   private isDue(known: Known, s: Standing): boolean {
-    if (s.version !== known.version || this.clock() - known.computed.at >= WHOLE_MS) return true;
+    const passed = this.clock() - known.computed.at;
+    if (s.version !== known.version || passed >= WHOLE_MS) return true;
+    // The computer slept: what it takes for the chain's time is behind until the contracts tell it again.
+    if (Math.abs(this.day() - known.computed.day - passed) > APART_MS) return true;
     const { status, cursor } = known.live.view.state;
     // Their clock is the last ledger: until the next one they say the same.
     if (status !== Status.Active || s.ledger <= known.computed.ledger) return false;

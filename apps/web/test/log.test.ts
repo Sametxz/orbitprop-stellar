@@ -27,7 +27,7 @@ test("an order is told from its placing to its result, newest first, each line w
   assert.deepEqual(
     lines.map((l) => l.text),
     [
-      "BTC long closed at 93.000, -70.9 after fees",
+      "BTC long closed at 93.000, -70.90 after fees",
       "Exits of BTC long: 94.000 reached it, so it fills at the next price",
       "Exits of BTC long: placed, counts from the 19:45:00 UTC price on",
       "BTC long opened at 100.00, 1,000 USD, fee 0.45",
@@ -58,7 +58,7 @@ test("what did not go as asked says why, and the rest is left out", () => {
     lines.map((l) => `${l.refused ? "! " : ""}${l.text}`),
     [
       "Buy BTC, 1,000 USD: placed, counts from the 19:35:00 UTC price on",
-      "! Buy BTC, 1,000 USD did not fill. Not enough free margin, or no free position, when its turn came.",
+      "! Buy BTC, 1,000 USD did not fill. Not enough free margin when its turn came.",
       "Sell BTC, 500 USD, limit at 110.00: placed, counts from the 19:35:00 UTC price on",
       "Sell BTC, 500 USD, limit at 110.00: cancel accepted, counts from the 19:40:00 UTC price on",
       "Sell BTC, 500 USD, limit at 110.00 was cancelled",

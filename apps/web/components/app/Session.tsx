@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { holdings, paymentAsset, type Deployment, type Holdings, type Network } from "@orbitprop/sdk";
+import { holdings, paymentAsset, pickRpc, type Deployment, type Holdings, type Network } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
 import { explorer } from "@/lib/explorer";
 import { short, tokens } from "@/lib/format";
@@ -17,7 +17,12 @@ interface Session {
   ready: boolean;
   /** Show the wallet dialog: to connect, or to see the connected wallet. */
   openWallet(): void;
+  /** The RPC stopped answering: look for one that does. */
+  reconnect(): void;
 }
+
+/** Least time between two looks for another RPC. */
+const RECONNECT_MS = 20_000;
 
 const Ctx = createContext<Session | undefined>(undefined);
 
@@ -28,7 +33,15 @@ export function useSession(): Session {
 }
 
 /** Network, deployment and wallet for every page of the app, with the wallet dialog. */
-export function SessionProvider({ network, deployment, children }: { network: Network; deployment: Deployment; children: ReactNode }) {
+export function SessionProvider({ network: given, deployment, children }: { network: Network; deployment: Deployment; children: ReactNode }) {
+  // The server chose an RPC that answered as the page was made. An open page outlives that.
+  const [network, setNetwork] = useState(given);
+  const looked = useRef(-Infinity);
+  const reconnect = useCallback(() => {
+    if (!given.rpcFallbackUrls?.length || performance.now() - looked.current < RECONNECT_MS) return;
+    looked.current = performance.now();
+    void pickRpc(given).then((found) => setNetwork((now) => (now.rpcUrl === found.rpcUrl ? now : found)));
+  }, [given]);
   const [connection, setConnection] = useState<Connection>();
   const [ready, setReady] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -47,7 +60,7 @@ export function SessionProvider({ network, deployment, children }: { network: Ne
       .finally(() => setReady(true));
   }, [network, openWallet]);
 
-  const session = useMemo(() => ({ network, deployment, connection, ready, openWallet }), [network, deployment, connection, ready, openWallet]);
+  const session = useMemo(() => ({ network, deployment, connection, ready, openWallet, reconnect }), [network, deployment, connection, ready, openWallet, reconnect]);
   const close = () => dialog.current?.close();
   return (
     <Ctx value={session}>

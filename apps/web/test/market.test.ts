@@ -27,9 +27,10 @@ test("a small line spans the time asked for and ends at the last price", () => {
 
 test("an order sent now fills at the first tick after its ledger", () => {
   // Reflector's prices: every five minutes, final six minutes after their time.
-  assert.deepEqual(fillOf(1_000, 300n, 360n), { tick: 1_200, known: 1_560 });
-  assert.deepEqual(fillOf(1_194, 300n, 360n), { tick: 1_200, known: 1_560 });
-  assert.deepEqual(fillOf(1_195, 300n, 360n), { tick: 1_500, known: 1_860 }, "its ledger closes at that tick: the next one counts");
+  assert.deepEqual(fillOf(1_000, 300n, 360n), { tick: 1_200, known: 1_560, late: false });
+  assert.deepEqual(fillOf(1_187, 300n, 360n), { tick: 1_200, known: 1_560, late: false });
+  assert.deepEqual(fillOf(1_188, 300n, 360n), { tick: 1_200, known: 1_560, late: true }, "signed slowly, it misses that tick");
+  assert.deepEqual(fillOf(1_197, 300n, 360n), { tick: 1_500, known: 1_860, late: false }, "no ledger closes before that tick any more");
   assert.deepEqual(nextFinal(1_559, 300n, 360n), { tick: 1_200, known: 1_560 });
   assert.deepEqual(nextFinal(1_560, 300n, 360n), { tick: 1_500, known: 1_860 });
 });

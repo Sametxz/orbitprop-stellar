@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { outcome } from "@/components/app/useFlows";
 import type { Account } from "@/components/app/useAccount";
+import { money } from "@/lib/format";
+import { CLOSE, VERY_CLOSE } from "@/lib/risk";
+import type { Base } from "./useTerminal";
 
 const KEY = "orbit:alerts";
 
@@ -53,6 +56,27 @@ function notify(title: string, body: string, tag: string): boolean {
   } catch {
     return false;
   }
+}
+
+const LIMITS = { daily: "daily loss limit", maxLoss: "max-loss floor" } as const;
+
+/** Tell of a loss limit that is close while nobody looks: once when it gets close, and once more when it gets very close. */
+export function useWarnings(base: Base | undefined, on: boolean) {
+  const told = useRef(new Set<string>());
+  const limits = base?.may ? base.limits : undefined;
+  useEffect(() => {
+    if (!limits || !base) return;
+    for (const rule of ["daily", "maxLoss"] as const) {
+      const { used, left, floor } = limits[rule];
+      const at = used >= VERY_CLOSE ? VERY_CLOSE : used >= CLOSE ? CLOSE : 0;
+      const key = `${rule}:${at}`;
+      // Some way back from it, it may be told again.
+      if (used < CLOSE - 10) for (const k of [CLOSE, VERY_CLOSE]) told.current.delete(`${rule}:${k}`);
+      if (!at || told.current.has(key)) continue;
+      told.current.add(key);
+      if (on && document.visibilityState !== "visible") notify(`${money(left)} USD to the ${LIMITS[rule]}`, `The ${base.name} challenge ends once its equity is below ${money(floor)}.`, key);
+    }
+  }, [limits, base, on]);
 }
 
 /** Tell of what filled or was refused while nobody looked. */

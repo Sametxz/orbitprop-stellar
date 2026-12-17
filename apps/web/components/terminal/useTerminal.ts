@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Side, Status, type Product } from "@orbitprop/sdk";
 import { useSession } from "@/components/app/Session";
 import { useAccount, type Account, type AccountLive, type AccountSetup } from "@/components/app/useAccount";
@@ -11,10 +11,11 @@ import type { Edit, Suggest } from "@/lib/exits";
 import { fillsOf, levelsOf, type FillMark, type Level } from "@/lib/levels";
 import { windowOf } from "@/lib/market";
 import { EMPTY, type Draft } from "@/lib/order";
+import { allowances, ifClosed } from "@/lib/risk";
 import { standing, type Standing } from "@/lib/standing";
 import type { Start } from "@/lib/watch";
 import type { Acts } from "./useActs";
-import { useAlerts, useNotices, type Alerts } from "./useAlerts";
+import { useAlerts, useNotices, useWarnings, type Alerts } from "./useAlerts";
 import type { Order } from "./useOrder";
 
 /** What the terminal knows before anything is done with it. */
@@ -30,8 +31,11 @@ export interface Base {
   live: AccountLive;
   /** The account between its loss floors and its target. */
   s: Standing;
-  /** The two equities below which the challenge ends. */
+  /** The two equities below which the challenge ends, and how much of each limit is used. */
   floors: { daily: bigint; maxLoss: bigint };
+  limits: ReturnType<typeof allowances>;
+  /** What the balance would be if every position closed at the last prices. A target is reached with the balance. */
+  closed: bigint;
   /** The reader owns the challenge and its account is open, so orders can be sent. */
   may: boolean;
   /** Every market's prices, and the one on screen. */
@@ -85,7 +89,9 @@ export function useTerminal(id: bigint, product: Product, start?: Start): Opened
   const a = useAccount(id, start, alerts.on);
   useNotices(a, alerts.on);
   const prices = usePrices(a.setup, a.pulse?.newest);
-  return { id, product, a, base: useBase({ id, product, a, prices, alerts }) };
+  const base = useBase({ id, product, a, prices, alerts });
+  useWarnings(base, alerts.on);
+  return { id, product, a, base };
 }
 
 /** What follows from the account, its prices and what the reader picks and types. */
@@ -95,6 +101,8 @@ export function useBase({ id, product, a, prices, alerts }: Pick<Base, "id" | "p
   const { h } = a.history;
 
   const [market, setMarket] = useState(0);
+  /** One market's prices mean nothing on another: each keeps what was typed for it. */
+  const typed = useRef(new Map<number, Pick<Draft, "trigger" | "stopLoss" | "takeProfit">>());
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const change = useCallback((p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p })), []);
   const [editing, setEdit] = useState<Edit>();
@@ -103,18 +111,19 @@ export function useBase({ id, product, a, prices, alerts }: Pick<Base, "id" | "p
   // A new stage runs on a new account.
   const account = live?.challenge.account;
   useEffect(() => {
+    typed.current.clear();
     setDraft(EMPTY);
     setEdit(undefined);
   }, [account]);
   const show = useCallback(
     (next: number) => {
       if (next === market) return;
+      const { trigger, stopLoss, takeProfit } = draft;
+      typed.current.set(market, { trigger, stopLoss, takeProfit });
       setMarket(next);
-      // One market's prices mean nothing on another.
-      change({ trigger: "", stopLoss: "", takeProfit: "" });
-      setEdit(undefined);
+      change(typed.current.get(next) ?? { trigger: "", stopLoss: "", takeProfit: "" });
     },
-    [market, change],
+    [market, change, draft],
   );
 
   const { ticks } = seriesOf(prices, market);
@@ -131,6 +140,7 @@ export function useBase({ id, product, a, prices, alerts }: Pick<Base, "id" | "p
             equity: live.view.equity,
             marks: live.marks,
             decimals: setup.decimals,
+            feePpm: setup.info.limits.fee_ppm,
             market,
             floor: s.floor,
             draft: may ? draft : undefined,
@@ -154,6 +164,8 @@ export function useBase({ id, product, a, prices, alerts }: Pick<Base, "id" | "p
     live,
     s,
     floors: { daily: s.daily, maxLoss: s.maxLoss },
+    limits: allowances(product, s, live.view.state),
+    closed: ifClosed(s.equity, live.view.state.positions, setup.info.limits.fee_ppm),
     may,
     prices,
     market,

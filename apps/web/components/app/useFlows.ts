@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { OrbitError, TxPendingError, txStatus, type AccountState } from "@orbitprop/sdk";
+import { Breach, OrbitError, TxPendingError, txStatus, type AccountState } from "@orbitprop/sdk";
 import { errorText, whyUnfilled } from "@/lib/errors";
-import { REASON, follow, isSending, lacksFills, letGo, owed, unasked, type Ask, type Flow } from "@/lib/flow";
-import { price, signed } from "@/lib/format";
+import { REASON, follow, isSending, lacksFills, letGo, owed, unasked, underWay, type Ask, type Flow } from "@/lib/flow";
+import { clock, price, signed } from "@/lib/format";
 import { settle } from "@/lib/settle";
 import { orderTitle, positionTitle } from "@/lib/titles";
 import { useSession } from "./Session";
@@ -47,9 +47,11 @@ export function useFlows(o: {
   setup?: AccountSetup;
   history: HistoryReading;
   refresh: () => Promise<void>;
+  /** The reader owns the account. */
+  mine: boolean;
 }): Flows {
   const { network } = useSession();
-  const { account, state, setup, refresh } = o;
+  const { account, state, setup, refresh, mine } = o;
   const { h, again } = o.history;
   const [list, setList] = useState<Flow[]>([]);
   const [settling, setSettling] = useState(false);
@@ -100,6 +102,16 @@ export function useFlows(o: {
   const seen = useRef<{ account: bigint; keys: Set<string> } | undefined>(undefined);
   useEffect(() => setList((l) => (l.some((f) => f.ask.kind !== "call") ? l.filter((f) => f.ask.kind === "call") : l)), [account]);
 
+  // What the account already waits for as its owner opens the page.
+  const resumed = useRef<bigint | undefined>(undefined);
+  useEffect(() => {
+    if (!mine || !state || !setup || account === undefined || resumed.current === account) return;
+    resumed.current = account;
+    const what = { markets: setup.info.markets, decimals: setup.decimals, positions: state.positions };
+    const found = underWay(state.orders, (req) => orderTitle(req, what), Date.now()).map((f): Flow => ({ ...f, id: ids.current++ }));
+    if (found.length) setList((l) => [...found.filter((f) => !l.some((x) => x.order === f.order)), ...l].slice(-KEPT));
+  }, [mine, account, state, setup]);
+
   // Follow what is on chain, and tell of fills that nobody here asked for. Those
   // wait while a request is on its way: one of them may be its own.
   const sending = list.some(isSending);
@@ -120,8 +132,16 @@ export function useFlows(o: {
       const news = h && already && !sending ? unasked(next, h, new Set(already)) : [];
       if (!news.length) return next.some((f, i) => f !== l[i]) ? next : l;
       const what = { markets: setup.info.markets, decimals: setup.decimals, positions: state.positions, history: h };
-      const told = news.map(({ key, fill, trade, missed }): Flow => {
+      // A challenge that ended is told once, whatever it closed.
+      const ended = news.filter((n) => n.trade?.reason === "halt" || n.trade?.reason === "expired");
+      const told = news.filter((n) => n === ended[0] || !ended.includes(n)).map((n): Flow => {
+        const { key, fill, trade, missed } = n;
         const base = { id: ids.current++, ask: { kind: "call", key } as const, nextId: 0, since: at };
+        if (n === ended[0]) {
+          const closed = `What was open closed at the price of ${clock(fill!.tick)}.`;
+          const why = trade!.reason === "expired" ? "The account was not used for too long." : `The equity fell below the ${h!.halt?.breach === Breach.Daily ? "daily loss limit" : "max-loss floor"}.`;
+          return { ...base, title: "The challenge ended", phase: "rejected", text: `${why} ${closed}` };
+        }
         if (missed) return { ...base, title: missed.req ? orderTitle(missed.req, what) : "A queued request", phase: "rejected", text: whyUnfilled(missed.reason) };
         const title = `${positionTitle(fill!.position, what)} ${fill!.closing ? "closed" : "opened"}`;
         return { ...base, title, phase: "filled", price: fill!.price, net: trade && trade.realized - trade.fees, text: trade && REASON[trade.reason] };

@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { Side, Status, U64_MAX, type AccountState, type Brackets, type OrderData } from "@orbitprop/sdk";
+import { useEffect, useState } from "react";
+import { MAX_ORDERS, Side, Status, U64_MAX, type AccountState, type Brackets, type OrderData } from "@orbitprop/sdk";
 import type { Account, AccountLive, AccountSetup } from "@/components/app/useAccount";
 import type { Sent } from "@/components/app/useFlows";
 import { bracketsOf } from "@/lib/exits";
-import { entryOf } from "@/lib/flow";
+import { entryOf, isSending } from "@/lib/flow";
 import { assetLabel, clock } from "@/lib/format";
 
 type Position = AccountState["positions"][number];
@@ -28,13 +28,28 @@ export interface Acts {
   entries: number;
   /** Transactions that a "close all" or "cancel all" under way still has to send. */
   left: { closing: number; cancelling: number };
+  /** Several can be sent one after the other: not with a wallet that opens a window for each, as a browser allows one per click. */
+  several: boolean;
+  /** The account can hold one more order. A position's exits need one, also while the ones they replace still count. */
+  room: boolean;
   /** Give a position, or the entry that will open it, its stop loss and take profit; the ones before go. */
   setExits: (id: number, title: string, exits: Brackets) => Promise<Sent>;
   removeExits: (p: Position) => Promise<Sent>;
 }
 
+/** The browser asks before it leaves the page while `on`: what still has to be sent would be lost. */
+function useStay(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const stay = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", stay);
+    return () => removeEventListener("beforeunload", stay);
+  }, [on]);
+}
+
 export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; live: AccountLive }): Acts {
   const [left, setLeft] = useState({ closing: 0, cancelling: 0 });
+  useStay(left.closing + left.cancelling > 0 || a.flows.some(isSending));
   const { state } = live.view;
   const account = live.challenge.account;
   const titleOf: Acts["titleOf"] = (p) => `${assetLabel(setup.info.markets[p.market]!.asset)} ${p.side === Side.Long ? "long" : "short"}`;
@@ -82,7 +97,9 @@ export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; l
     });
   const removeExits: Acts["removeExits"] = (p) =>
     a.send({ kind: "exits", position: p.id }, `Exits of ${titleOf(p)}`, async () => {
-      const queued = await a.trader!.cancel(account, bracketsOf(state.orders, p.id)!.id);
+      const exits = bracketsOf(state.orders, p.id);
+      if (!exits) return { text: "It has none any more." };
+      const queued = await a.trader!.cancel(account, exits.id);
       return { text: queued ? "They go once the account has caught up." : "Removed, from the next price on." };
     });
 
@@ -97,6 +114,8 @@ export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; l
     cancelAll: () => each("cancelling", entries, cancel),
     entries: entries.length,
     left,
+    several: !a.separate,
+    room: state.orders.length < MAX_ORDERS,
     setExits,
     removeExits,
   };

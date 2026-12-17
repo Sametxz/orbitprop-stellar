@@ -185,8 +185,9 @@ export async function pickRpc(
   return network;
 }
 
-export function rpcServer(network: Network): rpc.Server {
-  return new rpc.Server(network.rpcUrl, { allowHttp: network.rpcUrl.startsWith("http://"), timeout: RPC_TIMEOUT_MS });
+/** The network's RPC. A request that takes longer than `timeoutMs` fails. */
+export function rpcServer(network: Network, timeoutMs = RPC_TIMEOUT_MS): rpc.Server {
+  return new rpc.Server(network.rpcUrl, { allowHttp: network.rpcUrl.startsWith("http://"), timeout: timeoutMs });
 }
 
 /**

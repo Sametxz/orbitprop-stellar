@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Side, positionPnl } from "@orbitprop/sdk";
-import { breaches, breachesWith, endsBeforeStop, nearer, share, used } from "../lib/risk.ts";
+import { allowances, breakEven, breaches, breachesWith, endsBeforeStop, ifClosed, inReach, nearer, share, used } from "../lib/risk.ts";
 
 const USD = 10_000_000n;
 const floors = { daily: 970n * USD, maxLoss: 980n * USD };
@@ -12,6 +12,32 @@ test("the used part of the daily limit runs from the day's start to its floor", 
   assert.equal(used(1_000n, 985n, 970n), 50);
   assert.equal(used(1_000n, 960n, 970n), 100);
   assert.equal(used(970n, 960n, 970n), 100);
+});
+
+test("each limit tells what is left of it", () => {
+  const product = { limits: { trail_bps: 1_000 } } as never;
+  const s = { start: 1_000n, equity: 985n, daily: 970n, maxLoss: 930n } as never;
+  const a = allowances(product, s, { sod: 1_000n, hwm: 1_030n });
+  assert.deepEqual(a.daily, { floor: 970n, left: 15n, of: 30n, used: 50 });
+  assert.deepEqual(a.maxLoss, { floor: 930n, left: 55n, of: 100n, used: 45 });
+  // The floor has reached the starting balance, and the best balance is the start itself.
+  const b = allowances(product, { start: 1_000n, equity: 990n, daily: 970n, maxLoss: 1_000n } as never, { sod: 1_000n, hwm: 1_000n });
+  assert.deepEqual([b.maxLoss.left, b.maxLoss.used], [0n, 100]);
+});
+
+test("closing costs the fee of each position, and breaking even the fees of both its fills", () => {
+  const p = { market: 0, side: Side.Long, notional: 10_000n * USD, entry: 50_000n * USD };
+  assert.equal(ifClosed(1_000n * USD, [p, p], 450), 991n * USD);
+  const at = breakEven(p, 450);
+  assert.equal(at, 50_045n * USD);
+  assert.equal(positionPnl(p.side, p.notional, p.entry, at), 9n * USD);
+  assert.equal(breakEven({ ...p, side: Side.Short }, 450), 49_955n * USD);
+});
+
+test("a floor that the price would have to double for is not shown", () => {
+  assert.equal(inReach(201n, 100n), undefined);
+  assert.equal(inReach(200n, 100n), 200n);
+  assert.equal(inReach(undefined, 100n), undefined);
 });
 
 test("a share keeps its sign", () => {

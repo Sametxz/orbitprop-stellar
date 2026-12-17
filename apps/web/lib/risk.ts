@@ -1,8 +1,9 @@
 // How far an account, a position or an order about to be sent is from the two
 // rules that end a challenge: the daily loss limit and the max-loss floor.
 
-import { positionPnl, type Side } from "@orbitprop/sdk";
-import { floorPrice } from "./order.ts";
+import { Side, positionPnl, type AccountState, type Product } from "@orbitprop/sdk";
+import { feeOf, floorPrice } from "./order.ts";
+import type { Standing } from "./standing.ts";
 
 export interface Held {
   market: number;
@@ -19,6 +20,45 @@ export function used(from: bigint, equity: bigint, floor: bigint): number {
 
 /** `part` of `whole` in percent, with its sign. */
 export const share = (part: bigint, whole: bigint): number => (whole === 0n ? 0 : Number((part * 1_000_000n) / whole) / 10_000);
+
+/** One of the two losses that end a challenge. */
+export interface Allowance {
+  /** Equity below this ends it. */
+  floor: bigint;
+  /** What can still be lost, and how much could be when none of it was used. */
+  left: bigint;
+  of: bigint;
+  /** In percent. */
+  used: number;
+}
+
+/** A limit is said to be close once this much of it is used, in percent, and very close after that. */
+export const CLOSE = 70;
+export const VERY_CLOSE = 90;
+
+/** The day's loss and the loss from the best balance, against what the plan allows. */
+export function allowances(product: Product, s: Standing, day: Pick<AccountState, "sod" | "hwm">): Record<"daily" | "maxLoss", Allowance> {
+  const at = (from: bigint, floor: bigint, of: bigint): Allowance => ({ floor, left: s.equity > floor ? s.equity - floor : 0n, of, used: used(from, s.equity, floor) });
+  return {
+    daily: at(day.sod, s.daily, day.sod - s.daily),
+    // This floor follows the best balance up, until it is at the starting balance.
+    maxLoss: at(day.hwm > s.maxLoss ? day.hwm : s.maxLoss, s.maxLoss, (s.start * BigInt(product.limits.trail_bps)) / 10_000n),
+  };
+}
+
+/** What the balance would be if every position closed at the last prices: each close costs its fee. */
+export const ifClosed = (equity: bigint, held: ReadonlyArray<Pick<Held, "notional">>, feePpm: number): bigint =>
+  held.reduce((sum, p) => sum - feeOf(p.notional, feePpm), equity);
+
+/** The price at which closing a position has earned the fees of both its fills. */
+export function breakEven(p: Held, feePpm: number): bigint {
+  const move = (p.entry * 2n * feeOf(p.notional, feePpm) + p.notional - 1n) / p.notional;
+  return p.side === Side.Long ? p.entry + move : p.entry - move;
+}
+
+/** A price that a floor is at, unless the market would have to double first: the floors move long before that. */
+export const inReach = (price: bigint | undefined, mark: bigint | undefined): bigint | undefined =>
+  price !== undefined && mark !== undefined && price > 2n * mark ? undefined : price;
 
 /** Prices of one market at which the account reaches each floor, if the other markets stay where they are. */
 export interface Breaches {

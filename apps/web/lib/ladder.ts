@@ -9,6 +9,7 @@ export interface Rung {
   id: string;
   price: bigint;
   title: string;
+  note?: string;
   ink: Ink | "last";
   /** How far it is from the last price, in percent. */
   away: number;
@@ -22,15 +23,16 @@ export function ladderOf(o: { levels: readonly Level[]; ends: Breaches; last: bi
   const here = o.positions.filter((p) => p.market === o.market);
   const worth = (at: bigint) => here.reduce((sum, p) => sum + positionPnl(p.side, p.notional, p.entry, at), 0n);
   const now = worth(last);
-  const rung = (id: string, price: bigint, title: string, ink: Rung["ink"]): Rung => ({
+  const rung = (id: string, price: bigint, title: string, ink: Rung["ink"], note?: string): Rung => ({
     id,
     price,
     title,
+    note,
     ink,
     away: share(price - last, last),
     change: here.length && id !== "last" ? worth(price) - now : undefined,
   });
-  const out = o.levels.filter((l) => l.id !== "end").map((l) => rung(l.id, l.price, l.title, l.ink));
+  const out = o.levels.filter((l) => l.id !== "end").map((l) => rung(l.id, l.price, l.title, l.ink, l.note));
   out.push(rung("last", last, "Last price", "last"));
   if (ends.daily !== undefined) out.push(rung("daily", ends.daily, "Daily limit", "floor"));
   if (ends.maxLoss !== undefined) out.push(rung("maxLoss", ends.maxLoss, "Max loss", "floor"));

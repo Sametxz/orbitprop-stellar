@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CancelReason, Side, U64_MAX } from "@orbitprop/sdk";
-import { OWED_MAX_MS, follow, isFor, isSending, lacksFills, letGo, owed, queueOf, refusalOf, secondsLeft, unasked, type Ask, type Flow, type Reading } from "../lib/flow.ts";
+import { OWED_MAX_MS, follow, isFor, isSending, lacksFills, letGo, owed, queueOf, refusalOf, secondsLeft, unasked, underWay, type Ask, type Flow, type Reading } from "../lib/flow.ts";
 
 const buy = { kind: "open", type: "market", market: 0, side: Side.Long, notional: 1_000n } as const;
 const flow = (x: Partial<Flow> = {}): Flow => ({ id: 1, ask: buy, title: "Buy BTC", phase: "waiting", nextId: 5, order: 5, from: 100n, since: 0, ...x });
@@ -22,6 +22,17 @@ test("a market order waits for its price, then shows the price it filled at", ()
   assert.equal(follow(f, read({ orders: [order(5)] })), f);
   const done = follow(f, read({ positions: [open(5, 77n)] }));
   assert.deepEqual([done.phase, done.price], ["filled", 77n]);
+});
+
+test("what waits for its price as the page is opened is followed like something sent from it", () => {
+  const close = { tag: "Close", values: [3] } as never;
+  const reached = { ...(order(8, entry("Stop")) as object), triggered: true } as never;
+  const found = underWay([order(5), order(6, close), order(7, entry("Limit")), reached, order(9, entry(), 200n)], (r) => r.tag, 10);
+  assert.deepEqual(found.map((f) => [f.title, f.order, f.phase, f.from]), [["Open", 5, "waiting", 100n], ["Close", 6, "waiting", 100n], ["Stop", 8, "waiting", 100n]]);
+  assert.deepEqual(found[0]!.ask, buy);
+  const done = follow({ id: 1, ...found[0]! }, read({ positions: [open(5, 77n)], next_id: 10 }));
+  assert.deepEqual([done.phase, done.price], ["filled", 77n]);
+  assert.equal(follow({ id: 2, ...found[1]! }, read({ positions: [open(3)], orders: [order(6, close)] })).phase, "waiting");
 });
 
 test("an order that opened and closed between two readings still counts as filled", () => {

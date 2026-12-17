@@ -13,17 +13,18 @@ export interface Read {
 }
 
 /**
- * A number as a person types it: "1250.5" or "1,250.50". A comma counts only
- * between thousands, so that "0,23" is never read as 23. Empty text has
+ * A number as a person types it: "1250.5", ".5" or "1,250.50". A comma counts
+ * only between thousands, so that "0,23" is never read as 23. Empty text has
  * neither a value nor a problem.
  */
 export function readNumber(text: string, decimals: number): Read {
   const t = text.trim();
   if (!t) return {};
-  const plain = /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t) ? t.replaceAll(",", "") : t;
-  if (!/^\d+(\.\d+)?$/.test(plain)) return { problem: "Use a point for decimals, and commas only between thousands: 1,250.50." };
-  if ((plain.split(".")[1]?.length ?? 0) > decimals) return { problem: `Use at most ${decimals} decimals.` };
-  const value = toUnits(plain, decimals);
+  const plain = /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(t) ? t.replaceAll(",", "") : t;
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(plain)) return { problem: "Use a point for decimals, and commas only between thousands: 1,250.50." };
+  const [whole, part = ""] = plain.split(".");
+  if (part.length > decimals) return { problem: `Use at most ${decimals} decimals.` };
+  const value = toUnits(`${whole || "0"}${part && "."}${part}`, decimals);
   return value > 0n ? { value } : { problem: "Enter a number above zero." };
 }
 
@@ -64,7 +65,7 @@ export interface Market {
   decimals: number;
   leverage: number;
   feePpm: number;
-  /** Newest price on screen. */
+  /** Newest price on screen. Nothing can be sent without one: an order would be checked against nothing. */
   last?: bigint;
   /** Margin not used by open positions. */
   free: bigint;
@@ -130,7 +131,7 @@ export function checkOrder(d: Draft, m: Market): Checked {
     risk: result(sl.value, problems.stopLoss),
     gain: result(tp.value, problems.takeProfit),
     problems,
-    ok: clean && notional !== undefined && (d.kind === "market" || level !== undefined),
+    ok: clean && notional !== undefined && m.last !== undefined && (d.kind === "market" || level !== undefined),
   };
 }
 
@@ -197,7 +198,8 @@ export function sizeOf(d: Draft, m: { at?: bigint; decimals: number; feePpm: num
   return { size: tokens(less ? m.most : size, 0).replaceAll(",", ""), less };
 }
 
-const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) + 999_999n) / 1_000_000n;
+/** What one fill of `notional` costs: opening and closing a position each are one. */
+export const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) + 999_999n) / 1_000_000n;
 
 /** A price move against the open positions that the largest size leaves room for: 0.5 %. */
 const CUSHION_BPS = 50n;
@@ -227,5 +229,8 @@ export function roomFor(
   }
   const spare = free > kept ? free - kept : 0n;
   const lev = BigInt(info.markets[market]!.leverage);
-  return { free, most: (spare * lev * 1_000_000n) / (1_000_000n + BigInt(ppm) * lev) };
+  let most = (spare * lev * 1_000_000n) / (1_000_000n + BigInt(ppm) * lev);
+  // The margin and the fee are rounded up each.
+  while (most > 0n && (most + lev - 1n) / lev + feeOf(most, ppm) > spare) most -= 1n;
+  return { free, most };
 }
