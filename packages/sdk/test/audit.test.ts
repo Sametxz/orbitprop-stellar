@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { Side, Status, auditAccount, type AccountRecord, type OrbitEvent, type OrderReq, type RangeReader } from "../src/index.js";
+import { Side, Status, auditAccount, type AccountRecord, type IntentReq, type OrbitEvent, type OrderReq, type RangeReader } from "../src/index.js";
 
 // Accounts as the Rust engine ran them (crates/orbit-core/examples/accounts.rs):
 // the check must find nothing wrong with them, and must find what is changed.
@@ -9,12 +9,13 @@ import { Side, Status, auditAccount, type AccountRecord, type OrbitEvent, type O
 type Json = number | string | boolean | null | Json[];
 interface Run {
   limits: Record<"start" | "daily_bps" | "trail_bps" | "fee_ppm" | "max_positions" | "max_fill_delay_ticks" | "idle_secs", number>;
+  leverage: number[];
   resolution: number;
   opened_at: number;
   first: number;
   prices: Array<Array<number | null>>;
   events: Json[][];
-  state: Record<"status" | "balance" | "hwm" | "floor" | "sod" | "cursor" | "touched_at", number>;
+  state: Record<"status" | "balance" | "hwm" | "floor" | "sod" | "cursor" | "touched_at" | "next_id", number> & Record<"positions" | "orders" | "intents", Json[][]>;
 }
 
 const FILE = process.env.ORBIT_ACCOUNTS ?? new URL("../../test/accounts.jsonl", import.meta.url);
@@ -29,13 +30,19 @@ const request = (r: Json[]): OrderReq => {
   const [, position, sl, tp] = r;
   return { tag: "Brackets", values: [{ position: position as number, stop_loss: sl === null ? undefined : big(sl), take_profit: tp === null ? undefined : big(tp) }] } as OrderReq;
 };
+const intent = (r: Json[]): IntentReq => (r[0] === "Cancel" ? { tag: "Cancel", values: [r[1] as number] } : { tag: "Place", values: [request(r)] });
 
 function event([name, ...d]: Json[]): OrbitEvent {
-  const of = (event: string, data: object) =>
-    ({ source: "venue", event: { name: event, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt: 1, txHash: "" } }) as unknown as OrbitEvent;
+  // Only of requests is it checked when their event was written.
+  const of = (event: string, data: object, closedAt: Json = 1) =>
+    ({ source: "venue", event: { name: event, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt, txHash: "" } }) as unknown as OrbitEvent;
   switch (name) {
     case "placed":
-      return of("OrderPlaced", { order: d[0], req: request(d[1] as Json[]), active_from: big(d[2]) });
+      return of("OrderPlaced", { order: d[0], req: request(d[1] as Json[]), active_from: big(d[2]) }, d[3]);
+    case "queued":
+      return of("IntentQueued", { at: big(d[0]), active_from: big(d[1]), req: intent(d[2] as Json[]) }, d[0]);
+    case "rejected":
+      return of("IntentRejected", { at: big(d[0]), error: 1 });
     case "filled":
       return of("OrderFilled", {
         order: d[0], position: d[1], market: d[2], side: d[3], notional: big(d[4]), price: big(d[5]), tick: big(d[6]), fee: big(d[7]), realized: big(d[8]), closing: d[9],
@@ -55,18 +62,24 @@ function event([name, ...d]: Json[]): OrbitEvent {
 
 function recordOf(r: Run): AccountRecord {
   const { idle_secs, start, ...limits } = r.limits;
-  const { status, ...state } = r.state;
+  const { status, next_id, positions, orders, intents, ...state } = r.state;
   return {
     account: 1n,
     info: {
       owner: "G", manager: "C", oracle: "C",
-      markets: r.prices.map((_, m) => ({ asset: { tag: "Other", values: [String(m)] }, leverage: 5 })),
+      markets: r.prices.map((_, m) => ({ asset: { tag: "Other", values: [String(m)] }, leverage: r.leverage[m] })),
       limits: { ...limits, start: BigInt(start), idle_secs: BigInt(idle_secs) },
       finality_lag: 0n, resolution: BigInt(r.resolution), opened_at: BigInt(r.opened_at),
     } as AccountRecord["info"],
-    stored: { status, ...Object.fromEntries(Object.entries(state).map(([k, v]) => [k, BigInt(v)])) } as unknown as AccountRecord["stored"],
+    stored: {
+      status,
+      next_id,
+      positions: positions.map(([id, market, side, notional, entry]) => ({ id, market, side, notional: big(notional), entry: big(entry) })),
+      orders: orders.map(([id, req, active_from, triggered]) => ({ id, req: request(req as Json[]), active_from: big(active_from), triggered })),
+      intents: intents.map(([at, req]) => ({ at: big(at), req: intent(req as Json[]) })),
+      ...Object.fromEntries(Object.entries(state).map(([k, v]) => [k, BigInt(v)])),
+    } as unknown as AccountRecord["stored"],
     events: [event(["opened"]), ...r.events.map(event)],
-    settled: true,
     ours: true,
   };
 }

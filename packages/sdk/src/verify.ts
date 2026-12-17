@@ -8,11 +8,13 @@ import * as demoGen from "@orbitprop/contracts/demo-oracle";
 import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
 import * as programGen from "@orbitprop/contracts/prop-challenge";
 import { CancelReason, Side, Status, type AccountInfo, type AccountState, type Breach, type OrderReq } from "@orbitprop/contracts/venue";
-import { EventReader, isLastPage, type OrbitEvent } from "./events.js";
+import { EventReader, isLastPage, ledgerOf, type OrbitEvent } from "./events.js";
 import { challengePrograms, clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
 import { assetContract, paymentAsset } from "./payment.js";
 import { positionPnl } from "./pnl.js";
-import { checkEnding, expiryTick, replayLimits, type Ending } from "./replay.js";
+import { LedgerReader } from "./ledger.js";
+import { checkEnding, checkMargin, expiryTick, replayLimits, type Ending } from "./replay.js";
+import { checkRequests, orderKey, readRequests, type Dropped } from "./requests.js";
 import { readPlain } from "./tx.js";
 import { Venue } from "./venue.js";
 
@@ -70,6 +72,8 @@ export interface FillContext {
   maxFillDelayTicks?: number;
   /** Tick of an `order_cancelled` event for this order, if one was read. */
   cancelledAt?: bigint;
+  /** From when on it is no more, if a later request ended it. */
+  dropped?: Dropped;
   /** The tick the account's time ran out at, if it has: from there on no order acts. */
   expiry?: bigint;
 }
@@ -98,7 +102,8 @@ export interface LastMark {
   at: bigint;
 }
 
-const isEntry = (req: OrderReq) => req.tag === "Open" || req.tag === "Limit" || req.tag === "Stop";
+/** An order that opens a position. */
+export const isEntry = (req: OrderReq) => req.tag === "Open" || req.tag === "Limit" || req.tag === "Stop";
 
 /** What the engine does with an order at one tick: fill it at `price`, or note that `price` reached its stop. */
 export interface OrderStep {
@@ -222,8 +227,8 @@ function checkReached(course: Course, told: Reached | undefined): string[] {
  *   ended, and a close in a market without prices for a day, at the last price
  *   there was;
  * - a market order, close or reached stop entry fills within its wait for a
- *   price, and no order fills after it was cancelled or the account's time had
- *   run out;
+ *   price, and no order fills after it was cancelled or replaced or the
+ *   account's time had run out;
  * - it matches its order (market, side, size) or the position it closes;
  * - the fee is the product's, and a close realizes exactly the PnL from entry.
  */
@@ -252,6 +257,7 @@ export function checkFill(f: Fill, c: FillContext): FillVerdict {
     if (f.position !== f.order) problems.push(`opened position ${f.position}, expected ${f.order}`);
   }
   if (c.cancelledAt !== undefined) problems.push(`filled although the order was cancelled at tick ${c.cancelledAt}`);
+  if (c.dropped && f.tick >= c.dropped.from) problems.push(`filled although ${c.dropped.by} had ended it from tick ${c.dropped.from} on`);
   if (!end && c.expiry !== undefined && f.tick >= c.expiry) problems.push(`filled although the account's time had run out at tick ${c.expiry}`);
 
   if (req === undefined) {
@@ -363,14 +369,14 @@ export function reachedOf(e: OrbitEvent): (Reached & { order: number }) | undefi
 /**
  * Every venue event of `account` the RPC still holds, oldest first, using a
  * topic filter (the account is each venue event's second topic). Returns
- * the cursor to continue from.
+ * the cursor to continue from, and the ledger up to which none is missing.
  */
 export async function accountEvents(
   network: Network,
   deployment: Deployment,
   account: bigint,
   after?: string,
-): Promise<{ events: OrbitEvent[]; cursor?: string; oldestLedger: number }> {
+): Promise<{ events: OrbitEvent[]; cursor?: string; ledger: number; oldestLedger: number }> {
   const reader = new EventReader(network, deployment);
   const filters: rpc.Api.EventFilter[] = [
     {
@@ -400,7 +406,7 @@ export async function accountEvents(
     cursor = page.cursor;
     if (stuck || isLastPage(page)) break;
   }
-  return { events, cursor, oldestLedger };
+  return { events, cursor, ledger: cursor ? ledgerOf(cursor) : 0, oldestLedger };
 }
 
 /** Prices of one market over a tick range, from the account's oracle; each with the timestamp it answers for. */
@@ -443,7 +449,7 @@ export async function readMarks(read: RangeReader, asset: Asset, from: bigint, t
   return { from, resolution: res, marks };
 }
 
-/** What is public about an account, for {@link auditAccount}. */
+/** What is public about an account as of one ledger, for {@link auditAccount}. */
 export interface AccountRecord {
   account: bigint;
   info: AccountInfo;
@@ -451,65 +457,77 @@ export interface AccountRecord {
   stored: AccountState;
   /** Its venue events, oldest first. */
   events: readonly OrbitEvent[];
-  /** The stored state and the events are of the same point. */
-  settled: boolean;
   /** Opened by a challenge program of the deployment. */
   ours: boolean;
 }
 
 /** {@link auditAccount} for an account on chain. */
 export async function verifyAccount(network: Network, deployment: Deployment, account: bigint): Promise<AccountAudit> {
-  const venue = new Venue(network, deployment.contracts.venue.id);
-  const info = await venue.info(account);
-  // Events and the stored state must describe the same point: read the
-  // events, the state, then any newer events; retry if an advance landed between.
-  let { events, cursor } = await accountEvents(network, deployment, account);
-  let stored = await venue.state(account);
-  let settled = false;
-  for (let i = 0; i < 3 && !settled; i++) {
+  const { ledger, info, state } = await accountAt(network, deployment.contracts.venue.id, account);
+  // The events up to that very ledger, so that both tell of the same point. The
+  // node that answers may be a little behind the one that gave the state.
+  let { events, cursor, ledger: upTo } = await accountEvents(network, deployment, account);
+  for (let i = 0; upTo < ledger; i++) {
+    if (i === 15) throw new Error("The RPC does not have the account's latest events yet. Try again in a minute.");
+    await new Promise((r) => setTimeout(r, 1_000));
     const more = await accountEvents(network, deployment, account, cursor);
-    if (more.events.length === 0) settled = true;
-    else {
-      events = events.concat(more.events);
-      cursor = more.cursor;
-      stored = await venue.state(account);
-    }
+    events = events.concat(more.events);
+    ({ cursor, ledger: upTo } = more);
   }
+  events = events.filter((e) => e.meta.ledger <= ledger);
 
   const ours = challengePrograms(deployment).includes(info.manager);
-  return auditAccount({ account, info, stored, events, settled, ours }, rangeReader(network, deployment, info.oracle));
+  return auditAccount({ account, info, stored: state, events, ours }, rangeReader(network, deployment, info.oracle));
+}
+
+/** An account's terms and its state as stored on chain, and the ledger they are of. */
+async function accountAt(network: Network, venueId: string, account: bigint): Promise<{ ledger: number; info: AccountInfo; state: AccountState }> {
+  const { ledger, found } = await new LedgerReader(network, venueId).accounts([account]);
+  if (found[0]) return { ledger, ...found[0] };
+  // There is none, which the contract says in so many words, or nobody wrote to it for so long that the network archived it.
+  const venue = new Venue(network, venueId);
+  return { ledger, info: await venue.info(account), state: await venue.state(account) };
 }
 
 /**
- * Check every fill of an account against the oracle and the engine's
- * rules, check that no pending or cancelled order should have filled,
- * reconcile the balance stored on chain with the fills, and replay the loss
- * limits: the account must have ended when they were first broken or its time
- * ran out, and not before. `read` reads the prices of the account's oracle;
- * without it they are not checked. Two things are not judged: whether an
- * entry's margin fitted, only that one cancelled for that would have filled
- * there; and whether its trader asked for a cancel, which no event says.
+ * Check an account against the engine's rules, from its events and the
+ * prices of its oracle:
+ * - every order was asked for before the first tick it acts at, and taken
+ *   only where there was room for one more;
+ * - every fill is where and at what price its order fills, and no pending or
+ *   cancelled order should have filled; every entry had the margin for it, and
+ *   those cancelled for want of margin had not;
+ * - the account ended when a loss limit was first broken or its time ran out,
+ *   and not before;
+ * - the balance, positions, orders and limits stored on chain are what all
+ *   this comes to.
+ *
+ * `read` reads the prices; without it they are not checked. Two things no
+ * event says, so they are not judged: whether its trader asked for a cancel,
+ * and why a request that had to queue was refused.
  */
 export async function auditAccount(record: AccountRecord, read: RangeReader | undefined): Promise<AccountAudit> {
-  const { account, info, stored, events, settled, ours } = record;
+  const { account, info, stored, events, ours } = record;
   const unverified: string[] = [];
   const problems: string[] = [];
-  if (!settled) unverified.push("the account kept changing while it was read; read it again for an exact balance check");
   if (!read) unverified.push(`oracle ${info.oracle} is not one this deployment names; prices were not checked`);
   if (!ours) unverified.push(`opened by ${info.manager}, which is not a challenge program of this deployment`);
 
   const res = info.resolution;
-  const placed = new Map<number, PlacedOrder>();
+  // From its opening on every event of the account was read.
+  const complete = events.some((e) => e.source === "venue" && e.event.name === "AccountOpened");
+  const requests = readRequests(events, info, complete);
+  problems.push(...requests.problems);
+  unverified.push(...requests.unverified);
+  const { placed, dropped } = requests;
   const cancelled = new Map<number, { tick: bigint; reason?: number }>();
   const reached = new Map<number, Reached>();
   const all: Fill[] = [];
   let ending: Ending | undefined;
   for (const e of events) {
     if (e.source !== "venue") continue;
-    const d = e.event.data as { order?: number; req?: OrderReq; active_from?: bigint; tick?: bigint; reason?: number; equity?: bigint; breach?: Breach };
-    if (e.event.name === "OrderPlaced" && d.order !== undefined && d.req && d.active_from !== undefined) {
-      placed.set(d.order, { req: d.req, activeFrom: d.active_from });
-    } else if (e.event.name === "OrderCancelled" && d.order !== undefined && d.tick !== undefined) {
+    const d = e.event.data as { order?: number; tick?: bigint; reason?: number; equity?: bigint; breach?: Breach };
+    if (e.event.name === "OrderCancelled" && d.order !== undefined && d.tick !== undefined) {
       if (cancelled.has(d.order)) problems.push(`order ${d.order} was cancelled twice`);
       cancelled.set(d.order, { tick: d.tick, reason: d.reason });
     } else if (e.event.name === "AccountHalted" || e.event.name === "AccountExpired") {
@@ -552,8 +570,6 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
     if (of.has(f.position)) problems.push(`position ${f.position} was ${f.closing ? "closed" : "opened"} twice`);
     of.set(f.position, f);
   }
-  // From its opening on every event of an account was read.
-  const complete = events.some((e) => e.source === "venue" && e.event.name === "AccountOpened");
   if (complete) {
     for (const f of all) {
       if (f.order !== 0 && !placed.has(f.order)) problems.push(`order ${f.order} filled but was never placed`);
@@ -580,6 +596,7 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
           feePpm: info.limits.fee_ppm,
           maxFillDelayTicks: info.limits.max_fill_delay_ticks,
           cancelledAt: f.order === 0 ? undefined : cancelled.get(f.order)?.tick,
+          dropped: dropped.get(f.order),
           expiry,
         })
       : { problems: [`market ${f.market} does not exist`], unverified: [] };
@@ -605,7 +622,7 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
     if (reason !== CancelReason.PositionGone) return undefined;
     const position = req.tag === "Close" ? req.values[0] : req.tag === "Brackets" ? req.values[0].position : undefined;
     const gone = position === undefined ? undefined : (closeFill.get(position) ?? cancelled.get(position));
-    return (gone && gone.tick <= tick) || (position !== undefined && !complete) ? undefined : "because its position was gone, but it was not";
+    return gone?.tick === tick || (position !== undefined && !gone && !complete) ? undefined : "because its position was gone, but that was not then";
   };
   // Orders that never filled: what they came to must be what the prices make of them.
   const filled = new Set(all.map((f) => f.order));
@@ -623,6 +640,11 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
     let last = c ? c.tick : stored.cursor;
     // A cancel, and the end of the account's time, come before the tick's orders; a halt comes after them.
     if (c?.reason === CancelReason.User || c?.reason === CancelReason.Expired) last -= res;
+    const end = dropped.get(id);
+    if (end && (c ? c.tick > end.from || (c.tick === end.from && c.reason === CancelReason.Halt) : stored.cursor >= end.from)) {
+      problems.push(`order ${id}: stood on although ${end.by} had ended it from tick ${end.from} on`);
+      continue;
+    }
     if (req.tag === "Close" || req.tag === "Brackets") {
       const position = req.tag === "Close" ? req.values[0] : req.values[0].position;
       const closed = closeFill.get(position);
@@ -638,6 +660,7 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
       }
       of = (opening ?? closed)!;
       if (c?.reason === CancelReason.PositionGone && !(closed && before(id, closed.order, c.tick))) last -= res;
+      if (end && last >= end.from) last = end.from - res;
     } else {
       of = req.values[0];
     }
@@ -646,9 +669,11 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
     if (!m) continue;
     const told = reached.get(id);
     const start = actsFrom(p, res, opening, opening && placed.get(opening.order)?.req, told?.tick);
-    const read = last < m.from + BigInt(m.marks.length) * res;
-    const sure = read && start >= m.from;
-    if (!sure) unverified.push(`order ${id}: not every tick it stood at was read`);
+    const never = last < start;
+    const read = never || last < m.from + BigInt(m.marks.length) * res;
+    // Whether a close has to wait depends on how old the last price is, which may be from before those read.
+    const sure = never || (read && start >= m.from && !(req.tag === "Close" && !lastMark(m, last)));
+    if (!sure) unverified.push(`order ${id}: not every price it depended on was read`);
     const course = followOrder(req, of.side, m, start, last, info.limits.max_fill_delay_ticks, told);
     const { fill, gaveUp } = course;
     const wrong: string[] = [];
@@ -665,36 +690,74 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
 
   // Nothing can have happened after the last tick the account was processed to.
   const latest = [...all, ...(ending ? [ending] : [])].reduce((m, e) => (e.tick > m ? e.tick : m), 0n);
-  if (settled && latest > stored.cursor) problems.push(`account: its events go on to tick ${latest}, but it was processed only to ${stored.cursor}`);
+  if (latest > stored.cursor) problems.push(`account: its events go on to tick ${latest}, but it was processed only to ${stored.cursor}`);
+
+  const kept = checkRequests(requests, info, stored, ending, complete);
+  problems.push(...kept.problems, ...checkHeld(stored, { placed, reached, cancelled, openFill, closeFill, filled }, res, complete));
+  unverified.push(...kept.unverified);
 
   let expectedBalance: bigint | undefined;
   let limitsReplayed = false;
   if (complete) {
+    const margin = checkMargin({ placed, reached, cancelled, fills: all }, info, marks);
+    problems.push(...margin.problems);
+    if (margin.unread > 0) unverified.push(`the margin of entries was not judged at ${margin.unread} ticks, as earlier prices were not read`);
     expectedBalance = fills.reduce((b, f) => b + f.realized - f.fee, info.limits.start);
-    if (settled && expectedBalance !== stored.balance) {
+    if (expectedBalance !== stored.balance) {
       problems.push(`balance ${stored.balance} on chain, but the fills add up to ${expectedBalance}`);
     }
     // The loss limits, judged again at every tick.
     const until = ending ? ending.tick : stored.cursor;
     const replay = replayLimits(info.limits, all, marks, info.opened_at, until, res);
-    if (settled) {
-      const wrong = checkEnding(ending, replay, expiry, stored.cursor);
-      if ((ending !== undefined) !== (stored.status !== Status.Active)) wrong.push("its status on chain does not match its events");
-      // The venue keeps these three as it goes; at an end they are from before the last closes.
-      if (!ending && (replay.floor !== stored.floor || replay.hwm !== stored.hwm || replay.sod !== stored.sod)) {
-        wrong.push(`loss limits on chain (floor ${stored.floor}, day's start ${stored.sod}) differ from those that follow from its fills (${replay.floor}, ${replay.sod})`);
-      }
-      // Its time may not be counted from before an order it took.
-      const lastOrder = [...placed.values()].reduce((m, p) => (p.activeFrom > m ? p.activeFrom : m), 0n);
-      if (stored.touched_at < lastOrder - res) wrong.push(`its trader counts as last active at ${stored.touched_at}, before its last order`);
-      problems.push(...wrong.map((p) => `account: ${p}`));
-      limitsReplayed = wrong.length === 0 && replay.unread === 0;
+    const wrong = checkEnding(ending, replay, expiry, stored.cursor);
+    if ((ending !== undefined) !== (stored.status !== Status.Active)) wrong.push("its status on chain does not match its events");
+    // The venue keeps these three as it goes; at an end they are from before the last closes.
+    if (!ending && (replay.floor !== stored.floor || replay.hwm !== stored.hwm || replay.sod !== stored.sod)) {
+      wrong.push(`loss limits on chain (floor ${stored.floor}, day's start ${stored.sod}) differ from those that follow from its fills (${replay.floor}, ${replay.sod})`);
     }
+    problems.push(...wrong.map((p) => `account: ${p}`));
+    limitsReplayed = wrong.length === 0 && replay.unread === 0;
     if (replay.unread > 0) unverified.push(`the loss limits were not judged at ${replay.unread} ticks whose prices were not read`);
   } else {
     unverified.push("the account opened before the oldest event the RPC keeps; the balance and the loss limits were not checked");
   }
   return { account, info, ours, complete, fills, expectedBalance, balance: stored.balance, ending, limitsReplayed, problems, unverified };
+}
+
+/** What the positions and orders an account holds on chain have against its events: each must be there by one, and gone by one. */
+function checkHeld(
+  stored: AccountState,
+  by: {
+    placed: ReadonlyMap<number, PlacedOrder>;
+    reached: ReadonlyMap<number, Reached>;
+    cancelled: ReadonlyMap<number, unknown>;
+    openFill: ReadonlyMap<number, Fill>;
+    closeFill: ReadonlyMap<number, Fill>;
+    filled: ReadonlySet<number>;
+  },
+  res: bigint,
+  complete: boolean,
+): string[] {
+  const wrong: string[] = [];
+  const gone = (order: number) => by.filled.has(order) || by.cancelled.has(order);
+  for (const p of stored.positions) {
+    const f = by.openFill.get(p.id);
+    if (by.closeFill.has(p.id)) wrong.push(`position ${p.id}: is still held although it closed`);
+    else if (!f && complete) wrong.push(`position ${p.id}: is held but was never opened`);
+    else if (f && (f.market !== p.market || f.side !== p.side || f.notional !== p.notional || f.price !== p.entry)) wrong.push(`position ${p.id}: is not held as it was opened`);
+  }
+  for (const o of stored.orders) {
+    const p = by.placed.get(o.id);
+    const r = by.reached.get(o.id);
+    if (gone(o.id)) wrong.push(`order ${o.id}: still stands although it was filled or cancelled`);
+    else if (!p && complete) wrong.push(`order ${o.id}: stands but was never placed`);
+    else if (p && (orderKey(p.req) !== orderKey(o.req) || o.triggered !== !!r || o.active_from !== (r ? r.tick + res : p.activeFrom))) wrong.push(`order ${o.id}: does not stand as it was placed`);
+  }
+  const held = new Set(stored.positions.map((p) => p.id));
+  const stands = new Set(stored.orders.map((o) => o.id));
+  for (const id of by.openFill.keys()) if (!by.closeFill.has(id) && !held.has(id)) wrong.push(`position ${id}: is gone, but no event says that it closed`);
+  for (const id of by.placed.keys()) if (!gone(id) && !stands.has(id)) wrong.push(`order ${id}: is gone, but no event says that it was filled or cancelled`);
+  return wrong;
 }
 
 export interface ContractCheck {

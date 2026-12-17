@@ -139,6 +139,10 @@ fn opt(v: Option<i128>) -> String {
     v.map_or("null".into(), |v| v.to_string())
 }
 
+fn list(items: impl Iterator<Item = String>) -> String {
+    format!("[{}]", items.collect::<Vec<_>>().join(","))
+}
+
 fn request(kind: &OrderKind) -> String {
     match *kind {
         OrderKind::Open {
@@ -171,15 +175,28 @@ fn request(kind: &OrderKind) -> String {
     }
 }
 
-/// The venue's event for one of the engine's, if it writes one.
-fn event(e: &Event) -> Option<String> {
+fn placed(order: u32, kind: &OrderKind, active_from: u64, now: u64) -> String {
+    let req = request(kind);
+    format!(r#"["placed",{order},{req},{active_from},{now}]"#)
+}
+
+fn intent(kind: &IntentKind) -> String {
+    match kind {
+        IntentKind::Place(k) => request(k),
+        IntentKind::Cancel(id) => format!(r#"["Cancel",{id}]"#),
+    }
+}
+
+/// The venue's event for one of the engine's, if it writes one, in the ledger
+/// of `now`.
+fn event(e: &Event, now: u64) -> Option<String> {
     Some(match *e {
         Event::Placed {
             order,
             kind,
             active_from,
             ..
-        } => format!(r#"["placed",{order},{},{active_from}]"#, request(&kind)),
+        } => placed(order, &kind, active_from, now),
         Event::Filled {
             order,
             position,
@@ -225,9 +242,8 @@ fn event(e: &Event) -> Option<String> {
             format!(r#"["halted",{tick},{equity},{breach}]"#)
         }
         Event::Expired { tick, equity } => format!(r#"["expired",{tick},{equity}]"#),
-        Event::PriceMissing { .. } | Event::CancelAccepted { .. } | Event::Rejected { .. } => {
-            return None
-        }
+        Event::Rejected { at, .. } => format!(r#"["rejected",{at}]"#),
+        Event::PriceMissing { .. } | Event::CancelAccepted { .. } => return None,
     })
 }
 
@@ -244,16 +260,21 @@ fn account(d: &mut Dice) -> String {
     let mut events = Vec::new();
     let mut now = opened_at;
     let end = first + ticks * res;
+    // How long after a tick its price is final.
+    let lag = d.pick(&[0, res + res / 5]);
+    // Some are read while there is still something to do for them.
+    let behind = d.one_in(4);
     loop {
         now = (now + d.below(6 * res)).min(end);
         // Whoever advances it goes as far as they like; the last one to the end.
-        let reach = match now == end {
+        let reach = match now == end && !behind {
             true => u32::MAX,
             false => d.pick(&[0, 3, u32::MAX]),
         };
+        let until = now.saturating_sub(lag);
         while acc
-            .advance(&cfg, now, reach, 4 * MAX_EVENTS_PER_TICK, price, |e| {
-                events.extend(event(&e))
+            .advance(&cfg, until, reach, 4 * MAX_EVENTS_PER_TICK, price, |e| {
+                events.extend(event(&e, now))
             })
             .unwrap()
             .more
@@ -276,18 +297,20 @@ fn account(d: &mut Dice) -> String {
         let kind = order(d, &cfg, &acc, |m| {
             near(m).or_else(|| last(m)).unwrap_or(1_000_000_000_000)
         });
-        // What is refused leaves no trace on chain.
-        match acc.submit(&cfg, kind, now, now) {
+        // What is refused at once leaves no trace on chain, nor does a cancel
+        // that is still to come.
+        match acc.submit(&cfg, kind, now, until) {
             Ok(Submitted::Placed { order, active_from }) => {
                 if let IntentKind::Place(k) = kind {
-                    events.push(format!(
-                        r#"["placed",{order},{},{active_from}]"#,
-                        request(&k)
-                    ));
+                    events.push(placed(order, &k, active_from, now));
                 }
             }
-            Ok(Submitted::Cancelled(Some(e))) => events.extend(event(&e)),
-            Ok(_) | Err(_) => {}
+            Ok(Submitted::Queued { active_from }) => {
+                let what = intent(&kind);
+                events.push(format!(r#"["queued",{now},{active_from},{what}]"#));
+            }
+            Ok(Submitted::Cancelled(Some(e))) => events.extend(event(&e, now)),
+            Ok(Submitted::Cancelled(None)) | Err(_) => {}
         }
     }
 
@@ -296,21 +319,23 @@ fn account(d: &mut Dice) -> String {
         Status::Halted => 1,
         Status::Expired => 2,
     };
-    let series = prices
-        .iter()
-        .map(|s| {
-            format!(
-                "[{}]",
-                s.iter().map(|p| opt(*p)).collect::<Vec<_>>().join(",")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
+    let series = list(prices.iter().map(|s| list(s.iter().map(|p| opt(*p)))));
+    let positions = list(acc.positions_by_id().map(|p| {
+        let (id, market, s) = (p.id, p.market, side(p.side));
+        format!("[{id},{market},{s},{},{}]", p.notional, p.entry)
+    }));
+    let orders = list(acc.orders_by_id().map(|o| {
+        let (id, req) = (o.id, request(&o.kind));
+        format!("[{id},{req},{},{}]", o.active_from, o.triggered)
+    }));
+    let waiting = acc.intents.iter().flatten();
+    let intents = list(waiting.map(|i| format!("[{},{}]", i.at, intent(&i.kind))));
     format!(
         concat!(
             r#"{{"limits":{{"start":{},"daily_bps":{},"trail_bps":{},"fee_ppm":{},"max_positions":{},"max_fill_delay_ticks":{},"idle_secs":{}}},"#,
-            r#""resolution":{},"opened_at":{},"first":{},"prices":[{}],"events":[{}],"#,
-            r#""state":{{"status":{},"balance":{},"hwm":{},"floor":{},"sod":{},"cursor":{},"touched_at":{}}}}}"#
+            r#""leverage":{:?},"resolution":{},"opened_at":{},"first":{},"prices":{},"events":[{}],"#,
+            r#""state":{{"status":{},"balance":{},"hwm":{},"floor":{},"sod":{},"cursor":{},"touched_at":{},"#,
+            r#""next_id":{},"positions":{},"orders":{},"intents":{}}}}}"#
         ),
         cfg.risk.start,
         cfg.risk.daily_bps,
@@ -319,6 +344,7 @@ fn account(d: &mut Dice) -> String {
         cfg.max_positions,
         cfg.max_fill_delay_ticks,
         cfg.idle_secs,
+        cfg.leverage,
         res,
         opened_at,
         first,
@@ -331,6 +357,10 @@ fn account(d: &mut Dice) -> String {
         acc.risk.sod,
         acc.cursor,
         acc.touched_at,
+        acc.next_id,
+        positions,
+        orders,
+        intents,
     )
 }
 

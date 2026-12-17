@@ -1,11 +1,12 @@
-// The loss limits replayed from public data: what an account was worth at
-// every tick, and so whether the venue ended it when its rules say, not
-// earlier and not later. Same rules as crates/orbit-core (risk.rs, engine.rs),
-// written a second time on purpose.
+// The loss limits and the margin replayed from public data: what an account
+// was worth at every tick, and so whether the venue ended it when its rules
+// say, not earlier and not later, and let it open no more than it could carry.
+// Same rules as crates/orbit-core (risk.rs, engine.rs), written a second time
+// on purpose.
 
-import { Breach } from "@orbitprop/contracts/venue";
+import { Breach, CancelReason, type AccountInfo } from "@orbitprop/contracts/venue";
 import { dailyFloor, divFloor, positionPnl } from "./pnl.js";
-import { lastMark, type Fill, type Marks } from "./verify.js";
+import { fillFee, isEntry, lastMark, type Fill, type Marks, type PlacedOrder, type Reached } from "./verify.js";
 
 const DAY_SECS = 86_400n;
 
@@ -133,4 +134,78 @@ export function checkEnding(end: Ending | undefined, replay: Replay, expiry: big
   const equity = broken?.tick === end.tick ? broken.equity : replay.equity;
   if (out.length === 0 && equity !== undefined && equity !== end.equity) out.push(`it ended with equity ${end.equity}, expected ${equity}`);
   return out;
+}
+
+/** What became of an account's orders, all of them since its opening. */
+export interface Orders {
+  placed: ReadonlyMap<number, PlacedOrder>;
+  reached: ReadonlyMap<number, Reached>;
+  cancelled: ReadonlyMap<number, { tick: bigint; reason?: number }>;
+  /** Oldest first. */
+  fills: readonly Fill[];
+}
+
+/**
+ * Whether every entry that filled had the margin for it, and every one
+ * cancelled for want of margin had not. What an entry may use is what the
+ * account was worth before the tick, less the margin of its positions. At the
+ * tick, market orders and reached stops come first, then limits, each by
+ * number: a close gives the margin of its position back, and an entry takes
+ * its own and the fee, a limit also while it waits. `unread`: ticks that could
+ * not be judged, as earlier prices were not read.
+ */
+export function checkMargin({ placed, reached, cancelled, fills }: Orders, info: AccountInfo, marks: ReadonlyMap<number, Marks>): { problems: string[]; unread: number } {
+  const { limits, markets, resolution: res } = info;
+  const locks = (market: number, notional: bigint) => {
+    const leverage = BigInt(markets[market]?.leverage ?? 1);
+    return (notional + leverage - 1n) / leverage;
+  };
+  const filled = new Map(fills.filter((f) => f.order !== 0).map((f) => [f.order, f]));
+  const short = (id: number) => (cancelled.get(id)?.reason === CancelReason.Margin ? cancelled.get(id)!.tick : undefined);
+  const byId = [...placed].sort(([a], [b]) => a - b);
+  const decided = new Set(byId.flatMap(([id, { req }]) => (isEntry(req) ? (filled.get(id)?.tick ?? short(id) ?? []) : [])));
+
+  const problems: string[] = [];
+  let unread = 0;
+  for (const t of decided) {
+    let free: bigint | undefined = limits.start;
+    const open = new Map<number, Fill>();
+    for (const f of fills) {
+      if (f.tick >= t) break;
+      free += f.realized - f.fee;
+      if (f.closing) open.delete(f.position);
+      else open.set(f.position, f);
+    }
+    for (const p of open.values()) {
+      const m = marks.get(p.market);
+      const last = m && lastMark(m, t - res);
+      free = free === undefined || !last ? undefined : free + positionPnl(p.side, p.notional, p.price, last.price) - locks(p.market, p.notional);
+    }
+    if (free === undefined) {
+      unread++;
+      continue;
+    }
+    const first = byId.filter(([id, { req }]) => req.tag === "Open" || req.tag === "Close" || (reached.get(id)?.tick ?? t) < t);
+    const limit = byId.filter(([, { req }]) => req.tag === "Limit");
+    for (const [id, { req, activeFrom }] of [...first, ...limit]) {
+      const fill = filled.get(id);
+      const now = fill?.tick === t;
+      if (!isEntry(req)) {
+        if (now) free += locks(fill.market, fill.notional) - fillFee(fill.notional, limits.fee_ppm);
+        continue;
+      }
+      const { market, notional } = req.values[0];
+      const needs = locks(market, notional) + fillFee(notional, limits.fee_ppm);
+      const fits = needs <= free;
+      if (now && !fits) problems.push(`order ${id}: filled at tick ${t}, but it needed ${needs} of margin and ${free} was free`);
+      if (short(id) === t) {
+        if (fits) problems.push(`order ${id}: was cancelled at tick ${t} for want of margin, but it needed ${needs} and ${free} was free`);
+        continue;
+      }
+      const end = cancelled.get(id);
+      const waits = req.tag === "Limit" && activeFrom <= t && !(fill && fill.tick < t) && !(end && (end.tick < t || (end.tick === t && end.reason !== CancelReason.Halt)));
+      if (now || (waits && fits)) free -= needs;
+    }
+  }
+  return { problems, unread };
 }
