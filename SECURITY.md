@@ -269,8 +269,14 @@ their free funds are 0:
 - These rules are written a second time for the verifier, in TypeScript, so
   a mistake in one shows against the other. CI compares both on 80 random
   accounts that the engine itself played
-  (`crates/orbit-core/examples/accounts.rs`). When the rules last changed, on
-  17 Dec 2026, both agreed on 200,000 accounts.
+  (`crates/orbit-core/examples/accounts.rs`), and on the same accounts
+  tampered with: an event left out, any number off by one, a fill a tick late
+  and more have to be found out. Anyone can do that with as many accounts as
+  they like:
+  `cargo run -q -p orbit-core --example accounts -- 1000 > more.jsonl`, then
+  `ORBIT_ACCOUNTS=<full path of more.jsonl> pnpm --filter @orbitprop/sdk test`.
+  On 17 Dec 2026, when the rules last changed, 5,000 passed, and 200,000
+  without the tampering.
 - They take the venue's word for what a trader asked for. The proof of that is
   the transaction the trader signed, which is on chain too. A request that is
   refused at once is a failed transaction and leaves no event.
