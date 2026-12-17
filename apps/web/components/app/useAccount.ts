@@ -38,6 +38,8 @@ const HIDDEN_POLL_MS = 15_000;
 const OVER_POLL_MS = 30_000;
 /** Readings in a row without an answer before another RPC is looked for. */
 const UNHEARD_MAX = 2;
+/** The same ledger for this long: the node has stopped. */
+const STILL_SECS = 30;
 /** Wait for a node that is behind before it is asked again, and how often, after something was sent. */
 const BEHIND_MS = 1_000;
 const BEHIND_TRIES = 4;
@@ -114,12 +116,13 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
   const watch = useMemo(() => new Watch(sourceOf(network, deployment, challengeId), first.current), [network, deployment, challengeId]);
   const { now } = watch;
   // By a clock that nobody sets.
-  const heard = useRef(performance.now());
-  const quiet = useCallback(() => (performance.now() - heard.current) / 1_000, []);
+  const heard = useRef({ at: performance.now(), ledger: 0 });
+  const quiet = useCallback(() => (performance.now() - heard.current.at) / 1_000, []);
   const read = useCallback(
     async (whole: boolean) => {
       const next = await watch.read(whole);
-      heard.current = performance.now();
+      // A node whose ledger stands still says nothing new: the network closes one about every five seconds.
+      if (next && next.pulse.ledger !== heard.current.ledger) heard.current = { at: performance.now(), ledger: next.pulse.ledger };
       if (next) setReading(next);
       return !!next;
     },
@@ -160,6 +163,7 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
       try {
         await read(false);
         unheard.current = 0;
+        if (quiet() > STILL_SECS) reconnect();
         setLoadError(undefined);
       } catch (e) {
         // Asked again soon, whatever the pace.
@@ -174,7 +178,7 @@ export function useAccount(challengeId: bigint, start?: Start, watchHidden = fal
     void tick();
     const t = setInterval(tick, DUE_POLL_MS);
     return () => clearInterval(t);
-  }, [read, watchHidden, reconnect]);
+  }, [read, quiet, watchHidden, reconnect]);
 
   const scope = account === undefined ? undefined : `${contracts.venue.id}:${account}`;
   const delegate = live?.delegate?.key;

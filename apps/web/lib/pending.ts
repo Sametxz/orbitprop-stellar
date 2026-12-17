@@ -55,13 +55,14 @@ export const exitNames = (p: Pick<Pending, "stopLoss" | "takeProfit">): string =
  * there, waiting or open, and has no exits yet. `over` are those whose entry
  * has exits, is gone again, or never came.
  */
-export function sortPending(list: readonly Pending[], state: Pick<AccountState, "orders" | "positions" | "next_id">, now: number): { open: Array<Pending & { order: number }>; over: Pending[] } {
+export function sortPending(list: readonly Pending[], state: Pick<AccountState, "orders" | "positions" | "next_id" | "intents">, now: number): { open: Array<Pending & { order: number }>; over: Pending[] } {
   const open = [];
   const over = [];
   for (const p of list) {
     const order = p.order ?? findOrder(p.nextId, entryFrom(p), { state });
     if (order === undefined) {
-      if (now - p.at > FORGET_MS) over.push(p);
+      // In an account that is behind, it may still wait for its turn.
+      if (now - p.at > FORGET_MS && !state.intents.length) over.push(p);
       continue;
     }
     // Read before the entry was in it.

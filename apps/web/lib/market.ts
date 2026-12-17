@@ -58,7 +58,7 @@ export function spark(ticks: readonly Tick[], secs: number, n: number): Array<{ 
 }
 
 /** Seconds until an order sent now is in a ledger, at the least and when somebody signs it without haste: they close about every five. */
-const LANDS = { soon: 3, late: 12 };
+export const LANDS = { soon: 3, late: 12 };
 
 /**
  * Where a market order sent at `now` fills: at the first tick after its

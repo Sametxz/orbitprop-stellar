@@ -192,7 +192,7 @@ test("a row says why its last request was refused, until the next one", () => {
   assert.equal(refusalOf([cancel], { position: 5 }), undefined);
 });
 
-test("messages come one at a time: the newest request, then refusals and results in order, then what waits", () => {
+test("messages come one at a time: the newest request, then refusals and results, newest first, then what waits", () => {
   const flows = [
     flow({ id: 1, phase: "waiting" }),
     flow({ id: 2, phase: "filled" }),
@@ -201,14 +201,14 @@ test("messages come one at a time: the newest request, then refusals and results
     flow({ id: 5, phase: "waiting" }),
     flow({ id: 6, phase: "submitting" }),
   ];
-  assert.deepEqual(queueOf(flows).map((f) => f.id), [6, 3, 2, 4, 5, 1]);
+  assert.deepEqual(queueOf(flows).map((f) => f.id), [6, 3, 4, 2, 5, 1]);
   // A refusal is answered by asking for the same again, and by nothing else.
   const other = { ...buy, market: 1 };
-  assert.deepEqual(queueOf(asking(flows, other)).map((f) => f.id), [6, 3, 2, 4, 5, 1]);
-  assert.deepEqual(queueOf(asking(flows, { ...buy, notional: 7n })).map((f) => f.id), [6, 2, 4, 5, 1]);
+  assert.deepEqual(queueOf(asking(flows, other)).map((f) => f.id), [6, 3, 4, 2, 5, 1]);
+  assert.deepEqual(queueOf(asking(flows, { ...buy, notional: 7n })).map((f) => f.id), [6, 4, 2, 5, 1]);
   const close = (position: number) => ({ kind: "close", position }) as const;
   const refused = [flow({ id: 1, ask: close(3), phase: "rejected" }), flow({ id: 2, ask: { kind: "exits", position: 3 }, phase: "rejected" })];
-  assert.deepEqual(queueOf(asking(refused, close(4))).map((f) => f.id), [1, 2]);
+  assert.deepEqual(queueOf(asking(refused, close(4))).map((f) => f.id), [2, 1]);
   assert.deepEqual(queueOf(asking(refused, close(3))).map((f) => f.id), [2]);
   // One message for a cancel, not a second one for the order it ended.
   const pair = [flow({ id: 1, order: 5, phase: "done" }), flow({ id: 2, order: undefined, ask: { kind: "cancel", order: 5 }, phase: "done" })];

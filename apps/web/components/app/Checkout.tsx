@@ -59,7 +59,7 @@ export function Checkout(props: Props) {
 }
 
 function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean; setAgreed: (on: boolean) => void }) {
-  const { network, deployment, connection, ready, openWallet } = useSession();
+  const { network, deployment, connection, ready, openWallet, reconnect } = useSession();
   const asset = paymentAsset(deployment);
   const held = useHoldings();
   const h = held.value;
@@ -111,6 +111,17 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     return () => clearInterval(t);
   }, [lacking, reload]);
 
+  /** What became of a transaction. The page moves to another RPC if this one does not answer. */
+  const at = useRef(network);
+  at.current = network;
+  const outcomeOf = (hash: string, expiresAt: number) =>
+    settle(() =>
+      txStatus(at.current, hash, expiresAt).catch((e: unknown) => {
+        reconnect();
+        throw e;
+      }),
+    );
+
   // Signed before the page was reloaded or left: what became of it comes first, and nothing is sold meanwhile.
   const address = connection?.signer.address;
   const resumed = useRef(false);
@@ -120,7 +131,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     resumed.current = true;
     void run(async () => {
       setBusy(UNKNOWN);
-      const outcome = await settle(() => txStatus(network, kept.hash, kept.expiresAt));
+      const outcome = await outcomeOf(kept.hash, kept.expiresAt);
       if (outcome !== "SUCCESS") throw new Error("What you signed before this page was loaded did not go through, so nothing was bought. Try again.");
       if (kept.step === "join") setDone({ challenge: await opened(kept.hash), join: kept.hash, earlier: true });
       else if (kept.plan === plan.id) setSwapped(kept.hash);
@@ -204,7 +215,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
       if (!(e instanceof TxPendingError)) throw e;
       hash = e.hash;
       setBusy(UNKNOWN);
-      const outcome = await settle(() => txStatus(network, e.hash, e.expiresAt));
+      const outcome = await outcomeOf(e.hash, e.expiresAt);
       if (outcome !== "SUCCESS") throw new OrbitError("payment", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
     }
     setSwapped(hash);
@@ -230,7 +241,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     } catch (e) {
       if (!(e instanceof TxPendingError)) throw joinError(e, code, plan.fee);
       setBusy(UNKNOWN);
-      const outcome = await settle(() => txStatus(network, e.hash, e.expiresAt));
+      const outcome = await outcomeOf(e.hash, e.expiresAt);
       if (outcome !== "SUCCESS") throw new OrbitError("prop_challenge", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
       challenge = await opened(e.hash);
     }
@@ -239,7 +250,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
 
   /** The challenge that a purchase opened, as its own transaction says: a list read from a node that is behind would still end with an older one. */
   async function opened(hash: string): Promise<bigint> {
-    const id = await txResult(network, hash).catch(() => undefined);
+    const id = await txResult(at.current, hash).catch(() => undefined);
     if (typeof id !== "bigint") throw new Error("The purchase landed. Open your dashboard to find the challenge.");
     return id;
   }

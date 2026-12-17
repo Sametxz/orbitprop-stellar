@@ -7,6 +7,7 @@ import type { Sent } from "@/components/app/useFlows";
 import { bracketsOf } from "@/lib/exits";
 import { entryOf, isSending } from "@/lib/flow";
 import { assetLabel, clock } from "@/lib/format";
+import { LANDS } from "@/lib/market";
 
 type Position = AccountState["positions"][number];
 
@@ -23,6 +24,8 @@ export interface Acts {
   open: number;
   cancel: (o: OrderData) => Promise<Sent>;
   isEnding: (o: OrderData) => boolean;
+  /** Its price is being made: it fills at it, whatever is sent now. */
+  isSet: (o: OrderData) => boolean;
   /** Cancel every order that waits to open a position. */
   cancelAll: () => Promise<void>;
   entries: number;
@@ -30,7 +33,7 @@ export interface Acts {
   oneByOne?: string;
   /** Transactions that a "close all" or "cancel all" under way still has to send. */
   left: { closing: number; cancelling: number };
-  /** The account can hold one more order. A position's exits need one, also while the ones they replace still count. */
+  /** The account can hold one more order, and still one to close each open position. Exits need one, also while the ones they replace still count. */
   room: boolean;
   /** Give a position, or the entry that will open it, its stop loss and take profit; the ones before go. */
   setExits: (id: number, title: string, exits: Brackets) => Promise<Sent>;
@@ -55,6 +58,8 @@ export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; l
   const titleOf: Acts["titleOf"] = (p) => `${assetLabel(setup.info.markets[p.market]!.asset)} ${p.side === Side.Long ? "long" : "short"}`;
   const isClosing = (p: Position) => state.orders.some((o) => o.req.tag === "Close" && o.req.values[0] === p.id);
   const isEnding = (o: OrderData) => o.cancel_from !== U64_MAX;
+  // A cancel counts from the price after its ledger on.
+  const isSet = (o: OrderData) => (o.req.tag === "Open" || o.req.tag === "Close" || o.triggered) && a.now() + LANDS.soon >= Number(o.active_from);
 
   const close = (p: Position) =>
     a.send({ kind: "close", position: p.id }, `Close ${titleOf(p)}`, async () => {
@@ -113,11 +118,12 @@ export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; l
     open: open.length,
     cancel,
     isEnding,
+    isSet,
     cancelAll: () => each("cancelling", entries, cancel),
     entries: entries.length,
     oneByOne,
     left,
-    room: state.orders.length < MAX_ORDERS,
+    room: state.orders.length + open.length < MAX_ORDERS,
     setExits,
     removeExits,
   };

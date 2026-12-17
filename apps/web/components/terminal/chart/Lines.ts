@@ -87,6 +87,13 @@ export class Lines implements ISeriesPrimitive<Time> {
         backColor: () => l.color,
       })),
       {
+        coordinate: () => (this.last === undefined ? -1_000 : (this.yOf(this.last) ?? -1_000)),
+        visible: () => this.last !== undefined && this.seen(this.yOf(this.last)),
+        text: () => this.lastLabel,
+        textColor: () => this.inks.ground,
+        backColor: () => this.inks.label,
+      },
+      {
         coordinate: () => (this.last === undefined ? -1_000 : (this.yOf(this.last) ?? -1_000) + TAG),
         visible: () => this.next !== undefined && this.last !== undefined && this.seen(this.yOf(this.last)),
         text: () => this.wide(this.next ?? ""),

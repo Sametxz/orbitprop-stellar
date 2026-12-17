@@ -149,6 +149,8 @@ export function PriceChart(props: PriceChartProps) {
           ? api.addSeries(lc.CandlestickSeries, { upColor: inks.up, downColor: inks.down, wickUpColor: inks.up, wickDownColor: inks.down, borderVisible: false })
           : api.addSeries(lc.LineSeries, { color: inks.text, lineWidth: 2 });
       main.applyOptions({
+        // The library would write the last price on screen there, which is an old one in the past: Lines writes the newest.
+        lastValueVisible: false,
         priceLineStyle: lc.LineStyle.Dotted,
         priceLineColor: inks.label,
         autoscaleInfoProvider: (candles: () => AutoscaleInfo | null) => {
@@ -270,6 +272,9 @@ export function PriceChart(props: PriceChartProps) {
         c.main.update(bar(b));
         for (const t of tracks) if (t.values[i] !== undefined) t.series.update({ time: b.time as UTCTimestamp, value: t.values[i] });
       });
+      // In the past, a new candle makes the newest one farther away, and no event says so.
+      const time = c.api.timeScale();
+      view.current = { right: time.scrollPosition(), spacing: time.options().barSpacing };
     } else {
       // New candles move the chart at once, and that is no view anyone chose.
       const left = view.current;

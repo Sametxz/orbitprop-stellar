@@ -272,7 +272,7 @@ export const asking = (flows: readonly Flow[], ask: Ask): Flow[] =>
 
 /**
  * Requests in the order they are told: what was just asked for, then how
- * others ended, oldest first, then what still waits. An order cancelled here
+ * others ended, newest first, then what still waits. An order cancelled here
  * is left out, as the request that cancelled it says so, and so is a refusal
  * after which the same was asked for again: it would cover how that one stands.
  */
@@ -281,7 +281,7 @@ export function queueOf(flows: readonly Flow[]): Flow[] {
   return flows
     .filter((f) => !(f.phase === "done" && f.order !== undefined && cancelled.has(f.order)))
     .filter((f) => !f.answered)
-    .sort((x, y) => RANK[x.phase] - RANK[y.phase] || (isOver(x) ? x.id - y.id : y.id - x.id));
+    .sort((x, y) => RANK[x.phase] - RANK[y.phase] || y.id - x.id);
 }
 
 /** Whether the state has fills that `h`, read for it, does not: the node asked for the events is behind. */

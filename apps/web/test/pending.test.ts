@@ -8,7 +8,8 @@ const p = pendingOf(1_000, 5, ask, { stopLoss: 40n, takeProfit: 60n });
 const entry = (id: number) => ({ id, cancel_from: U64_MAX, req: { tag: "Open", values: [{ market: 0, side: Side.Long, notional: 1_000n }] } });
 const exits = (id: number, position: number) => ({ id, cancel_from: U64_MAX, req: { tag: "Brackets", values: [{ position, stop_loss: 40n, take_profit: null }] } });
 const held = (id: number) => ({ id, market: 0, side: Side.Long, notional: 1_000n });
-const state = (x: { orders?: object[]; positions?: object[]; next_id?: number } = {}) => ({ orders: [], positions: [], next_id: 6, ...x }) as unknown as AccountState;
+const state = (x: { orders?: object[]; positions?: object[]; next_id?: number; intents?: object[] } = {}) =>
+  ({ orders: [], positions: [], next_id: 6, intents: [], ...x }) as unknown as AccountState;
 const orders = (list: Pending[], s: AccountState, now = 2_000) => {
   const r = sortPending(list, s, now);
   return [r.open.map((x) => x.order), r.over.length];
@@ -25,6 +26,7 @@ test("an entry that is not there yet is waited for, and forgotten once it cannot
   assert.deepEqual(orders([{ ...p, order: 5 }], state({ next_id: 5 })), [[], 0], "the state is older than the order");
   assert.deepEqual(orders([p], state({ next_id: 5 })), [[], 0]);
   assert.deepEqual(orders([p], state({ next_id: 5 }), 11 * 60_000), [[], 1]);
+  assert.deepEqual(orders([p], state({ next_id: 5, intents: [{}] }), 11 * 60_000), [[], 0], "the account is behind, and it may still wait for its turn");
   // An order from before is not the one that was asked for.
   assert.deepEqual(orders([p], state({ positions: [held(4)], next_id: 5 })), [[], 0]);
 });

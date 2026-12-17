@@ -96,7 +96,8 @@ export function useOrder(t: Base, acts: Acts): Order {
   const waiting = state.orders.filter((o) => entryOf(o.req)).length;
   const full = state.positions.length + waiting >= info.limits.max_positions;
   const exits = (c.stopLoss ?? c.takeProfit) !== undefined;
-  const crowded = !full && state.orders.length + (exits ? 2 : 1) > MAX_ORDERS;
+  // One place is kept for the close of each open position; the entry's own will be its close's.
+  const crowded = !full && state.orders.length + (exits ? 2 : 1) + acts.open > MAX_ORDERS;
   const tight = !c.problems.size && c.notional !== undefined && c.notional > most;
   const sized = c.notional !== undefined && !c.problems.size;
   const starves = sized && kind !== "limit" && c.margin + c.fee > free - aside;

@@ -60,8 +60,8 @@ export function useFlows(o: {
   const ids = useRef(1);
   /** The request being signed and sent: one at a time. */
   const under = useRef<number | undefined>(undefined);
-  const now = useRef({ state, refresh });
-  now.current = { state, refresh };
+  const now = useRef({ state, refresh, network });
+  now.current = { state, refresh, network };
 
   const patch = useCallback((id: number, p: Partial<Flow>) => setList((l) => l.map((f) => (f.id === id ? { ...f, ...p, since: p.phase && p.phase !== f.phase ? Date.now() : f.since } : f))), []);
   const asked = useCallback(() => under.current !== undefined && patch(under.current, { asked: true, hash: undefined }), [patch]);
@@ -83,9 +83,10 @@ export function useFlows(o: {
         if (e instanceof TxPendingError) {
           patch(id, { phase: "unknown", hash: e.hash });
           sent = "unknown";
-          void settle(() => txStatus(network, e.hash, e.expiresAt)).then((s) => {
+          // The page may have moved to another RPC since.
+          void settle(() => txStatus(now.current.network, e.hash, e.expiresAt)).then((s) => {
             if (s === "SUCCESS") patch(id, waits ? { phase: "waiting" } : { phase: "done", text: "It landed after all." });
-            else patch(id, { phase: "rejected", text: s === "EXPIRED" ? "It never landed and has expired. Nothing changed." : "It failed on the network, and nothing changed." });
+            else patch(id, { phase: "rejected", hash: s === "EXPIRED" ? undefined : e.hash, text: s === "EXPIRED" ? "It never landed and has expired. Nothing changed." : "It failed on the network, and nothing changed." });
             void now.current.refresh().catch(() => undefined);
           });
         } else {
@@ -98,7 +99,7 @@ export function useFlows(o: {
       setSettling(false);
       return sent;
     },
-    [network, patch],
+    [patch],
   );
 
   // A stage's requests mean nothing on the next stage's account.
