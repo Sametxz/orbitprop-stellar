@@ -4,7 +4,7 @@
 // from config/products.toml, fund the payout vault, then join one product and
 // run a smoke trade.
 //
-//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--prebuilt] [--program-only] [--no-retire] | --retire | --fund <n>
+//   node scripts/deploy.mjs [local|testnet] [--wasm-from-ci <run id>] [--prebuilt] [--program-only | --replace] [--no-retire] | --retire | --fund <n>
 //
 // Fees and payouts are in the network's `payment` asset (config/networks.json):
 // Circle's test USDC on testnet. `local` has none, so the script issues a
@@ -22,7 +22,8 @@
 // free funds of every program before (safe to repeat). --no-retire leaves
 // those on sale, so that clients can be switched over first; run --retire
 // afterwards. On `local`, where a restart forgets every contract, nothing is
-// replaced unless --program-only is given.
+// replaced unless --program-only or --replace is given. CI deploys twice, with
+// --replace, so that what testnet gets has been done once before.
 //
 // --program-only replaces only prop-challenge: the demo oracle and the venue
 // stay, and so does the Reflector adapter unless the products need assets it
@@ -64,6 +65,7 @@ const fundFlag = args.indexOf("--fund");
 const FUND = fundFlag >= 0 ? Number(args[fundFlag + 1]) : undefined;
 if (fundFlag >= 0 && !(Number.isInteger(FUND) && FUND >= 1 && FUND <= 100)) throw new Error("--fund needs a number of accounts, 1 to 100");
 const PROGRAM_ONLY = args.includes("--program-only");
+const REPLACE = args.includes("--replace");
 const NO_RETIRE = args.includes("--no-retire");
 const RETIRE = args.includes("--retire");
 // Use the release WASMs already built in target/ (CI builds them in another job).
@@ -81,6 +83,7 @@ if (network.reflector === "demo_oracle" && NETWORK !== "local") throw new Error(
 const configDir = join(root, ".orbit");
 /** What is recorded about this network's contracts. */
 const RECORD = join(root, "deployments", `${NETWORK}.json`);
+if (REPLACE && !existsSync(RECORD)) throw new Error(`--replace: deployments/${NETWORK}.json names no deployment to take the place of`);
 let wasmDir = join(root, "target", "wasm32v1-none", "release");
 /** The CI run the WASMs come from, recorded in the deployment. */
 let build;
@@ -538,6 +541,11 @@ async function retireOne(pay, program, oldProgram, deployer) {
   for (const [id, p] of products.entries()) {
     if (p.active) invoke(oldProgram, "set_active", { id, active: false });
   }
+  // Read again: whatever is left on sale here goes on for good, unnoticed.
+  for (let i = 0; invoke(oldProgram, "products", {}, { send: "no" }).some((p) => p.active); i++) {
+    if (i >= 5) throw new Error(`${oldProgram} still has products on sale`);
+    await sleep(2_000);
+  }
   const vault = () => invoke(oldProgram, "vault", {}, { send: "no" });
   const oldToken = invoke(oldProgram, "token", {}, { send: "no" });
   const native = stellar(["contract", "id", "asset", "--asset", "native"], { quiet: true });
@@ -764,7 +772,7 @@ async function main() {
 
   // What this takes the place of. The contracts there go on by themselves; a
   // restarted local network has forgotten them.
-  const before = NETWORK !== "local" && existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, "utf8")) : undefined;
+  const before = (NETWORK !== "local" || REPLACE) && existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, "utf8")) : undefined;
   const c = before?.contracts;
   const archives = archivesOf(c?.reflector_adapter);
   const deployment = {

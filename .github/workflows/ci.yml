@@ -198,10 +198,24 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: build
         run: pnpm turbo run build --filter=@orbitprop/sdk... --filter=@orbitprop/keeper --filter=@orbitprop/mcp --filter=@orbitprop/web
-      - name: deploy to the local network
-        run: node scripts/deploy.mjs local --prebuilt
+      # Twice, because a new deployment on testnet takes the place of one that
+      # is in use. The runs below trade on the second while the first is still
+      # on sale, and then the first is retired.
+      - name: deploy to the local network, and again in its place
+        run: |
+          set -euo pipefail
+          node scripts/deploy.mjs local --prebuilt
+          node scripts/deploy.mjs local --prebuilt --replace --no-retire
       - name: e2e
         run: pnpm e2e
+      - name: retire the deployment that was replaced
+        run: |
+          set -euo pipefail
+          node scripts/deploy.mjs local --retire | tee retired.txt
+          grep -q "moved 1,000,0" retired.txt
+          # Safe to repeat: the second time there is nothing left to move.
+          node scripts/deploy.mjs local --retire | tee retired.txt
+          if grep -q "moved" retired.txt; then echo "::error::--retire moved funds twice"; exit 1; fi
       - name: network logs on failure
         if: failure()
         run: docker logs $(docker ps -aq | head -1) 2>&1 | tail -100
