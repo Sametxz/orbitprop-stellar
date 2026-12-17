@@ -92,7 +92,7 @@ export function createServer(tools: OrbitTools): McpServer {
     {
       title: "Verify an account",
       description:
-        "Replay the account from public events and oracle prices: every fill, its balance, and its loss limits at every tick, so whether it ended when it should and not before. Independent of the app and the keeper.",
+        "Work the account out again from public events and oracle prices: every request, order and fill, and, if it was opened within the last week or so, its balance, margin and loss limits at every tick, so whether it ended when it should and not before. Independent of the app and the keeper.",
       inputSchema: { account },
       annotations: READ,
     },

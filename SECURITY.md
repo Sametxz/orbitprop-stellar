@@ -107,7 +107,10 @@ same one. Two independent things prevent it:
   reaches becomes a market order, and the price after that one fills it. The
   margin an entry may use is counted at the prices before its own, and a
   limit keeps its margin from later ones whether it is reached or not, so
-  that margin does not do the picking either.
+  that margin does not do the picking either. One exit is left at the price
+  that caused it: an account that breaks a loss limit is closed there. A
+  challenge whose account ended like that is paid nothing, and no later
+  program on the venue may pay or rank by what such an account has left.
 - The archive copies the feed in order and only what the feed has published.
   A tick the feed never had is a gap for everyone. A feed that does not
   answer, or no longer looks like the one the archive began with, makes no
@@ -165,7 +168,7 @@ the attempts on testnet as failed transactions; `/verify` lists them.
 | Take more than the cap with a price series that is known in full | The cap holds | `a_known_series_cannot_take_more_than_the_cap` in `contracts/prop-challenge/src/test.rs` |
 | Sit at a target and move on long after the account's time is up | The next phase is closed from that second on | `a_passed_phase_nobody_moves_on_from_expires`, same file |
 | Trade on, or profit from, an account the challenge has left, or one opened in somebody's name | It does not count | `a_passed_account_no_longer_counts`, `accounts_opened_by_others_never_count`, same file |
-| Hide a fill, report one a unit off, a tick late or after the account's end, fill a stop at the price that reached it, or give a false reason for a cancel | The verifier notices | `packages/sdk/test/audit.test.ts` |
+| Leave out any event of an account, or change any figure the venue writes or stores by the least amount; backdate an order, answer requests out of turn or against the rules, fill a stop at the price that reached it, let an order outlive its cancel | The verifier notices | `packages/sdk/test/audit.test.ts` |
 | An RPC that has more signed than the call | Nothing is signed | `packages/sdk/test/covers.test.ts` |
 
 ## Known limits
@@ -180,6 +183,12 @@ the attempts on testnet as failed transactions; `/verify` lists them.
   break a loss limit in between, which ends the challenge.
 - **Orders of a revoked delegate** stay in force, and so do up to four
   requests still waiting in the queue, until the owner cancels them.
+- **Both sides of one market.** Whoever holds both and closes the winning
+  half has a higher balance while the other half still loses. That can lock
+  the max-loss floor, and with it open the way to a payout, before there is a
+  profit of that size. Closing the losing half just before midnight (UTC)
+  gives the next day a lower start, and so a lower daily limit. The payout
+  cap bounds what either is worth.
 - **After a day without prices** a position can be closed at its last price.
   A trader who knows from elsewhere that the market has fallen avoids that
   loss. The payout cap bounds what it is worth.
@@ -237,23 +246,28 @@ their products are off and their free funds are 0:
 
 ## Verification and its limits
 
-- `/verify` and `verifyAccount` replay every fill against the oracle and
-  the engine's fill rules, check that no order that is waiting or was
-  cancelled should have filled, and reconcile the balance.
-- They replay the loss limits tick by tick: an account must have ended at
-  the first limit it broke, or when its time ran out, at the equity it had
-  then; not earlier, not later, and it must not have gone on after it.
+- The venue writes down every request it takes from a trader, or that has to
+  wait, with its ledger time. `/verify` and `verifyAccount` work the account
+  out again from those and the oracle's prices: whether each request had to
+  be taken or refused, and why; when, in which turn and at which price each
+  order filled, waited or was cancelled; whether an entry had its margin;
+  fees, profits, the balance and the loss limits at every tick; and that the
+  account ended at the first limit it broke, or when its time ran out, not
+  earlier and not later. What the venue wrote and stores must be what comes
+  of that.
 - These rules are written a second time for the verifier, in TypeScript, so
-  a mistake in one shows against the other. CI compares both on 40 random
+  a mistake in one shows against the other. CI compares both on 80 random
   accounts that the engine itself played
-  (`crates/orbit-core/examples/accounts.rs`); when the rules last changed,
-  on 17 Dec 2026, both agreed on 20,000.
-- They do not re-check margin: of an entry the venue cancelled for want of
-  margin they check only that it would have filled there. Nor can they tell
-  whether a trader asked for a cancel: the venue writes no event for that, but
-  the signed transaction is on chain.
-- They can only read events the RPC still keeps (about 7 days on testnet);
-  older accounts are reported as not fully verified rather than as clean.
+  (`crates/orbit-core/examples/accounts.rs`). When the rules last changed, on
+  17 Dec 2026, both agreed on 200,000 accounts. Of 88,931 false records made
+  by 35 engines that each break one rule, none passed as long as every event
+  of the account was there.
+- They take the venue's word for what a trader asked for. The proof of that is
+  the transaction the trader signed, which is on chain too. A request that is
+  refused at once is a failed transaction and leaves no event.
+- They can only read events the RPC still keeps (about 7 days on testnet). Of
+  an older account they check what is left, without its balance, margin and
+  loss limits, and report it as not fully verified rather than as clean.
 - The contracts' WASM hashes on chain are compared with those recorded at
   deployment; the README says how CI builds and records them. With the pinned
   toolchain a build repeats: on 17 Dec 2026 a Windows computer and CI's Linux

@@ -346,16 +346,16 @@ function CheckAccount({ network, deployment }: { network: Network; deployment: D
       <details className="after">
         <summary>What this checks, and what it does not</summary>
         <p>
-          Each fill matches its order’s market, side and size. Market orders and closes fill at the first published price that counts for them, stops
-          and stop losses at the one after the price that reached them, limits and take profits at their own price once a published one reaches it.
-          Nothing filled later than that or after a cancel, and no waiting order was skipped. Fees match the plan, a close realizes exactly the profit
-          from its entry, and the balance on chain equals the start plus profits minus fees.
+          The venue writes down every request a trader made, and when. From those and the published prices this page works out what had to happen.
+          Market orders and closes fill at the first price that counts for them, stops and stop losses at the one after the price that reached them,
+          limits and take profits at their own price once a published one reaches it. Fees, profits, cancels and refused requests have to match, too.
         </p>
         <p>
-          If the account was opened within the last week, its equity is worked out again at every price and held against both loss limits: it has to end
-          at the first price that breaks one, with the equity the contract says, and not before. One that nobody used has to end on time, too.
+          If the account was opened within the last week, all of it has to come out the same: the balance, the margin of every order, and the equity at
+          every price, held against both loss limits. It has to end at the first price that breaks one, or once nobody has used it for too long, and
+          not before.
         </p>
-        <p>It does not check margin again. Checks it could not make are listed.</p>
+        <p>Public nodes keep events for about a week. Of an older account it checks what is left. Checks it could not make are listed.</p>
       </details>
     </>
   );

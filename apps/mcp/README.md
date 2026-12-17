@@ -8,7 +8,7 @@ challenge account as its delegate.
 | `list_products` | Products: fee, size, targets, loss floors, markets, price source | no |
 | `get_account` | Status, the challenge it belongs to and whether it still counts for it (each phase has its own account), equity, balance, halt floor, positions, orders, freshness, delegate, and when the account ends if nobody trades it | no |
 | `get_prices` | Latest final oracle price of each market | no |
-| `verify_account` | Replays the account's fills and loss limits against the oracle and the rules | no |
+| `verify_account` | Works the account out again from its requests and the oracle's prices, by the rules: orders, fills, balance, margin, loss limits | no |
 | `verify_deployment` | Contract WASM hashes and how the contracts point at each other | no |
 | `place_order` | Market, limit or stop entry, optional stop loss / take profit | delegate |
 | `set_brackets`, `close_position`, `cancel_order` | Manage positions and orders | delegate |

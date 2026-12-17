@@ -34,9 +34,9 @@ export function questions(links: { venue?: string; prices?: string; code: string
         <>
           An account’s orders are in the {to(links.venue, "trading venue")} and its prices in the {to(links.prices, "price adapter")}. Both are
           public. <a href="/verify">The verify page</a> replays an account from them in your browser, and an agent can do the same with{" "}
-          <code>verify_account</code>. It reads about the last week, which is how long public nodes keep events. It checks every fill, and if the
-          account was opened within that week also its balance and both loss limits at every price, so whether it ended when it should and not
-          before. It does not re-check margin; the venue contract enforces that.
+          <code>verify_account</code>. It reads about the last week, which is how long public nodes keep events. It checks every order and
+          fill, and if the account was opened within that week also its balance, its margin and both loss limits at every price, so whether it ended
+          when it should and not before.
         </>
       ),
     },

@@ -116,7 +116,7 @@ export default async function HowItWorksPage() {
           <p>
             An agent can trade an account through our MCP server with its own key. You give that key access on your account’s page, until a date
             you set. It can place and cancel orders, so it can also lose the challenge. It cannot claim, move funds or extend its own access. It can
-            replay any account’s recent fills with <code>verify_account</code>.
+            check any account with <code>verify_account</code>.
           </p>
         </Part>
         <div className="row after">
