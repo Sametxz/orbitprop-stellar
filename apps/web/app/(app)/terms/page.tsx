@@ -12,7 +12,7 @@ export default async function TermsPage() {
   return (
     <>
       <Head title="Terms." slim>
-        <p className="soft">Last changed 16 December 2026</p>
+        <p className="soft">Last changed 17 December 2026</p>
       </Head>
       <Doc tone="light">
         <Part title="What this is">
@@ -34,6 +34,13 @@ export default async function TermsPage() {
             stands.
           </p>
           <p>The fee is not refunded, whatever the result of the challenge.</p>
+          <p>
+            A challenge also ends when its account goes unused for the time its plan sets. The <Link href="/rules">rules</Link> say how long that is.
+          </p>
+          <p>
+            If newer contracts replace these, a challenge on the old ones keeps its rules and its reserve on chain, but you can no longer trade it
+            from this site.
+          </p>
         </Part>
         <Part title="Your wallet">
           <p>

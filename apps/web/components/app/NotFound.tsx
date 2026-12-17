@@ -3,7 +3,10 @@ import { Head } from "./ui";
 export function NotFound() {
   return (
     <Head title="Nothing here.">
-      <p className="lead">This address has no page. The challenge, plan or trader in it may not exist on this network.</p>
+      <p className="lead">
+        This address has no page. The challenge, plan or trader in it may not exist on this network, or the challenge is on contracts that newer ones
+        have replaced.
+      </p>
       <div className="row cta">
         <a className="btn" href="/">
           Go to the start page
