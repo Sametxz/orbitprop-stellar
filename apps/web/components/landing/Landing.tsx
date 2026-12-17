@@ -188,9 +188,9 @@ function Sealed() {
     ["Your rules", "Targets, loss limits and leverage are part of the plan you buy, and the contract has no way to edit a plan. Nobody can, including us."],
     [
       "Your prices",
-      "Reflector, a public oracle, publishes a price every five minutes: the average of the trades in them. Your order fills at the first one that begins after it, so nobody can know it in advance. Sprint uses a demo replay that is public in advance, so its maximum reward is below its fee.",
+      "Reflector, a public oracle, publishes a price every five minutes: the average of the trades in them. Your order fills at the first one that begins after it, so nobody can know it in advance. Sprint, the demo, runs on made-up prices that are public in advance, so its maximum reward is below its fee.",
     ],
-    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can replay an account of the last week and compare."],
+    ["Your verdict", "The contract computes passed or failed from your orders and the price series. Anyone can work it out again and compare, for as long as public nodes keep an account’s events: about a week."],
     ["Your reward", "The most you can earn moves into a reserve in the same transaction that sells you the challenge. The admin cannot withdraw it. Your claim pays it out, or it returns to the vault if the challenge ends."],
   ];
   return (
@@ -373,7 +373,7 @@ function Rules({ sizes, first }: { sizes: Plan[]; first?: Plan }) {
 
 function Compare() {
   const rows: [question: string, theirs: string, why: string, ours: string, because: ReactNode][] = [
-    ["Can the rules change after I pay?", "Often.", "Rules live on the firm’s server.", "No.", "Nobody can change a plan, only take it off sale."],
+    ["Can the rules change after I pay?", "They can.", "Rules live on the firm’s server.", "No.", "Nobody can change a plan, only take it off sale."],
     ["Who decides if I passed?", "The firm.", "Usually on its own system.", "The contract.", "From your orders and public prices."],
     ["Is my reward set aside?", "Rarely published.", "A few show a reserve wallet.", "Yes.", "The full maximum, at purchase."],
     [
@@ -385,7 +385,7 @@ function Compare() {
         The contract decides, and your own <code>claim()</code> pays it.
       </Fragment>,
     ],
-    ["Can I check all this?", "Partly.", "Usually payouts, not the evaluation.", "Yes.", "Orders, prices and results are on chain."],
+    ["Can I check all this?", "Partly.", "Usually payouts, not the evaluation.", "Yes.", "Orders, prices and results are on chain; the full check reaches back about a week."],
     ["Is it real money today?", "In part.", "Fees and payouts are real; trading is often simulated.", "No.", "Testnet only. Test assets have no value."],
   ];
   return (

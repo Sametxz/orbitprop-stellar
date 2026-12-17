@@ -17,7 +17,7 @@ type Props = { params: Promise<{ address: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { address } = await params;
   if (!isAccountAddress(address)) return { title: "Trader not found" };
-  return { title: `Trader ${short(address)}`, description: `The challenges of ${short(address)}, read from the contract.` };
+  return { title: `Trader ${short(address)}`, description: `The challenges of ${short(address)}, read from the contract.`, robots: { index: false } };
 }
 
 /** A trader's public record. Everything on it is public on the ledger. */
@@ -67,7 +67,7 @@ export default async function TraderPage({ params }: Props) {
                       </span>
                     </p>
                   </div>
-                  <div className="equity">
+                  <div className="sum">
                     <span className="soft small">{over ? "Last balance" : "Equity"}</span>
                     <b>{tokens(over ? s.balance : s.equity)}</b>
                   </div>

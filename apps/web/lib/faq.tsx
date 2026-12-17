@@ -25,7 +25,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     {
       top: true,
       q: "Where do prices come from?",
-      a: "Reflector, a public oracle on Stellar, every five minutes. Sprint uses a demo replay instead, one price every 10 seconds. That replay is public in advance, so Sprint’s maximum reward is below its fee.",
+      a: "Reflector, a public oracle on Stellar, every five minutes. Sprint, the demo, uses made-up prices instead, one every 10 seconds. They are public in advance, so Sprint’s maximum reward is below its fee.",
     },
     {
       top: true,
@@ -93,7 +93,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     },
     {
       q: "What does it cost besides the fee?",
-      a: "Stellar’s network fees, paid in XLM. Buying a challenge costs about 2 test XLM because it opens an account on chain; an order costs a fraction of that. Each fill also costs 0.045% of its size, taken from the simulated balance.",
+      a: "Stellar’s network fees, paid in XLM. Buying a challenge costs about 3 test XLM because it opens an account on chain, moving to the next phase about 2, and an order about a third of one. Each fill also costs 0.045% of its size, taken from the simulated balance.",
     },
     {
       q: "Is there a time limit?",

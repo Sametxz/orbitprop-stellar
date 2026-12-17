@@ -88,7 +88,7 @@ function AgentForm({ a, onClose, prepare }: { a: Account; onClose: () => void; p
 
   const shown = secret && (
     <div className="secret">
-      <p className="small soft">Its secret key, shown only now and stored nowhere. Give it to the agent’s MCP server as ORBIT_AGENT_SECRET.</p>
+      <p className="small soft">Its secret key, shown only now and stored nowhere. Save it to a file of its own and start the agent’s MCP server with ORBIT_AGENT_SECRET_FILE set to that file’s path.</p>
       <code className="wrap-any">{secret}</code>
       <button type="button" className="link" onClick={() => void navigator.clipboard.writeText(secret).then(() => setCopied(true), () => undefined)}>
         {copied ? "Copied" : "Copy it"}

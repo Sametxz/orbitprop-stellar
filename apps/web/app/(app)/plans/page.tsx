@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Head, Section } from "@/components/app/ui";
-import { assetName, claimGap, leverageGroups, onSale, percent } from "@/lib/catalog";
+import { assetName, claimGap, fillRange, leverageGroups, onSale, percent } from "@/lib/catalog";
 import { readBooks, readPlans, readXlmPrices } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
 import { duration, tokens } from "@/lib/format";
@@ -87,10 +87,10 @@ export default async function PlansPage() {
           <div className="aside-plan">
             <h3 className="t3">Sprint, a demo</h3>
             <p>
-              The same path on a {tokens(sprint.product.limits.start)} simulated account and replayed prices, one every 10 seconds: phase 1 at{" "}
+              The same path on a {tokens(sprint.product.limits.start)} simulated account and made-up prices, one every 10 seconds: phase 1 at{" "}
               +{percent(sprint.product.rules.p1_bps)}, phase 2 on a new account at +{percent(sprint.product.rules.p2_bps)}, then a funded one. It can take
-              minutes, so you can see a challenge from purchase to payout. Fee {tokens(sprint.product.fee)}, maximum reward {tokens(sprint.cap)} {asset}: less than the fee, because its
-              prices are public.
+              minutes, so you can see a challenge from purchase to payout. Fee {tokens(sprint.product.fee)}, maximum reward {tokens(sprint.cap)} {asset}: less than the fee, because
+              anyone can know its prices in advance.
             </p>
             {onSale(sprint, books.vault) && (
               <Link className="btn ink" href={`/checkout/${sprint.slug}`}>
@@ -131,7 +131,15 @@ export default async function PlansPage() {
             <div>
               <dt>Payouts</dt>
               <dd>
-                From a funded account that is up {percent(rules.limits.trail_bps)}, at least {claimGap(rules)} apart.
+                From a funded account that is up {percent(rules.limits.trail_bps)}. The first one {claimGap(rules)} after funding at the earliest, the
+                next ones at least as far apart.
+              </dd>
+            </div>
+            <div>
+              <dt>Orders</dt>
+              <dd>
+                You know the fill {fillRange(rules)} after you order: it is at a price that begins after your order, so nobody can have seen it. Each
+                fill costs {rules.limits.fee_ppm / 10_000}% of its size, taken from the simulated balance.
               </dd>
             </div>
             <div>

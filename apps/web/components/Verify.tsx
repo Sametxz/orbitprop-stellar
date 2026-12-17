@@ -39,7 +39,7 @@ const ROLES: Record<string, { name: string; role: string }> = {
   },
   demo_oracle: {
     name: "Demo prices",
-    role: "The replay behind Sprint: a made-up series loaded once, then sealed. Sealed means no admin is left; the checks below read that.",
+    role: "The prices behind Sprint: a made-up series loaded once, then sealed. Sealed means no admin is left; the checks below read that.",
   },
   reflector_adapter: {
     name: "Price adapter",

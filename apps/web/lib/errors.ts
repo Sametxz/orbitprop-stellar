@@ -15,7 +15,7 @@ const TEXT: Record<string, string> = {
   "venue:Expired": "This account has ended: too long without an order. It takes no more.",
   "venue:InvalidAmount": "The size is not one the venue accepts.",
   "venue:TooManyOrders": "The account already has 12 orders, the most it can hold.",
-  "venue:SlotsFull": "The account already holds as many positions as its plan allows.",
+  "venue:SlotsFull": "No position is free: open ones and waiting entries each take one, up to the number your plan allows.",
   "venue:ClosePending": "That position is already closing.",
   "venue:CancelPending": "That order is already being cancelled.",
   "venue:OrderNotFound": "That order no longer exists: it filled or was cancelled.",

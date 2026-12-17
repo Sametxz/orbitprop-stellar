@@ -115,7 +115,7 @@ export function Dashboard() {
           {rows?.length === 0 && (
             <div className="empty">
               <h2>{before.length > 0 ? "No challenge on the current contracts." : "No challenge yet."}</h2>
-              <p className="lead">Pick a size, or try Sprint: a demo on replayed prices that takes minutes instead of weeks.</p>
+              <p className="lead">Pick a size, or try Sprint: a demo on made-up prices that takes minutes instead of weeks.</p>
               <div className="row">
                 <Link className="btn" href="/plans">
                   See the plans

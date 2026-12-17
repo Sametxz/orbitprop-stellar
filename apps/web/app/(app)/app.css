@@ -539,6 +539,10 @@ dialog .wallets li {
   grid-template-columns: repeat(5, minmax(0, auto));
   justify-content: space-between;
 }
+.challenges .sum {
+  display: flex;
+  flex-direction: column;
+}
 .challenges .go {
   display: flex;
   flex-direction: column;

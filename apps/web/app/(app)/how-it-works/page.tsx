@@ -78,7 +78,9 @@ export default async function HowItWorksPage() {
         <Part title="What you still trust">
           <ul>
             <li>
-              <b>Reflector’s prices.</b> We cannot change them, and nothing checks them against a second source.
+              <b>Reflector’s prices.</b> We cannot change them, and the contracts use no second source. Our keeper and the{" "}
+              <Link href="/verify">verify page</Link> hold them next to Chainlink’s, except SOL’s, which Chainlink does not have on testnet; a wrong price
+              would show there, but it would still count.
             </li>
             <li>
               <b>The code.</b> It is tested but has not been audited by an outside firm. Its hashes are on the <Link href="/verify">verify page</Link>.

@@ -4,11 +4,13 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { SiteNav } from "@/components/SiteNav";
 import { liveConfig } from "@/lib/config";
 import { fonts } from "@/lib/fonts";
+import { SITE } from "@/lib/origin";
 import { contractList } from "@/lib/site";
 import "../base.css";
 import "./app.css";
 
 export const metadata: Metadata = {
+  ...SITE,
   title: { default: "OrbitProp", template: "%s | OrbitProp" },
   description: "Crypto prop-trading challenges run by contracts on Stellar testnet. Simulated trading; test assets have no value.",
 };

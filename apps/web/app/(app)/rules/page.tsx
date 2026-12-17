@@ -134,7 +134,7 @@ export default async function RulesPage() {
         </Part>
         <Part title="Sprint">
           <p>
-            Sprint is a demo on replayed prices, one every 10 seconds, with small targets so that a whole challenge takes minutes. Its prices are
+            Sprint is a demo on made-up prices, one every 10 seconds, with small targets so that a whole challenge takes minutes. Those prices are
             public in advance, so its maximum reward is below its fee.
           </p>
         </Part>

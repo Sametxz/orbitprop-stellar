@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Checkout } from "@/components/app/Checkout";
-import { Head, Section } from "@/components/app/ui";
-import { assetName, claimGap, leverageGroups, onSale, percent } from "@/lib/catalog";
+import { Head } from "@/components/app/ui";
+import { assetName, claimGap, fillRange, leverageGroups, onSale, percent } from "@/lib/catalog";
 import { readBooks, readPlans } from "@/lib/chain";
 import { liveConfig } from "@/lib/config";
-import { tokens } from "@/lib/format";
+import { duration, tokens } from "@/lib/format";
 
 type Props = { params: Promise<{ plan: string }> };
 
@@ -37,14 +37,17 @@ export default async function CheckoutPage(props: Props) {
     ["Max loss, at the start", share(limits.trail_bps), percent(limits.trail_bps)],
     ["Your share of profit", percent(rules.split_bps)],
     ["Maximum reward, in total", tokens(plan.cap)],
-    ["First payout", `account up ${percent(limits.trail_bps)}`],
+    ["First payout", `once the funded account is up ${percent(limits.trail_bps)}, ${claimGap(plan.product)} after funding at the earliest`],
     ["Between payouts", `at least ${claimGap(plan.product)}`],
     ["Leverage", leverageGroups(plan.product).join("; ")],
+    ["An order fills", plan.demo ? "within about 20 seconds" : `${fillRange(plan.product)} after you send it`],
+    ["Cost of each fill", `${limits.fee_ppm / 10_000}% of its size, from the simulated balance`],
+    ["Ends if unused for", duration(limits.idle_secs)],
   ];
   return (
     <>
       <Head title={`Start the ${plan.name} challenge.`} slim>
-        {plan.demo && <p className="lead">Sprint is a demo: its prices are a public replay, one every 10 seconds.</p>}
+        {plan.demo && <p className="lead">Sprint is a demo. Its prices are made up and public in advance, one every 10 seconds.</p>}
       </Head>
       <section className="block on-light checkout">
         <div className="wrap grid">
@@ -70,7 +73,7 @@ export default async function CheckoutPage(props: Props) {
               </tbody>
             </table>
             <p className="small soft">
-              Amounts are in {asset}. These terms are stored in the contract, which no longer lets anyone change them once the plan is sold.{" "}
+              Amounts are in {asset}. These terms are stored in the contract, and nobody can change them: a plan can only be taken off sale.{" "}
               <Link href="/rules">All rules</Link>
             </p>
           </aside>

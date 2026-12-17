@@ -64,7 +64,7 @@ test("what did not go as asked says why, and the rest is left out", () => {
       "Sell BTC, 500 USD, limit at 110.00 was cancelled",
       "No BTC price was published for 19:45:00 UTC",
       "Buy BTC, 1,000 USD: sent while the account was behind, and counts as of then",
-      "! Buy BTC, 1,000 USD: refused when its turn came. The account already holds as many positions as its plan allows.",
+      "! Buy BTC, 1,000 USD: refused when its turn came. No position is free: open ones and waiting entries each take one, up to the number your plan allows.",
       "The key GABC…WXYZ may trade this account until ledger 1,234,567",
       "The other key may trade this account no more",
       "! Equity of 9,499 was below the day’s loss limit: the account was halted",

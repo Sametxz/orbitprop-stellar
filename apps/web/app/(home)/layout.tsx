@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { fonts } from "@/lib/fonts";
+import { SITE } from "@/lib/origin";
 import "../base.css";
 import "./landing.css";
 
 export const metadata: Metadata = {
+  ...SITE,
   title: "OrbitProp: a prop firm that can’t change its mind",
   description: "Crypto prop-trading challenges run by contracts on Stellar testnet. Simulated trading; test assets have no value.",
 };

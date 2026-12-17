@@ -17,7 +17,7 @@ async function challengeOf({ params }: Props) {
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const found = await challengeOf(props);
-  return { title: found ? `${displayName(found.product.name)} challenge #${found.challenge.id}` : "Challenge not found" };
+  return { title: found ? `${displayName(found.product.name)} challenge #${found.challenge.id}` : "Challenge not found", robots: { index: false } };
 }
 
 export default async function AccountPage(props: Props) {

@@ -8,7 +8,7 @@ export interface Plan {
   /** In URLs: /checkout/25k. */
   slug: string;
   name: string;
-  /** Priced by the sealed demo replay, not by market prices. */
+  /** Priced by the sealed demo oracle's made-up series, not by market prices. */
   demo: boolean;
   active: boolean;
   sold: number;
