@@ -925,6 +925,200 @@ details p + p {
 .attempts {
   margin-top: 32px;
 }
+/* The live dashboard on /transparency: its section bar, charts and feed. */
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--up);
+}
+.live::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--up);
+  animation: live 2s ease-in-out infinite;
+}
+@keyframes live {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live::before {
+    animation: none;
+  }
+}
+.tnav {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--ink);
+  border-block: 1px solid var(--line-d);
+}
+.tnav .wrap {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tnav a {
+  flex: none;
+  padding: 14px 12px;
+  min-height: 44px;
+  color: var(--text-2);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tnav a:hover,
+.tnav a:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+#overview,
+#activity,
+#revenue,
+#evaluations,
+#trading,
+#funded,
+#payouts,
+#reserve,
+#addresses {
+  scroll-margin-top: 48px;
+}
+.tchart {
+  margin: 40px 0 36px;
+}
+.tchart-legend {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 10px;
+  color: var(--soft);
+}
+.tchart-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  vertical-align: -1px;
+}
+.tchart-legend .t-bar::before {
+  background: var(--bar);
+}
+.tchart-legend .t-line::before {
+  height: 3px;
+  vertical-align: 3px;
+  background: var(--stroke);
+}
+.tchart-plot {
+  position: relative;
+  padding-top: 22px;
+}
+.tchart-plot svg {
+  display: block;
+  width: 100%;
+  height: 200px;
+  overflow: visible;
+}
+.tchart-top {
+  position: absolute;
+  top: 0;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.tchart-top.left {
+  left: 0;
+}
+.tchart-top.right {
+  right: 0;
+}
+.tchart .t-bar {
+  fill: var(--bar);
+}
+.tchart .t-line {
+  fill: none;
+  stroke: var(--stroke);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.tchart .axis {
+  stroke: var(--line);
+}
+.tchart .zero {
+  stroke: var(--soft);
+  stroke-dasharray: 4 4;
+}
+.tchart-low {
+  position: absolute;
+  right: 0;
+  bottom: -2px;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.tchart-dates {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--soft);
+}
+.on-dark .tchart {
+  --bar: #5cc0a073;
+  --stroke: var(--sulphur);
+}
+.on-light .tchart {
+  --bar: #24424a59;
+  --stroke: var(--rust);
+}
+.list .nowrap {
+  white-space: nowrap;
+}
+.feed td {
+  white-space: nowrap;
+}
+.feed tbody th {
+  font-weight: 400;
+  min-width: 260px;
+}
+.dash .lead + .figures {
+  margin-top: 36px;
+}
+.feed tbody th i {
+  display: inline-block;
+  width: 1.4em;
+  font-style: normal;
+  font-weight: 700;
+  text-align: center;
+  color: var(--soft);
+}
+.feed [data-kind="payout"] th i,
+.feed [data-kind="funded"] th i,
+.feed [data-kind="phase"] th i {
+  color: var(--up);
+}
+.on-light .feed [data-kind="payout"] th i,
+.on-light .feed [data-kind="funded"] th i,
+.on-light .feed [data-kind="phase"] th i {
+  color: #1d6b55;
+}
+.feed [data-kind="failed"] th i {
+  color: var(--rust);
+}
+.on-light .list .up {
+  color: #1d6b55;
+}
+.on-light .list .down {
+  color: var(--rust);
+}
+.addresses td:last-child {
+  word-break: break-all;
+}
 .attempts th[scope="row"] {
   width: 44%;
 }
