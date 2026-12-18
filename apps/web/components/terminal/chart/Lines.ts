@@ -1,71 +1,101 @@
-import type { IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView, SeriesAttachedParameter, Time } from "lightweight-charts";
-import { widthOf, type Inks } from "./inks";
+import type { IPrimitivePaneView, ISeriesPrimitive, ITimeScaleApi, Logical, SeriesAttachedParameter, Time } from "lightweight-charts";
+import { placeOf } from "@/lib/drawings";
+import type { Inks } from "./inks";
 
-/** A price with a name, drawn across the chart. */
+/** A price of the account, drawn across the chart and named in a tag at the price axis. */
 export interface ChartLine {
   id: string;
   /** In the chart's own numbers. */
   price: number;
-  /** The price as it stands on the axis. */
-  label: string;
-  title: string;
-  /** What it comes to, beside the name. */
-  note?: string;
   color: string;
   dashed: boolean;
   /** Can be dragged to another price. */
   movable: boolean;
-  /** Has a cross that takes it away. */
-  removable: boolean;
+  /** Unix seconds from which it is drawn: when its position opened or its order was placed. None: from the left edge. */
+  from?: number;
 }
 
-interface Tag {
-  line: ChartLine;
-  y: number;
-  x: number;
-  width: number;
-}
-
-/** What the pointer is on. */
-export interface Hit {
+/** Where a tag stands: its top, from the top of the pane. */
+export interface Row {
+  /** A line's id, or "last" for the last price. */
   id: string;
-  part: "tag" | "line" | "remove";
-  /** From the pointer to the line. */
-  off: number;
+  top: number;
+  /** Where its price is. */
+  y: number;
+  /** Its price is above or below what is in view: the tag waits at that edge. */
+  out?: "up" | "down";
 }
 
-/** Height of a name, its cross, and the room around its text. */
-const TAG = 18;
-const CROSS = 18;
-const PAD = 6;
-const GRIP = 9;
-const LEFT = 8;
+/** Ground beyond a loss limit: where the challenge would have ended. */
+export interface Ground {
+  price: number;
+  /** The limit is below the last price, so the ground is below it. */
+  below: boolean;
+  from?: number;
+}
+
+/** What the place of the tags is told to. */
+export interface Placing {
+  /** The tags of the lines and of the last price; `folded`: the newest candle is out of view, or under the tags. */
+  place: (rows: readonly Row[], folded: boolean) => void;
+  /** The tags cover other prices of the axis than before. */
+  cells: () => void;
+}
+
+/** Height of a tag, of the last price's tag (with the time left under it), the gap between two, and the margin at the pane's edges. */
+const TAG = 20;
+const LAST = 34;
+const GAP = 3;
+const EDGE = 4;
+/** From a tag's top to the middle of its first line. */
+const MID = 10;
+/** Space between a tag and the axis. */
+const AXIS_GAP = 6;
+/** How near a line the pointer takes it. */
+const REACH = 6;
+
+/** Space a tag takes in height, with its gap: the axis keeps as much free for each line that waits at its edge. */
+export const ROW = TAG + GAP;
+
+/** The x of a place among the candles that may lie between two of them: the library puts any such place at 0. */
+export function xAt(time: ITimeScaleApi<Time>, place: number): number | null {
+  const low = Math.floor(place);
+  const a = time.logicalToCoordinate(low as Logical);
+  if (a === null || low === place) return a;
+  const b = time.logicalToCoordinate((low + 1) as Logical);
+  return b === null ? null : a + (b - a) * (place - low);
+}
 
 /**
- * The account's prices on the chart: a line each, its name at the left edge,
- * its price on the axis. Names that would overlap stand side by side. Under
- * the last price the axis says when the next one comes.
+ * The account's prices on the chart: a line each from where it began to its
+ * tag at the price axis. The tags (drawn by Tags.tsx) are pushed apart where
+ * they would overlap, and a line out of view keeps its tag at the edge. The
+ * last price is a dotted line, and the ground beyond the nearer loss limit is
+ * hatched.
  */
 export class Lines implements ISeriesPrimitive<Time> {
   private on?: SeriesAttachedParameter<Time>;
   private lines: readonly ChartLine[] = [];
-  private tags: Tag[] = [];
-  private over?: string;
   private last?: number;
-  private lastLabel = "";
-  private next?: string;
-  private corner = { width: 0, height: 0 };
-  private axis: readonly ISeriesPrimitiveAxisView[] = [];
+  private ground?: Ground;
+  private list: ReadonlyArray<{ time: number }> = [];
+  private size = 60;
+  /** Width of each line's box, as Tags.tsx measured it. */
+  private widths = new Map<string, number>();
+  private rows: Row[] = [];
+  private folded = false;
+  private cellsAt = "";
+  private cellList: Array<[number, number]> = [];
+  private over?: string;
   private readonly views: readonly IPrimitivePaneView[];
-  private readonly font: string;
-  private readonly bold: string;
 
-  constructor(private readonly inks: Inks) {
-    this.font = `400 11.5px ${inks.font}`;
-    this.bold = `600 11.5px ${inks.font}`;
+  constructor(
+    private readonly inks: Inks,
+    private readonly to: Placing,
+  ) {
     this.views = [
-      { zOrder: () => "normal", renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace((s) => this.drawLines(s.context, s.bitmapSize.width, s.horizontalPixelRatio, s.verticalPixelRatio)) }) },
-      { zOrder: () => "top", renderer: () => ({ draw: (target) => target.useMediaCoordinateSpace((s) => this.drawTags(s.context)) }) },
+      { zOrder: () => "bottom", renderer: () => ({ draw: (target) => target.useMediaCoordinateSpace((s) => this.drawGround(s.context, s.mediaSize.width, s.mediaSize.height)) }) },
+      { zOrder: () => "normal", renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace((s) => this.drawLines(s.context, s.horizontalPixelRatio, s.verticalPixelRatio)) }) },
     ];
   }
 
@@ -75,160 +105,220 @@ export class Lines implements ISeriesPrimitive<Time> {
   detached() {
     this.on = undefined;
   }
+  paneViews() {
+    return this.views;
+  }
 
   set(lines: readonly ChartLine[]) {
     this.lines = lines;
-    this.axis = [
-      ...lines.map((l): ISeriesPrimitiveAxisView => ({
-        coordinate: () => this.yOf(l.price) ?? -1_000,
-        visible: () => this.seen(this.yOf(l.price)),
-        text: () => l.label,
-        textColor: () => this.inks.ground,
-        backColor: () => l.color,
-      })),
-      {
-        coordinate: () => (this.last === undefined ? -1_000 : (this.yOf(this.last) ?? -1_000)),
-        visible: () => this.last !== undefined && this.seen(this.yOf(this.last)),
-        text: () => this.lastLabel,
-        textColor: () => this.inks.ground,
-        backColor: () => this.inks.label,
-      },
-      {
-        coordinate: () => (this.last === undefined ? -1_000 : (this.yOf(this.last) ?? -1_000) + TAG),
-        visible: () => this.next !== undefined && this.last !== undefined && this.seen(this.yOf(this.last)),
-        text: () => this.wide(this.next ?? ""),
-        textColor: () => this.inks.label,
-        backColor: () => this.inks.raised,
-        tickVisible: () => false,
-      },
-    ];
     this.on?.requestUpdate();
   }
-  /** The last price, as a number and as it is written, and the time left until the next. */
-  setNext(last: number | undefined, label: string, next: string | undefined) {
-    if (this.last === last && this.next === next) return;
+  setLast(last: number | undefined) {
+    if (this.last === last) return;
     this.last = last;
-    this.lastLabel = label;
-    this.next = next;
     this.on?.requestUpdate();
   }
-  /** The size of what is written in the corner at the top left: names stay clear of it. */
-  setCorner(width: number, height: number) {
-    this.corner = { width, height };
+  setGround(g: Ground | undefined) {
+    this.ground = g;
     this.on?.requestUpdate();
   }
-  /** The line the pointer is on. */
+  setCandles(list: ReadonlyArray<{ time: number }>, size: number) {
+    this.list = list;
+    this.size = size;
+    this.on?.requestUpdate();
+  }
+  setWidths(widths: ReadonlyMap<string, number>) {
+    let same = widths.size === this.widths.size;
+    for (const [id, w] of widths) if (this.widths.get(id) !== w) same = false;
+    if (same) return;
+    this.widths = new Map(widths);
+    this.on?.requestUpdate();
+  }
+  /** The line the pointer is on: it is drawn thicker. */
   setOver(id: string | undefined) {
     if (this.over === id) return;
     this.over = id;
     this.on?.requestUpdate();
   }
-
-  priceAxisViews() {
-    return this.axis;
+  /** The widest box of a tag: room for the tags at the right. */
+  widest(): number {
+    let most = 0;
+    for (const w of this.widths.values()) most = Math.max(most, w);
+    return most;
   }
-  paneViews() {
-    return this.views;
+  isFolded() {
+    return this.folded;
   }
 
   updateAllViews() {
-    const placed: Tag[] = [];
-    const lines = this.lines.map((line) => ({ line, y: this.yOf(line.price) })).filter((l): l is { line: ChartLine; y: number } => this.seen(l.y));
-    for (const { line, y } of lines.sort((a, b) => a.y - b.y)) {
-      const width = this.widthOf(line);
-      let x = y - TAG / 2 < this.corner.height ? LEFT + this.corner.width + 12 : LEFT;
-      for (const t of placed) if (Math.abs(t.y - y) < TAG + 1) x = Math.max(x, t.x + t.width + 4);
-      placed.push({ line, y, x, width });
-    }
-    this.tags = placed;
+    this.place();
   }
 
-  /** The line or the name at a point. A finger needs the name, as elsewhere it moves the chart. */
-  at(x: number, y: number, touch: boolean): Hit | undefined {
-    const slack = touch ? 12 : 1;
-    let best: Hit | undefined;
-    for (const t of this.tags) {
-      const off = t.y - y;
-      if (Math.abs(off) <= TAG / 2 + slack && x >= t.x - slack && x <= t.x + t.width + slack) {
-        const cross = t.line.removable && x >= t.x + t.width - CROSS - (touch ? 6 : 0);
-        return { id: t.line.id, part: cross ? "remove" : "tag", off };
+  /** Puts the tags at their prices, pushed apart where they would overlap and held at the edge when out of view. */
+  place(): readonly Row[] {
+    const on = this.on;
+    const height = on?.chart.paneSize().height ?? 0;
+    if (!on || !height) return this.rows;
+    const yOf = (p: number) => on.series.priceToCoordinate(p);
+    const want: Array<{ id: string; p: number; y: number; h: number; rank: number }> = [];
+    const last = this.last;
+    const ly = last === undefined ? null : yOf(last);
+    if (last !== undefined && ly !== null) want.push({ id: "last", p: last, y: ly, h: LAST, rank: 0 });
+    for (const l of this.lines) {
+      const y = yOf(l.price);
+      if (y !== null) want.push({ id: l.id, p: l.price, y, h: TAG, rank: last !== undefined && l.price > last ? -1 : 2 });
+    }
+    want.sort((a, b) => b.p - a.p || a.rank - b.rank);
+    // As near their prices as they can be without overlap, in order: the least squares of how far each moves.
+    // The last price weighs so much that it stays where it is.
+    const before: number[] = [];
+    const blocks: Array<{ sum: number; weight: number; rows: number }> = [];
+    let off = 0;
+    want.forEach((r, i) => {
+      before[i] = off;
+      off += r.h + GAP;
+      const weight = r.id === "last" ? 1e6 : 1;
+      blocks.push({ sum: weight * (r.y - MID - before[i]!), weight, rows: 1 });
+      while (blocks.length > 1) {
+        const b = blocks[blocks.length - 1]!;
+        const a = blocks[blocks.length - 2]!;
+        if (a.sum / a.weight <= b.sum / b.weight) break;
+        blocks.pop();
+        a.sum += b.sum;
+        a.weight += b.weight;
+        a.rows += b.rows;
       }
-      if (!touch && t.line.movable && Math.abs(off) <= 6 && (!best || Math.abs(off) < Math.abs(best.off))) best = { id: t.line.id, part: "line", off };
+    });
+    const shift = blocks.flatMap((b) => Array<number>(b.rows).fill(b.sum / b.weight));
+    const lowest = Math.max(EDGE, height - EDGE - (off - GAP));
+    this.rows = want.map((r, i) => ({
+      id: r.id,
+      y: r.y,
+      top: Math.round(Math.min(Math.max(shift[i]!, EDGE), lowest) + before[i]!),
+      out: r.y < 0 ? "up" : r.y > height ? "down" : undefined,
+    }));
+
+    // The newest candle is under the tags, or beyond the right edge: they fold to the axis.
+    const time = on.chart.timeScale();
+    const newest = this.list.length ? time.logicalToCoordinate((this.list.length - 1) as Logical) : null;
+    this.folded = this.lines.length > 0 && (time.scrollPosition() < -0.5 || (newest !== null && newest > time.width() - AXIS_GAP - this.widest() - 4));
+
+    this.to.place(this.rows, this.folded);
+    const sizes = new Map(want.map((r) => [r.id, r.h]));
+    this.cellList = this.rows.map((r): [number, number] => [r.top, r.top + (sizes.get(r.id) ?? TAG)]);
+    const cells = this.cellList.map((c) => c.join(":")).join("|");
+    if (cells !== this.cellsAt) {
+      this.cellsAt = cells;
+      this.to.cells();
+    }
+    return this.rows;
+  }
+
+  /** A price of the axis that a tag stands on: its name is left out, not cut in half. */
+  covered(price: number): boolean {
+    const y = this.on?.series.priceToCoordinate(price);
+    return y != null && this.cellList.some(([a, b]) => y > a - 5 && y < b + 5);
+  }
+
+  /** The line that can be dragged at a point, and how far the pointer is from it. */
+  at(x: number, y: number): { id: string; off: number } | undefined {
+    const on = this.on;
+    if (!on) return undefined;
+    const width = on.chart.timeScale().width();
+    let best: { id: string; off: number } | undefined;
+    for (const l of this.lines) {
+      if (!l.movable) continue;
+      const ly = on.series.priceToCoordinate(l.price);
+      if (ly === null || Math.abs(ly - y) > REACH || (best && Math.abs(best.off) <= Math.abs(ly - y))) continue;
+      const [x0, x1] = this.reach(l, width);
+      if (x >= x0 - 4 && x <= x1) best = { id: l.id, off: ly - y };
     }
     return best;
   }
 
-  /** As wide as the last price above it, so that nothing of the scale shows beside it. */
-  private wide(text: string): string {
-    const room = widthOf(this.lastLabel, this.font) - widthOf(text, this.font);
-    return text + "\u2007".repeat(Math.max(0, Math.round(room / widthOf("\u2007", this.font))));
-  }
-  private yOf(price: number): number | null {
-    return this.on?.series.priceToCoordinate(price) ?? null;
-  }
-  /** On this pane, not beyond its edges: a label there would stand beside a price that is not its own. */
-  private seen(y: number | null): y is number {
-    return y !== null && !!this.on && y >= 0 && y <= this.on.chart.paneSize().height;
-  }
-  private widthOf(l: ChartLine): number {
-    return (
-      PAD + (l.movable ? GRIP : 0) + widthOf(l.title, this.font) + (l.note ? 6 + widthOf(l.note, this.bold) : 0) + PAD + (l.removable ? CROSS : 0)
-    );
+  /** Where a line begins and ends: at its tag's box, unless the tags are folded. */
+  private reach(l: ChartLine, width: number): [number, number] {
+    const box = this.folded ? 0 : (this.widths.get(l.id) ?? 0);
+    const end = box ? width - AXIS_GAP - box : width;
+    const from = l.from === undefined ? 0 : (this.xOf(l.from) ?? 0);
+    return [Math.max(0, Math.min(from, end - 20)), end];
   }
 
-  private drawLines(ctx: CanvasRenderingContext2D, width: number, h: number, v: number) {
-    for (const { line, y } of this.tags) {
-      const thick = Math.max(1, Math.floor(v)) * (line.id === this.over ? 2 : 1);
-      const at = Math.round(y * v) + (thick % 2 ? 0.5 : 0);
-      ctx.strokeStyle = line.color;
-      ctx.lineWidth = thick;
-      ctx.setLineDash(line.dashed ? [5 * h, 4 * h] : []);
+  private xOf(at: number): number | null {
+    const place = placeOf(this.list, this.size, at);
+    const time = this.on?.chart.timeScale();
+    return place === undefined || !time ? null : xAt(time, place);
+  }
+
+  private drawLines(ctx: CanvasRenderingContext2D, h: number, v: number) {
+    const on = this.on;
+    if (!on) return;
+    const width = on.chart.timeScale().width();
+    const height = on.chart.paneSize().height;
+    const crisp = (y: number, thick: number) => Math.round(y * v) + (thick % 2 ? 0.5 : 0);
+    const rows = new Map(this.rows.map((r) => [r.id, r]));
+    const thin = Math.max(1, Math.floor(v));
+    const lastRow = rows.get("last");
+    if (lastRow && lastRow.y >= 0 && lastRow.y <= height) {
+      ctx.strokeStyle = this.inks.text;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = thin;
+      ctx.setLineDash([1 * h, 3 * h]);
       ctx.beginPath();
-      ctx.moveTo(0, at);
-      ctx.lineTo(width, at);
+      ctx.moveTo(0, crisp(lastRow.y, thin));
+      ctx.lineTo(width * h, crisp(lastRow.y, thin));
       ctx.stroke();
     }
-    ctx.setLineDash([]);
-  }
-
-  private drawTags(ctx: CanvasRenderingContext2D) {
-    ctx.textBaseline = "middle";
-    ctx.textAlign = "left";
-    ctx.lineWidth = 1;
-    for (const { line, x, y, width } of this.tags) {
-      const top = Math.round(y - TAG / 2);
-      const over = line.id === this.over;
-      ctx.fillStyle = over ? line.color : this.inks.ground;
-      ctx.fillRect(x, top, width, TAG);
-      ctx.strokeStyle = line.color;
-      ctx.strokeRect(x + 0.5, top + 0.5, width - 1, TAG - 1);
-      ctx.fillStyle = over ? this.inks.ground : line.color;
-      let at = x + PAD;
-      const middle = top + TAG / 2 + 0.5;
-      if (line.movable) {
-        for (const dy of [-3, 0, 3]) ctx.fillRect(at, Math.round(middle + dy) - 1, 5, 1);
-        at += GRIP;
-      }
-      ctx.font = this.font;
-      ctx.fillText(line.title, at, middle);
-      at += widthOf(line.title, this.font) + 6;
-      if (line.note) {
-        ctx.font = this.bold;
-        ctx.fillStyle = over ? this.inks.ground : this.inks.text;
-        ctx.fillText(line.note, at, middle);
-      }
-      if (line.removable) {
-        const c = x + width - CROSS / 2 - 0.5;
-        ctx.strokeStyle = over ? this.inks.ground : line.color;
+    for (const l of this.lines) {
+      const r = rows.get(l.id);
+      if (!r || r.out) continue;
+      const thick = thin * (l.id === this.over ? 2 : 1);
+      const y = crisp(r.y, thick);
+      const mid = crisp(r.top + MID, thick);
+      const [x0, x1] = this.reach(l, width);
+      const bent = !this.folded && Math.abs(mid - y) > 1.5 * v;
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = l.color;
+      ctx.lineWidth = thick;
+      ctx.setLineDash(l.dashed ? [5 * h, 4 * h] : []);
+      ctx.beginPath();
+      ctx.moveTo(x0 * h, y);
+      ctx.lineTo((bent ? x1 - 12 : x1) * h, y);
+      ctx.stroke();
+      if (bent) {
+        ctx.setLineDash([]);
         ctx.beginPath();
-        ctx.moveTo(x + width - CROSS + 0.5, top + 1);
-        ctx.lineTo(x + width - CROSS + 0.5, top + TAG - 1);
-        for (const s of [-1, 1]) {
-          ctx.moveTo(c - 3, middle - 3 * s);
-          ctx.lineTo(c + 3, middle + 3 * s);
-        }
+        ctx.moveTo((x1 - 12) * h, y);
+        ctx.lineTo(x1 * h, mid);
         ctx.stroke();
       }
     }
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
+  }
+
+  private drawGround(ctx: CanvasRenderingContext2D, width: number, height: number) {
+    const g = this.ground;
+    const y = g && this.on?.series.priceToCoordinate(g.price);
+    if (!g || y == null) return;
+    const [a, b] = g.below ? [Math.max(0, y), height] : [0, Math.min(height, y)];
+    const x0 = g.from === undefined ? 0 : Math.max(0, this.xOf(g.from) ?? 0);
+    if (b <= a || x0 >= width) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, a, width - x0, b - a);
+    ctx.clip();
+    ctx.strokeStyle = this.inks.level.floor;
+    ctx.globalAlpha = 0.16;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const span = b - a;
+    const start = x0 - span - ((((x0 - span) % 8) + 8) % 8);
+    for (let x = start; x < width; x += 8) {
+      ctx.moveTo(x, b);
+      ctx.lineTo(x + span, a);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 }

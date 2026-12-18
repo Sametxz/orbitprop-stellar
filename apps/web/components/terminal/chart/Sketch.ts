@@ -2,6 +2,7 @@ import type { IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView, Lo
 import type { Candle } from "@/lib/candles";
 import { apart, lasting, measured, placeOf, timeAt, type Drawing, type Spot } from "@/lib/drawings";
 import { widthOf, type Inks } from "./inks";
+import { xAt } from "./Lines";
 
 interface Point {
   x: number;
@@ -100,7 +101,8 @@ export class Sketch implements ISeriesPrimitive<Time> {
 
   private point(s: Spot): Point | undefined {
     const place = placeOf(this.list, this.size, s.time);
-    const x = place === undefined ? null : this.on?.chart.timeScale().logicalToCoordinate(place as Logical);
+    const time = this.on?.chart.timeScale();
+    const x = place === undefined || !time ? null : xAt(time, place);
     const y = this.on?.series.priceToCoordinate(s.price);
     return x == null || y == null ? undefined : { x, y };
   }

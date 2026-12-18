@@ -378,3 +378,21 @@ body:has(.term) {
   border: 0;
   background: var(--line);
 }
+
+/* ---------- what the site's own rules for footer give every footer; the terminal's footers start from nothing */
+.term footer {
+  padding: 0;
+  background: none;
+  --line: #172a2f;
+  --focus: var(--sulphur);
+}
+.term footer :is(dl, dl div, dt, dd, dd a) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-height: 0;
+  font-size: inherit;
+}
+.term footer dl div {
+  display: block;
+}

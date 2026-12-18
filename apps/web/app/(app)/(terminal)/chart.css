@@ -1,117 +1,688 @@
-/* The terminal: the chart panel. Every rule starts with .term. */
+/* The terminal: the chart panel (components/terminal/ChartPanel.tsx and chart/).
+   Bar 38 high, tool rail 40 wide, the plot with its price axis (--axis) and the tags of the
+   account's lines at its right edge. Every rule starts with .term. */
 
-/* ---------- chart ---------- */
-/* What a canvas draws with: components/terminal/chart/inks.ts reads these. */
-.term-chart {
+.term .t-chart {
+  /* What a canvas draws with: components/terminal/chart/inks.ts reads these. */
   --chart-ground: #0b1517;
-  --chart-raised: #1b2a2e;
-  --chart-grid: #15252a;
+  --chart-raised: #1a2e34;
+  --chart-grid: #132329;
   --chart-text: #f6f1ea;
   --chart-label: #879799;
   --chart-up: #5cc0a0;
   --chart-down: #ec6f58;
   --chart-fast: #ebe08a;
-  --chart-slow: #8fb3d9;
-  --chart-band: #6f8f94;
-  --chart-rsi: #c9b3e0;
-  --chart-drawing: #9db4ff;
-  --chart-entry: #c6d3d2;
+  --chart-slow: #9db8d6;
+  --chart-band: #57717a;
+  --chart-rsi: #e3cfaf;
+  --chart-drawing: #9db8d6;
+  --chart-entry: #f6f1ea;
   --chart-order: #e3cfaf;
   --chart-stop: #ec6f58;
   --chart-profit: #5cc0a0;
   --chart-floor: #e08a63;
   --chart-draft: #ebe08a;
+  display: grid;
+  grid-template: 38px minmax(0, 1fr) / 40px minmax(0, 1fr);
 }
-.chart-frame {
+
+/* ---------- the bar: market, last price, candles, indicators, the day's range, the next fill */
+.term .t-cbar {
+  grid-area: 1 / 1 / 2 / 3;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.term .t-cbar .line1,
+.term .t-cbar .line2,
+.term .t-cbar .ends {
+  display: flex;
+  align-items: center;
+}
+.term .t-cbar .ends {
+  padding-right: 6px;
+  gap: 2px;
+}
+.term .t-cbar .grow {
+  flex: 1;
+}
+.term .t-cbar .mk > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 37px;
+  padding: 0 6px 0 12px;
+  font: 680 18px/22px var(--sans);
+  font-stretch: 90%;
+}
+.term .t-cbar .mk > button:hover {
+  background: var(--field);
+}
+.term .t-cbar .chev {
+  color: var(--label);
+}
+.term .t-cbar .lastp {
+  padding: 0 10px 0 6px;
+  font: 560 18px/22px var(--sans);
+  font-stretch: 92%;
+}
+.term .t-cbar .chg {
+  font-size: 13px;
+}
+.term .t-cbar .sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 8px;
+  background: var(--edge);
+}
+.term .t-cbar .sep.first {
+  margin-left: 14px;
+}
+.term .t-cbar .pick {
+  display: flex;
+  gap: 1px;
+}
+.term .t-cbar .pick button,
+.term .t-cbar .tool,
+.term .t-cbar .ind > button {
+  height: 26px;
+  min-width: 32px;
+  padding: 0 7px;
+  border-radius: 2px;
+  color: var(--soft);
+  text-align: center;
+}
+.term .t-cbar .tool.ic {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.term .t-cbar :is(.pick button, .tool, .ind > button):hover {
+  color: var(--text);
+  background: var(--field);
+}
+.term .t-cbar :is(.pick button, .tool)[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--on);
+}
+.term .t-cbar .pick button[aria-pressed="true"] {
+  font-weight: 620;
+}
+.term .t-cbar .ind i {
+  color: var(--label);
+}
+.term .t-cbar .range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 0;
+  color: var(--soft);
+}
+.term .t-cbar .range > i {
+  position: relative;
+  width: 84px;
+  height: 2px;
+  background: var(--edge);
+}
+.term .t-cbar .range i i {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--text);
+}
+.term .t-cbar .pair {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.term .t-cbar .pair b {
+  font-weight: 450;
+}
+.term .t-cbar :is(.mk, .ind) .t-pop {
+  min-width: 250px;
+}
+
+/* Lists of the bar (Menu of ui.tsx): a market per row, a check per indicator. */
+.term .t-chart .t-pop .item {
+  display: flex;
+  gap: 10px;
+}
+.term .t-chart .t-pop .item .grow {
+  flex: 1;
+}
+.term .t-chart .t-pop .item[aria-current="true"],
+.term .t-chart .t-pop .item[aria-checked="true"] {
+  color: var(--text);
+}
+.term .t-chart .t-pop .item .w {
+  display: inline-block;
+  width: 58px;
+  text-align: right;
+}
+.term .t-chart .t-pop .box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--label);
+  border-radius: 2px;
+  color: transparent;
+}
+.term .t-chart .t-pop [aria-checked="true"] .box {
+  background: var(--sulphur);
+  border-color: var(--sulphur);
+  color: var(--ink);
+}
+.term .t-chart .t-pop .sw {
+  width: 12px;
+  height: 2px;
+}
+.term .t-chart .t-pop .sw + .sw {
+  margin-left: -6px;
+}
+
+/* ---------- the tool rail */
+.term .t-rail {
+  grid-area: 2 / 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 0;
+  padding: 4px 0;
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+}
+.term .t-rail button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 2px;
+  color: var(--soft);
+}
+.term .t-rail button:hover {
+  background: var(--field);
+  color: var(--text);
+}
+.term .t-rail button[aria-pressed="true"] {
+  background: var(--on);
+  color: var(--text);
+}
+.term .t-rail button:disabled {
+  color: #40545a;
+  background: none;
+}
+.term .t-rail button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ---------- the plot */
+.term .t-stage {
+  grid-area: 2 / 2;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.term .chart-frame {
   position: absolute;
   inset: 0;
+  /* The old app's phone height must not reach it: the stage gives it its size. */
   height: auto;
+  min-height: 0;
 }
-.price-chart {
+.term .price-chart {
   position: absolute;
   inset: 0;
-  font-family: var(--sans);
   outline: 0;
+  font-family: var(--sans);
 }
-.price-chart[data-over="level"] canvas {
+.term .price-chart[data-over="level"] canvas {
   cursor: ns-resize !important;
 }
-.price-chart[data-over="drawing"] canvas {
+.term .price-chart[data-over="drawing"] canvas {
   cursor: move !important;
 }
-.price-chart[data-over="remove"] canvas {
-  cursor: pointer !important;
-}
-.price-chart.drawing canvas {
+.term .price-chart.drawing canvas {
   cursor: crosshair !important;
 }
-.legend {
+.term .chart-frame.grab,
+.term .chart-frame.grab * {
+  cursor: ns-resize !important;
+}
+.term .legend {
   position: absolute;
   z-index: 3;
-  top: 6px;
-  left: 10px;
+  top: 8px;
   right: auto;
+  left: 10px;
   max-width: calc(100% - 90px);
   pointer-events: none;
+  color: var(--label);
   font-size: 12px;
-  line-height: 18px;
-  color: var(--chart-label);
-  font-variant-numeric: tabular-nums;
+  line-height: 16px;
 }
-.legend p {
+.term .legend p {
   display: flex;
   flex-wrap: wrap;
   gap: 0 10px;
 }
-.aim {
+.term .legend b {
+  color: var(--text);
+}
+.term .legend .up i {
+  color: var(--up);
+}
+.term .legend .down i {
+  color: var(--down);
+}
+
+/* The + at the price scale: an order or an exit at that price. */
+.term .aim {
   position: absolute;
-  z-index: 4;
-  top: -10px;
-  left: -10px;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 1px solid var(--chart-label);
-  background: var(--chart-raised);
-  cursor: pointer;
+  z-index: 5;
+  top: -12px;
+  left: -24px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--on);
+  color: var(--text);
 }
-.aim::before,
-.aim::after {
-  content: "";
-  position: absolute;
-  inset: 8.5px 5px;
-  background: var(--chart-text);
+.term .aim:hover {
+  background: var(--edge);
 }
-.aim::after {
-  transform: rotate(90deg);
+.term .aim svg {
+  pointer-events: none;
 }
-.aim[hidden] {
+.term .aim[hidden] {
   display: none;
 }
-.unmark,
-.latest {
+/* The price at the pointer, over the axis and the tags. */
+.term .cross {
   position: absolute;
+  right: 0;
   z-index: 4;
-  min-height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--chart-label);
-  border-radius: 0;
-  background: var(--chart-raised);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--chart-text);
-  cursor: pointer;
+  width: var(--axis);
+  height: 20px;
+  margin-top: -10px;
+  padding-left: 7px;
+  background: var(--edge);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 20px;
+  pointer-events: none;
 }
-.unmark {
+.term .unmark,
+.term .latest {
+  position: absolute;
+  z-index: 5;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+  background: var(--on);
+  color: var(--text);
+}
+.term .unmark {
   top: 8px;
   left: 50%;
   transform: translateX(-50%);
 }
-.latest {
-  right: 84px;
-  bottom: 36px;
+.term .latest {
+  right: calc(var(--axis) + 12px);
+  bottom: 38px;
+  min-height: 0;
+  font-size: 12px;
+  font-weight: 500;
 }
-.unmark:hover,
-.latest:hover {
-  border-color: var(--chart-text);
+.term :is(.unmark, .latest):hover {
+  border-color: var(--label);
+}
+.term .made {
+  position: absolute;
+  z-index: 3;
+  right: calc(var(--axis) - 60px);
+  bottom: 2px;
+}
+
+/* ---------- tags: the account's lines as a ladder at the price axis */
+.term .t-tags {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+.term .tag {
+  --c: var(--text);
+  --t: var(--text-t);
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  height: 20px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.term .tag:not([data-placed]) {
+  visibility: hidden;
+}
+.term .tag.profit {
+  --c: var(--up);
+  --t: var(--up-t);
+}
+.term .tag.stop {
+  --c: var(--down);
+  --t: var(--down-t);
+}
+.term .tag.limit {
+  --c: var(--floor);
+  --t: var(--floor-t);
+}
+.term .tag.order {
+  --c: var(--cloud);
+  --t: var(--cloud-t);
+}
+.term .tag.draft {
+  --c: var(--sulphur);
+  --t: var(--sulphur-t);
+}
+.term .tag .box {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  margin-right: 6px;
+  background: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--c) 40%, var(--ink));
+  border-radius: 2px;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+.term .tag .hold {
+  display: grid;
+  grid-template-columns: 1fr 52px 66px;
+  align-items: center;
+  width: 216px;
+  height: 18px;
+  padding-left: 7px;
+}
+.term .tag .hold.wide {
+  grid-template-columns: 1fr auto;
+  width: auto;
+  min-width: 152px;
+  gap: 10px;
+  padding-right: 2px;
+}
+.term .tag .name {
+  color: var(--c);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term .tag :is(.away, .usd) {
+  text-align: right;
+}
+.term .tag .away {
+  color: var(--label);
+}
+.term .tag .away.up,
+.term .tag .usd.up {
+  color: var(--up);
+}
+.term .tag .away.down,
+.term .tag .usd.down {
+  color: var(--down);
+}
+.term .tag .away b {
+  color: var(--text);
+  font-weight: 450;
+}
+.term .tag .pad {
+  width: 8px;
+}
+.term .tag button.x {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 18px;
+  color: var(--label);
+}
+.term .tag button.x::after {
+  content: "";
+  position: absolute;
+  inset: -3px -2px;
+}
+.term .tag button.x:hover {
+  color: var(--text);
+}
+.term .tag :is(.hold, button.x):focus-visible {
+  outline-offset: -2px;
+}
+.term .tag.can .hold {
+  position: relative;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.term .tag.can .hold::after {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
+}
+.term .tag .cell {
+  position: static;
+  display: flex;
+  gap: 5px;
+  width: var(--axis);
+  min-width: var(--axis);
+  height: 20px;
+  padding: 0 0 0 7px;
+  background: var(--t);
+  color: var(--c);
+  font-size: 11px;
+  line-height: 20px;
+}
+.term .tag:is([data-out="up"], [data-out="down"]) .cell::after {
+  content: "";
+  align-self: center;
+  width: 0;
+  height: 0;
+  border: 3px solid transparent;
+}
+.term .tag[data-out="up"] .cell::after {
+  border-top: 0;
+  border-bottom: 4px solid currentColor;
+}
+.term .tag[data-out="down"] .cell::after {
+  border-bottom: 0;
+  border-top: 4px solid currentColor;
+}
+.term .tag.last {
+  z-index: 2;
+}
+.term .tag.last .cell {
+  display: block;
+  height: 34px;
+  padding-top: 2px;
+  background: var(--text);
+  color: var(--ink);
+  font-weight: 620;
+  line-height: 16px;
+}
+.term .tag.last .cell small {
+  display: block;
+  font-size: 11px;
+  font-weight: 450;
+  line-height: 14px;
+  color: #33474c;
+}
+/* Looking at the past: the names fold to the axis, so that the candles lie free. */
+.term .t-tags[data-past="1"] .tag .box {
+  visibility: hidden;
+}
+.term .t-tags[data-past="1"] .tag .cell {
+  pointer-events: auto;
+}
+.term .t-tags[data-past="1"] .tag:hover {
+  z-index: 3;
+}
+.term .t-tags[data-past="1"] .tag:hover .box {
+  visibility: visible;
+}
+
+/* ---------- what can be done at a price */
+.term .t-atprice {
+  position: fixed;
+  z-index: 60;
+  width: 280px;
+  max-width: calc(100vw - 8px);
+  padding: 4px 0;
+  background: #0f1c20;
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+  box-shadow: 0 10px 30px rgb(3 8 9 / 0.5);
+}
+.term .t-atprice .title {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 12px;
+  color: var(--label);
+}
+.term .t-atprice .title b {
+  color: var(--text);
+}
+.term .t-atprice button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.term .t-atprice button > span:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term .t-atprice button:is(:hover, :focus-visible) {
+  background: var(--on);
+}
+.term .t-atprice button:focus-visible {
+  outline-offset: -2px;
+}
+.term .t-atprice hr {
+  height: 1px;
+  margin: 4px 0;
+  border: 0;
+  background: var(--line);
+}
+.term .t-atprice .say {
+  padding: 0 12px 6px;
+  color: var(--soft);
+  white-space: normal;
+}
+
+/* ---------- full screen: the chart alone over the window (frame.css places it) */
+.term[data-full] .t-chart {
+  border: 0;
+}
+
+/* ---------- smaller windows */
+@media (max-width: 1360px) {
+  .term .t-cbar :is(.range, .range + .sep) {
+    display: none;
+  }
+}
+@media (max-width: 1100px) and (min-width: 1000px) {
+  .term .t-cbar .pair .wordy {
+    display: none;
+  }
+}
+
+/* ---------- a phone: the bar in two rows, no rail, short tags */
+@media (max-width: 999px) {
+  .term .t-chart {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .term .t-rail {
+    display: none;
+  }
+  .term .t-cbar {
+    grid-area: 1 / 1;
+    display: block;
+    border: 0;
+  }
+  .term .t-cbar > :is(.sep, .range, .pair, .ends, .grow) {
+    display: none;
+  }
+  .term .t-cbar .line1 {
+    height: 46px;
+    padding-right: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .term .t-cbar .mk > button {
+    height: 45px;
+  }
+  .term .t-cbar .line2 {
+    height: 44px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .term .t-cbar :is(.pick button, .tool, .ind > button) {
+    height: 44px;
+    min-width: 40px;
+    background: none !important;
+  }
+  .term .t-cbar .pick button[aria-pressed="true"] {
+    border-radius: 0;
+    box-shadow: inset 0 -2px var(--sulphur);
+  }
+  .term .t-cbar .tool[aria-pressed="false"] {
+    color: var(--label);
+  }
+  .term .t-stage {
+    grid-area: 2 / 1;
+  }
+  /* As in the workspace: on a phone the candles take the whole height, without figures over them. */
+  .term .legend {
+    display: none;
+  }
+  .term .tag .hold {
+    grid-template-columns: 1fr auto;
+    width: 112px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .term .tag .hold.wide {
+    min-width: 112px;
+  }
+  .term .tag .cell,
+  .term .cross {
+    padding-left: 5px;
+  }
+  .term .tag.can .hold {
+    position: static;
+  }
+  .term .tag.can .hold::after {
+    inset: -12px var(--axis) -12px 0;
+  }
+  .term .tag .box {
+    margin-right: 4px;
+  }
+  .term .t-atprice button {
+    min-height: 44px;
+  }
 }

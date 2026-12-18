@@ -1,7 +1,817 @@
 "use client";
 
-/* Placeholder: its builder writes this panel. */
+import Link from "next/link";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Keypair, Stage, ensureFunded, isAccountAddress, isOver, rpcServer, traderChallenges, type TraderChallenge } from "@orbitprop/sdk";
+import { WalletButton, useSession } from "@/components/app/Session";
+import { Button, useClock } from "@/components/app/Status";
+import { displayName, percent } from "@/lib/catalog";
+import { errorText } from "@/lib/errors";
+import { day, money, short, signed, signedPercent, tokens } from "@/lib/format";
+import type { Next } from "@/lib/next";
+import { CLOSE, share } from "@/lib/risk";
+import { STAGES } from "@/lib/standing";
+import { endedOf, hms, rewardOf, rulerOf, untilReset, type Ruler } from "@/lib/topline";
+import { Step, useNext } from "./Notes";
+import { toneOf, usePop } from "./ui";
+import { useTerm } from "./useTerminal";
 
+/* ------------------------------------------------------------------ small parts */
+
+/** The brand's mark, as the site's icon draws it. */
+export function Mark({ size = 20 }: { size?: number }) {
+  const clip = `orb${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  return (
+    <svg className="tb-mark" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <clipPath id={clip}>
+        <circle cx="20" cy="18" r="17" />
+      </clipPath>
+      <path d="M0 0h32v32H0z" fill="#24424a" />
+      <g clipPath={`url(#${clip})`}>
+        <path d="M0 0h40v40H0z" fill="#e3cfaf" />
+        <path d="M-2 27L36 5v8L-2 36z" fill="#7a3222" />
+        <path d="M-2 18L36-4v4L-2 22z" fill="#c9794f" />
+      </g>
+      <circle cx="22" cy="21" r="5" fill="#0b1517" />
+      <circle cx="17.5" cy="15.5" r="5" fill="#f6f1ea" />
+    </svg>
+  );
+}
+
+/** That a button opens a list. */
+export const Chev = () => (
+  <svg className="tb-chev" width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+    <path d="M5 7.2l4 4 4-4" />
+  </svg>
+);
+
+/** A fact in a box: its name on the left, its value on the right. */
+export function Kv({ k, children }: { k: string; children: ReactNode }) {
+  return (
+    <p className="tb-kv">
+      <span>{k}</span>
+      <span>{children}</span>
+    </p>
+  );
+}
+
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled])";
+
+/**
+ * A button with a box under it: links, calls, or what a figure means. A press
+ * outside or Escape closes it, Escape gives the focus back to its button, and
+ * the arrow keys go from one item to the next.
+ */
+export function Drop(p: {
+  button: ReactNode;
+  /** Only where the button's words do not say it. */
+  label?: string;
+  title?: string;
+  className?: string;
+  /** Of the box, in px. */
+  width?: number;
+  align?: "start" | "end";
+  btnRef?: RefObject<HTMLButtonElement | null>;
+  /** The box gets a function that closes it. */
+  children: (close: () => void) => ReactNode;
+}) {
+  const { open, setOpen, ref } = usePop<HTMLDivElement>();
+  const own = useRef<HTMLButtonElement>(null);
+  const btn = p.btnRef ?? own;
+  const box = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return;
+    const el = box.current;
+    (el?.querySelector<HTMLElement>('[aria-current="page"]') ?? el?.querySelector<HTMLElement>(FOCUSABLE) ?? el)?.focus({ preventScroll: true });
+  }, [open]);
+  const keys = (e: KeyboardEvent) => {
+    if (!open) return;
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      setOpen(false);
+      btn.current?.focus();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || !box.current) return;
+    const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    if (items.length === 0) return;
+    e.preventDefault();
+    const n = items.length;
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const to = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : e.key === "ArrowDown" ? (i + 1) % n : i < 0 ? n - 1 : (i - 1 + n) % n;
+    items[to]!.focus();
+  };
+  return (
+    <div
+      ref={ref}
+      className={p.className ? `tb-drop ${p.className}` : "tb-drop"}
+      onKeyDown={keys}
+      // Tabbing out of it closes it; a press on its words does not.
+      onBlur={(e) => {
+        const to = e.relatedTarget as Node | null;
+        if (open && to && !ref.current?.contains(to)) setOpen(false);
+      }}
+    >
+      <button ref={btn} type="button" className="tb-open" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={p.label} title={p.title} onClick={() => setOpen(!open)}>
+        {p.button}
+      </button>
+      {open && (
+        <div id={id} ref={box} tabIndex={-1} className={`tb-float ${p.align ?? "start"}`} style={p.width ? { width: p.width } : undefined}>
+          {p.children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ the brand and the site's pages */
+
+const PAGES = [
+  ["/", "Home"],
+  ["/plans", "Plans"],
+  ["/dashboard", "Dashboard"],
+  ["/verify", "Verify"],
+  ["/transparency", "Transparency"],
+  ["/rules", "Rules"],
+  ["/faq", "FAQ"],
+  ["/status", "Status"],
+] as const;
+
+/** The brand, with the site's pages one click away. */
+export function SiteMenu() {
+  return (
+    <Drop
+      className="tb-brand"
+      label="OrbitProp: the site’s pages"
+      width={200}
+      button={
+        <>
+          <Mark />
+          <span className="tb-name">OrbitProp</span>
+          <Chev />
+        </>
+      }
+    >
+      {(close) => (
+        <nav aria-label="The site’s pages">
+          {PAGES.map(([href, name]) => (
+            <Link key={href} className="tb-item" href={href} onClick={close}>
+              {name}
+            </Link>
+          ))}
+        </nav>
+      )}
+    </Drop>
+  );
+}
+
+/* ------------------------------------------------------------------ the account and its menu */
+
+/** What a wallet's challenges were when last read, so that a menu opened again asks the network no more than once a minute. */
+const seen = new Map<string, { at: number; rows: TraderChallenge[] }>();
+const AGAIN_MS = 60_000;
+
+/** The connected wallet's challenges, read as the dashboard reads them. */
+function useChallenges(address: string | undefined) {
+  const { network, deployment } = useSession();
+  const [rows, setRows] = useState<TraderChallenge[] | undefined>(() => (address ? seen.get(address)?.rows : undefined));
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (!address) return;
+    const was = seen.get(address);
+    if (was && performance.now() - was.at < AGAIN_MS) return;
+    let on = true;
+    traderChallenges(network, deployment, address).then(
+      (r) => {
+        seen.set(address, { at: performance.now(), rows: r });
+        if (on) setRows(r);
+      },
+      (e) => on && setError(errorText(e)),
+    );
+    return () => {
+      on = false;
+    };
+  }, [address, network, deployment]);
+  return { rows, error };
+}
+
+/** The wallet's challenges, each a link to its terminal, this one marked. */
+function Mine({ close }: { close?: () => void }) {
+  const t = useTerm();
+  const { connection } = useSession();
+  const address = connection?.signer.address;
+  const { rows, error } = useChallenges(address);
+  if (!address) return <p className="tb-say">Connect a wallet to go from one of your challenges to another here.</p>;
+  return (
+    <>
+      <p className="tb-head">Your challenges</p>
+      {!rows && <p className="tb-say">{error ? `They could not be read: ${error}` : "Reading them from the chain…"}</p>}
+      {rows?.length === 0 && <p className="tb-say">This wallet has none on the current contracts.</p>}
+      {rows?.map((r) => {
+        const here = r.challenge.id === t.id;
+        const stage = here ? t.live.evaluation.stage : r.evaluation.stage;
+        return (
+          <Link key={r.challenge.id.toString()} className="tb-item" href={`/account/${r.challenge.id}`} aria-current={here ? "page" : undefined} onClick={close}>
+            <span className="tb-grow">
+              <b>{displayName(r.product.product.name)}</b> {STAGES[stage]} <span className="dim">#{r.challenge.id.toString()}</span>
+            </span>
+            {!isOver(stage) && <span className="soft">{money(here ? t.s.equity : r.summary.equity)}</span>}
+          </Link>
+        );
+      })}
+      {rows && rows.length > 0 && (
+        <Link className="tb-item" href="/dashboard" onClick={close}>
+          All of them on the dashboard
+        </Link>
+      )}
+    </>
+  );
+}
+
+/** Who may trade the account besides its owner's wallet: one-click trading in this browser, or an agent's key. */
+export type Part = "oneclick" | "agent";
+
+/** What can be done about this account: the menu under its name, and the phone's Account view. */
+export function AccountItems({ close, onAccess, list = true }: { close?: () => void; onAccess: (part: Part, from: HTMLElement) => void; list?: boolean }) {
+  const t = useTerm();
+  const { a, live, alerts } = t;
+  const { connection } = useSession();
+  const c = live.challenge;
+  // A key that signs by itself (a guest's) needs no other one.
+  const oneClick = a.oneClick || (!!connection && !connection.signer.silent);
+  const agent = live.delegate && !a.oneClick ? live.delegate : undefined;
+  const access = (part: Part) => (e: { currentTarget: HTMLElement }) => {
+    const from = e.currentTarget;
+    close?.();
+    onAccess(part, from);
+  };
+  return (
+    <>
+      {list && <Mine close={close} />}
+      {list && <hr />}
+      {t.may && (
+        <>
+          {oneClick && (
+            <button type="button" className="tb-item" onClick={access("oneclick")}>
+              <span className="tb-grow">One-click trading</span>
+              <span className="dim">{a.oneClick ? "on" : "off"}</span>
+            </button>
+          )}
+          <button type="button" className="tb-item" onClick={access("agent")}>
+            <span className="tb-grow">Agent access</span>
+            <span className="dim">{agent ? short(agent.key) : "none"}</span>
+          </button>
+          {(alerts.can || alerts.on) && (
+            <button type="button" className="tb-item" aria-pressed={alerts.on} onClick={() => void alerts.set(!alerts.on)} title="While this page is open, also behind other windows">
+              <span className="tb-box" aria-hidden="true" />
+              <span className="tb-grow">Notify me of fills</span>
+            </button>
+          )}
+          {alerts.failed && <p className="tb-say">This browser shows no notifications for a page.</p>}
+          <hr />
+        </>
+      )}
+      {c.funded_at > 0n && (
+        <Link className="tb-item" href={`/certificate/${c.id}`} onClick={close}>
+          Certificate
+        </Link>
+      )}
+      <Link className="tb-item" href={`/verify?account=${c.account}`} onClick={close}>
+        Verify this account
+      </Link>
+      {!a.mine && (
+        <Link className="tb-item" href={`/trader/${c.trader}`} onClick={close}>
+          The trader’s record
+        </Link>
+      )}
+      <Link className="tb-item" href="/plans" onClick={close}>
+        Start a new challenge
+      </Link>
+    </>
+  );
+}
+
+/** "10K Phase 1 #11": the plan, its stage and its number, with whose it is when it is not the reader's. */
+function AccountMenu({ btnRef, onAccess }: { btnRef: RefObject<HTMLButtonElement | null>; onAccess: (part: Part) => void }) {
+  const t = useTerm();
+  const { a, live, s } = t;
+  const open = s.equity - s.balance;
+  const held = live.view.state.positions.length > 0;
+  return (
+    <Drop
+      className="tb-acct"
+      btnRef={btnRef}
+      width={310}
+      title={a.mine ? "Your challenges, and who may trade this one" : "Whose challenge this is, and how to check it"}
+      button={
+        <>
+          <span className="tb-who">
+            <b>{t.name}</b> {STAGES[live.evaluation.stage]}{" "}
+            <span className="dim">
+              #{t.id.toString()}
+              {!a.mine && `, ${short(live.challenge.trader)}`}
+            </span>
+          </span>
+          <span className="tb-eq">
+            {money(s.equity)} {held && <span className={toneOf(open)}>{signed(open)}</span>}
+          </span>
+          <Chev />
+        </>
+      }
+    >
+      {(close) => <AccountItems close={close} onAccess={(part) => onAccess(part)} />}
+    </Drop>
+  );
+}
+
+/* ------------------------------------------------------------------ figures */
+
+/** What the account is worth; once it has ended, what it came to. */
+function Figures() {
+  const t = useTerm();
+  const { s, live, asset } = t;
+  if (isOver(live.evaluation.stage)) {
+    const result = s.balance - s.start;
+    const paid = live.challenge.paid;
+    return (
+      <dl className="tb-figs">
+        <div>
+          <dt>Final balance</dt>
+          <dd>
+            <b>{money(s.balance)}</b>
+          </dd>
+        </div>
+        <div className="tb-f2">
+          <dt>Result</dt>
+          <dd className={toneOf(result)}>
+            {signed(result)} {signedPercent(share(result, s.start))}
+          </dd>
+        </div>
+        {paid > 0n && (
+          <div className="tb-f3">
+            <dt>Paid out</dt>
+            <dd>
+              {tokens(paid)} <span className="dim">{asset}</span>
+            </dd>
+          </div>
+        )}
+      </dl>
+    );
+  }
+  const open = s.equity - s.balance;
+  const used = live.view.used_margin;
+  return (
+    <dl className="tb-figs">
+      <div>
+        <dt>Equity</dt>
+        <dd>
+          <b>{money(s.equity)}</b>
+        </dd>
+      </div>
+      <div className="tb-f2 tb-bal">
+        <dt>Balance</dt>
+        <dd>{money(s.balance)}</dd>
+      </div>
+      <div className="tb-f2">
+        <dt>Open profit</dt>
+        <dd className={toneOf(open)}>{signed(open)}</dd>
+      </div>
+      <div className="tb-f2 tb-used">
+        <dt>Margin used</dt>
+        <dd>{money(used)}</dd>
+      </div>
+      <div className="tb-f2 tb-free">
+        <dt>Margin free</dt>
+        <dd>{money(s.equity > used ? s.equity - used : 0n)}</dd>
+      </div>
+    </dl>
+  );
+}
+
+/* ------------------------------------------------------------------ the rules */
+
+/** Time left until the daily limit starts anew, on the account's clock. */
+export function Reset() {
+  const { a } = useTerm();
+  return <>{hms(untilReset(useClock(a)))}</>;
+}
+
+const usedText = (used: number) => `${used.toFixed(used > 0 && used < 10 ? 1 : 0)}% used`;
+
+export function DailyFacts() {
+  const { s, limits, product, live } = useTerm();
+  const d = limits.daily;
+  return (
+    <>
+      <p className="tb-say">
+        {percent(product.limits.daily_bps)} of the balance at 00:00 UTC. If the equity falls below it, the contract ends the challenge at that price.
+      </p>
+      <Kv k="Balance at 00:00 UTC">{money(live.view.state.sod)}</Kv>
+      <Kv k="It ends below">{money(d.floor)}</Kv>
+      <Kv k="Equity now">{money(s.equity)}</Kv>
+      <Kv k="Left today">
+        {money(d.left)} <span className="dim">{usedText(d.used)}</span>
+      </Kv>
+      <Kv k="New limit in">
+        <Reset />
+      </Kv>
+    </>
+  );
+}
+
+export function MaxFacts() {
+  const { s, limits, product, live } = useTerm();
+  const m = limits.maxLoss;
+  return (
+    <>
+      <p className="tb-say">
+        It starts {percent(product.limits.trail_bps)} below the start, follows the highest balance up, {money(m.of)} under it, and stops at the start of{" "}
+        {money(s.start)}. It never moves down.
+      </p>
+      <Kv k="Highest balance">{money(live.view.state.hwm)}</Kv>
+      <Kv k="It ends below">{money(m.floor)}</Kv>
+      <Kv k="Equity now">{money(s.equity)}</Kv>
+      <Kv k="Left">
+        {money(m.left)} <span className="dim">{usedText(m.used)}</span>
+      </Kv>
+    </>
+  );
+}
+
+/** The target of an evaluation stage, or the balance at which a funded account's payouts open. */
+export function TargetFacts({ next }: { next?: Next }) {
+  const { s, live, product } = useTerm();
+  const stage = live.evaluation.stage;
+  const target = s.target ?? 0n;
+  const say =
+    stage === Stage.Funded
+      ? `Rewards can be claimed once the balance reaches ${money(target)}: the max-loss floor then stands at the start.`
+      : `You pass at a balance of ${money(target)}, with every position and order closed. ${
+          stage === Stage.Phase1 ? `Phase 2 then asks for ${percent(product.rules.p2_bps)} on a new account.` : "Then a funded account opens, also a new one, and shares its profit."
+        }`;
+  return (
+    <>
+      <p className="tb-say">{say}</p>
+      <Kv k={stage === Stage.Funded ? "Opens at" : "Target"}>{money(target)}</Kv>
+      <Kv k="Balance now">{money(s.balance)}</Kv>
+      <Kv k="To go">{money(target > s.balance ? target - s.balance : 0n)}</Kv>
+      {next && next.kind !== "funded" && <Step next={next} />}
+      {next?.kind === "funded" && next.text && <p className="tb-say">{next.text}</p>}
+    </>
+  );
+}
+
+/** One rule: its name, how much is left of it, and what it means in a box under it. */
+function Rule(p: { label: string; value: string; unit?: string; tone?: string; goal?: boolean; wide?: boolean; title?: string; extra?: ReactNode; children: ReactNode }) {
+  return (
+    <Drop
+      className={`tb-rule${p.goal ? " goal" : ""}${p.wide ? " wide" : ""}${p.tone === "accent" ? " ready" : ""}`}
+      title={p.title}
+      width={300}
+      align={p.goal ? "end" : "start"}
+      button={
+        <>
+          <span className="tb-label">{p.label}</span>
+          <b className={p.tone === "accent" ? undefined : p.tone}>
+            {p.value}
+            {p.unit && <em> {p.unit}</em>}
+            {p.extra}
+          </b>
+        </>
+      }
+    >
+      {() => (
+        <div role="group" aria-label={p.label}>
+          <p className="tb-head">
+            <b>{p.label}</b>
+          </p>
+          {p.children}
+        </div>
+      )}
+    </Drop>
+  );
+}
+
+/** One ruler for the three rules, to scale: where the account ends, where it stands, where it passes. */
+function Marks({ r }: { r: Ruler }) {
+  return (
+    <span className="tb-ruler" aria-hidden="true">
+      <i className="gone" style={{ width: `${r.floor}%` }} />
+      <i className="safe" style={{ left: `${r.floor}%`, width: `${Math.max(0, r.now - r.floor)}%` }} />
+      <i className="tick" style={{ left: `${r.maxLoss}%` }} />
+      <i className="tick" style={{ left: `${r.daily}%` }} />
+      {r.target !== undefined && <i className="tick goal" style={{ left: `${r.target}%` }} />}
+      <i className="now" style={{ left: `${r.now}%` }} />
+    </span>
+  );
+}
+
+/** The two losses that end the challenge, and what passes it or what it pays. */
+function Rules() {
+  const t = useTerm();
+  const { s, live, limits, product, asset } = t;
+  const next = useNext();
+  const stage = live.evaluation.stage;
+  if (isOver(stage)) {
+    const e = endedOf(stage, t.a.history.h);
+    return (
+      <div className="tb-rules tb-over">
+        <Rule wide label={e.label} value={e.text} tone="floor" title="What ended it">
+          {next ? <Step next={next} /> : null}
+        </Rule>
+      </div>
+    );
+  }
+  const near = (used: number) => (used >= CLOSE ? "floor" : undefined);
+  const { daily, maxLoss } = limits;
+  const reward = stage === Stage.Funded && s.target === undefined ? rewardOf(next) : undefined;
+  const toGo = s.target !== undefined && s.target > s.balance ? s.target - s.balance : 0n;
+  return (
+    <div className="tb-rules">
+      <Rule label="Max loss" value={money(maxLoss.left)} unit="left" tone={near(maxLoss.used)} title={`Equity below ${money(maxLoss.floor)} ends the challenge. ${usedText(maxLoss.used)}.`}>
+        <MaxFacts />
+      </Rule>
+      <Rule
+        label="Daily limit"
+        value={money(daily.left)}
+        unit="left"
+        tone={near(daily.used)}
+        title={`Equity below ${money(daily.floor)} ends the challenge today. ${usedText(daily.used)} of ${percent(product.limits.daily_bps)}. A new limit at 00:00 UTC.`}
+        extra={
+          <span className="tb-reset">
+            , new in <Reset />
+          </span>
+        }
+      >
+        <DailyFacts />
+      </Rule>
+      {reward ? (
+        <Rule goal label={reward.label} value={tokens(reward.amount)} unit={asset} tone={reward.ready ? "accent" : undefined} title={next?.kind === "funded" ? next.text : undefined}>
+          {next && <Step next={next} />}
+        </Rule>
+      ) : (
+        <Rule
+          goal
+          label={stage === Stage.Funded ? "Payouts open" : "Target"}
+          value={toGo > 0n ? money(toGo) : "Reached"}
+          unit={toGo > 0n ? "to go" : undefined}
+          tone={next?.kind === "passed" ? "accent" : undefined}
+          title={s.target === undefined ? undefined : `${stage === Stage.Funded ? "Payouts open" : "You pass"} at a balance of ${money(s.target)}.`}
+        >
+          <TargetFacts next={next} />
+        </Rule>
+      )}
+      <Marks r={rulerOf(product, s)} />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ the bar */
+
+/** The terminal's own bar: brand and the site's pages, the account and its menu, its figures and rules, the wallet. */
 export function TopBar() {
-  return <header className="t-top panel">TopBar</header>;
+  const acct = useRef<HTMLButtonElement>(null);
+  const [part, setPart] = useState<Part>();
+  return (
+    <header className="t-top panel">
+      <SiteMenu />
+      <AccountMenu btnRef={acct} onAccess={setPart} />
+      <Figures />
+      <Rules />
+      <span className="tb-grow" />
+      <div className="tb-wallet">
+        <WalletButton />
+      </div>
+      {part && (
+        <Access
+          part={part}
+          onClose={() => {
+            setPart(undefined);
+            acct.current?.focus();
+          }}
+        />
+      )}
+    </header>
+  );
+}
+
+/* ------------------------------------------------------------------ who may trade it */
+
+/** Longest access the venue allows, in days of ~5 s ledgers. */
+const MAX_DAYS = 30;
+const DAY_LEDGERS = 17_280;
+const LEDGER_SECS = 5;
+
+/**
+ * The one other key that may place and cancel orders on the account: a key in
+ * this browser (one-click trading) or an agent's. A dialog over the terminal:
+ * Escape closes it, and `onClose` gives the focus back.
+ */
+export function Access({ part, onClose }: { part: Part; onClose: () => void }) {
+  const { a, live } = useTerm();
+  const { connection } = useSession();
+  const ref = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const agent = live.delegate && !a.oneClick ? live.delegate : undefined;
+  const [form, setForm] = useState(part === "agent" && !agent);
+  const ends = useEnd(agent?.until_ledger);
+  // No close on cleanup: its close event would come after a second effect (React runs them twice in development)
+  // and drop the dialog. A dialog taken out of the page leaves the top layer by itself.
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (!d.open) d.showModal();
+    d.querySelector<HTMLElement>(`[data-part="${part}"] :is(input, button, a)`)?.focus();
+  }, [part]);
+  const shut = () => ref.current?.close();
+  const wallet = !!connection && !connection.signer.silent;
+  return (
+    <dialog ref={ref} className="t-access" aria-modal="true" aria-labelledby={title} onClose={onClose} onClick={(e) => e.target === ref.current && shut()}>
+      <div className="tb-sheet">
+        <h2 className="tb-title">
+          <span id={title}>Who may trade this account</span>
+          <button type="button" className="tb-x" aria-label="Close" onClick={shut}>
+            <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M5 5l8 8M13 5l-8 8" />
+            </svg>
+          </button>
+        </h2>
+        <section data-part="oneclick" aria-label="One-click trading">
+          <h3>One-click trading</h3>
+          {wallet || a.oneClick ? (
+            <>
+              <p className="soft">
+                {a.oneClick
+                  ? "One-click trading is on for about a day. Its key can only place and cancel orders."
+                  : `${a.lapsed ? "One-click trading has run out. " : ""}Every order asks your wallet. One-click trading lets a key in this browser place and cancel orders for a day. It can never move money.${agent ? " It replaces the agent’s key." : ""}`}
+              </p>
+              <p className="tb-acts">
+                <Button className="tb-btn plain" off={a.locked} onClick={() => void a.setOneClick(!a.oneClick)}>
+                  {a.oneClick ? "Turn it off" : "Turn on one-click trading"}
+                </Button>
+              </p>
+            </>
+          ) : (
+            <p className="soft">This wallet’s key signs in the browser without asking, so every order already goes out at one click.</p>
+          )}
+        </section>
+        <section data-part="agent" aria-label="An AI agent">
+          <h3>An AI agent</h3>
+          {form ? (
+            <AgentForm onDone={() => setForm(false)} />
+          ) : agent ? (
+            <>
+              <p className="soft">
+                The key <span className="mono">{short(agent.key)}</span> may trade this account until {ends ? `about ${ends}` : `ledger ${agent.until_ledger}`}. It can place
+                and cancel orders, not claim or move funds.
+              </p>
+              <p className="tb-acts">
+                <Button className="tb-btn plain" off={a.locked} onClick={() => void a.removeAccess()}>
+                  Remove its access
+                </Button>
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="soft">An agent with a key of its own can place and cancel orders here through the MCP server, for as many days as you give it.</p>
+              <p className="tb-acts">
+                <button type="button" className="tb-btn plain" onClick={() => setForm(true)}>
+                  Let an AI agent trade this account
+                </button>
+              </p>
+            </>
+          )}
+        </section>
+      </div>
+    </dialog>
+  );
+}
+
+function AgentForm({ onDone }: { onDone: () => void }) {
+  const { a } = useTerm();
+  const { network, connection } = useSession();
+  const [key, setKey] = useState("");
+  const [days, setDays] = useState(7);
+  const [secret, setSecret] = useState<string>();
+  const [copied, setCopied] = useState(false);
+  const [given, setGiven] = useState(false);
+  const typed = key.trim();
+  const problem =
+    typed && !isAccountAddress(typed)
+      ? typed.startsWith("S")
+        ? "That is a secret key. Enter the public one, which starts with G."
+        : "Enter the agent’s public key: 56 characters, starting with G."
+      : typed === connection?.signer.address
+        ? "That is your own key. An agent needs one of its own."
+        : undefined;
+  const prepare = (k: string) => (network.friendbotUrl ? ensureFunded(network, k).then(() => undefined) : Promise.resolve());
+  const make = () => {
+    const k = Keypair.random();
+    setKey(k.publicKey());
+    setSecret(k.secret());
+    setCopied(false);
+  };
+  const shown = secret && (
+    <div className="tb-secret">
+      <p className="soft">
+        Its secret key, shown only now and stored nowhere. Save it to a file of its own and start the agent’s MCP server with <span className="mono">ORBIT_AGENT_SECRET_FILE</span> set
+        to that file’s path. Keep it out of environment variables and chats.
+      </p>
+      <code className="mono">{secret}</code>
+      <button type="button" className="tb-link" onClick={() => void navigator.clipboard.writeText(secret).then(() => setCopied(true), () => undefined)}>
+        {copied ? "Copied" : "Copy it"}
+      </button>
+    </div>
+  );
+  if (given && secret) {
+    return (
+      <div className="tb-form">
+        <p>
+          <b>The agent has access.</b>
+        </p>
+        {shown}
+        <p className="tb-acts">
+          <button type="button" className="tb-btn plain" onClick={onDone}>
+            I have saved its key
+          </button>
+        </p>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="tb-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!typed || problem) return;
+        void a.giveAccess(typed, Math.min(days * DAY_LEDGERS, MAX_DAYS * DAY_LEDGERS), () => prepare(typed)).then((ok) => ok && (secret ? setGiven(true) : onDone()));
+      }}
+    >
+      <p className="soft">
+        The agent can place and cancel orders here, so it can also lose this challenge. It cannot claim, move funds or extend its access, and you can remove it at any
+        time.{a.oneClick && " It replaces one-click trading."}
+      </p>
+      <label className="tb-field">
+        <span>Agent’s public key</span>
+        <input
+          value={key}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="G…"
+          disabled={a.locked}
+          aria-invalid={!!problem || undefined}
+          onChange={(e) => {
+            setKey(e.target.value);
+            setSecret(undefined);
+          }}
+        />
+      </label>
+      <p className="tb-problem" aria-live="polite">
+        {problem}
+      </p>
+      <p className="tb-acts">
+        <Button className="tb-link" off={a.locked} onClick={make}>
+          Make a new key for it
+        </Button>
+      </p>
+      {shown}
+      <label className="tb-field tb-days">
+        <span>Days</span>
+        <input type="number" min={1} max={MAX_DAYS} value={days} onChange={(e) => setDays(Math.max(1, Math.min(MAX_DAYS, Math.floor(Number(e.target.value)) || 1)))} />
+      </label>
+      <p className="tb-acts">
+        <Button type="submit" className="tb-btn go" off={a.locked || !typed || !!problem}>
+          Give it access
+        </Button>
+        <Button className="tb-link" off={a.locked} onClick={onDone}>
+          Cancel
+        </Button>
+      </p>
+      {network.friendbotUrl && <p className="dim">The agent’s key also gets free test XLM for its network fees.</p>}
+    </form>
+  );
+}
+
+/** The day a ledger closes, roughly: ledgers take about five seconds. */
+function useEnd(ledger: number | undefined): string | undefined {
+  const { network } = useSession();
+  const { a } = useTerm();
+  const [end, setEnd] = useState<string>();
+  useEffect(() => {
+    setEnd(undefined);
+    if (ledger === undefined) return;
+    let on = true;
+    rpcServer(network)
+      .getLatestLedger()
+      .then(
+        ({ sequence }) => on && setEnd(day(Math.floor(a.now()) + (ledger - sequence) * LEDGER_SECS)),
+        () => undefined, // the ledger number is shown instead
+      );
+    return () => {
+      on = false;
+    };
+    // The account's clock only places the estimate; a new reading of it asks nothing new.
+  }, [network, ledger]);
+  return end;
 }
