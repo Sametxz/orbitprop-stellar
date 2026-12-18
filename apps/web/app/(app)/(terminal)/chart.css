@@ -1,4 +1,4 @@
-/* The trading terminal. */
+/* The terminal: the chart panel. Every rule starts with .term. */
 
 /* ---------- chart ---------- */
 /* What a canvas draws with: components/terminal/chart/inks.ts reads these. */
