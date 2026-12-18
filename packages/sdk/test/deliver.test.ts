@@ -125,9 +125,10 @@ test("a clock that is behind is made up for; a person who was too slow is told",
   const slow = call(server([late(-2)], []), false);
   await assert.rejects(slow.result, expired);
   assert.equal(slow.limits.length, 1, "and is not asked again");
-  // A network that calls everything late is not asked for ever.
+  // A network that calls everything late is not asked for ever; the second
+  // one, given time on the RPC's word, may still land until its time bound.
   const never = call(server([late(90)], []), true);
-  await assert.rejects(never.result, expired);
+  await assert.rejects(never.result, (e: unknown) => e instanceof TxPendingError);
   assert.equal(never.limits.length, 2);
 });
 
@@ -135,6 +136,24 @@ test("a clock that the network calls a year behind is not made up for", async ()
   const c = call(server([late(365 * 86_400)], []), true);
   await assert.rejects(c.result, (e: unknown) => e instanceof OrbitError && e.code === "ClockWrong");
   assert.deepEqual(c.limits, [60]);
+});
+
+test("a transaction given time for a clock the RPC calls behind is signed once, and a refusal of it is left open", async () => {
+  // The RPC says the clock is most of a day behind: the second transaction is valid that long.
+  const refusals = [
+    { status: "ERROR", errorResult: { result: "tx_insufficient_fee" } },
+    { status: "ERROR", errorResult: { result: "tx_bad_seq" } },
+    late(80_000),
+  ];
+  for (const second of refusals) {
+    const c = call(server([late(80_000), second], []), true);
+    await assert.rejects(c.result, (e: unknown) => e instanceof TxPendingError && e.expiresAt === 200 && e.hash.length === 64);
+    assert.equal(c.limits.length, 2, JSON.stringify(second));
+  }
+  // Nor is it signed again when the RPC says it failed.
+  const failed = call(server([late(80_000), { status: "PENDING" }], [{ status: "FAILED" }, landed]), true);
+  await assert.rejects(failed.result, (e: unknown) => e instanceof OrbitError && e.code === "TxFailed");
+  assert.equal(failed.limits.length, 2);
 });
 
 test("a call that failed is sent again, but never one that costs money", async () => {

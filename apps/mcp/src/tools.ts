@@ -175,6 +175,12 @@ export interface ToolsOptions {
   signer?: Signer;
   /** Largest notional (tokens, 7 decimals) one order may have. */
   maxNotional?: bigint;
+  /**
+   * The only owner whose accounts it lists and trades. Anyone can make the
+   * key the delegate of an account of their own, so without it the model
+   * has to tell the accounts apart by their owner.
+   */
+  owner?: string;
 }
 
 export class OrbitTools {
@@ -272,15 +278,24 @@ export class OrbitTools {
   async myAccounts() {
     const agent = this.agent;
     if (!agent) throw new Error("this server has no key, so it only reads: start it with ORBIT_AGENT_SECRET_FILE naming a file that holds one");
-    const reader = new LedgerReader(this.network, this.deployment.contracts.venue.id);
+    const reader = this.ledgerReader();
     const rows = (await reader.opened(challengePrograms(this.deployment))).found;
     const ids = rows.flatMap((r) => Array.from({ length: Number(r.count) }, (_, i) => r.first + BigInt(i)));
     const { ledger, found } = await reader.delegatedTo(agent, ids);
+    const owned = await Promise.all(found.map(async (f) => ({ ...f, owner: (await this.info(f.account)).owner })));
+    const accounts = owned
+      .filter((f) => this.opts.owner === undefined || f.owner === this.opts.owner)
+      .map((f) => ({ account: f.account.toString(), owner: f.owner, days_left: Math.round(((f.until - ledger) * 5) / 864) / 100 }));
     return {
       agent,
-      accounts: found.map((f) => ({ account: f.account.toString(), days_left: Math.round(((f.until - ledger) * 5) / 864) / 100 })),
-      ...(found.length === 0 && { note: `No account yet. Its owner opens it on the web site, chooses "Let an AI agent trade this account" and enters ${agent}.` }),
+      ...(this.opts.owner !== undefined && { owner: this.opts.owner }),
+      accounts,
+      ...(accounts.length === 0 && { note: `No account yet. Its owner opens it on the web site, chooses "Let an AI agent trade this account" and enters ${agent}.` }),
     };
+  }
+
+  private ledgerReader(): Pick<LedgerReader, "opened" | "delegatedTo"> {
+    return new LedgerReader(this.network, this.deployment.contracts.venue.id);
   }
 
   async getAccount(account: bigint) {
@@ -338,7 +353,7 @@ export class OrbitTools {
       finality_lag_secs: Number(info.finality_lag),
       freshness: fresh.level,
       delegate: delegate ? { key: delegate.key, until_ledger: delegate.until_ledger } : null,
-      this_server_can_trade: !!this.agent && delegate?.key === this.agent,
+      this_server_can_trade: !!this.agent && delegate?.key === this.agent && (this.opts.owner === undefined || info.owner === this.opts.owner),
     };
   }
 
@@ -413,7 +428,11 @@ export class OrbitTools {
       throw new Error("trading is off: start the server with ORBIT_AGENT_SECRET_FILE naming a file that holds a delegate key");
     }
     // Anyone may open an account with prices of their own and name this key its delegate.
-    await this.info(account);
+    const { owner } = await this.info(account);
+    // Or buy a challenge of their own and do the same.
+    if (this.opts.owner !== undefined && owner !== this.opts.owner) {
+      throw new Error(`account ${account} belongs to ${owner}, not to ${this.opts.owner} (ORBIT_AGENT_OWNER), so this server does not trade it`);
+    }
     if ((await this.venue.delegate(account))?.key !== this.agent) {
       throw new Error(
         `this server's key ${this.agent} is not the live delegate of account ${account}; ` +

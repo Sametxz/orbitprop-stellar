@@ -1,6 +1,6 @@
 import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { checkCovers } from "./covers.js";
-import { behindBy, deliver, pause } from "./deliver.js";
+import { behindBy, deliver, open, pause } from "./deliver.js";
 import { OrbitError } from "./errors.js";
 import { TESTNET_PASSPHRASE } from "./net.js";
 import type { Signer } from "./signers.js";
@@ -179,10 +179,14 @@ async function send<R, T>(
     if (sent.status === "SUCCESS") return unwrap(assembled.options.parseResultXdr(sent.tx.returnValue!));
     if (sent.status === "EXPIRED") throw late();
     if (sent.status === "FAILED") {
-      if (last || once) throw new OrbitError(name, "TxFailed");
+      if (last || once || behind > 0) throw new OrbitError(name, "TxFailed");
       continue;
     }
     const reason = refusal(sent.reply);
+    // Signed with time for a clock that only the RPC calls behind, it stays
+    // valid for as long as that RPC said, up to a day: its refusal does not
+    // show that it will not land, and another one is not signed.
+    if (behind > 0) throw open(name, assembled.signed!, reason);
     if (reason.endsWith("tx_too_late")) {
       // Either it took too long to sign, or the clock here is behind the network's: then use that one.
       if (last) throw late();

@@ -1064,6 +1064,9 @@ fn save_challenge(env: &Env, ch: &Challenge) {
     let key = DataKey::Challenge(ch.id);
     env.storage().persistent().set(&key, ch);
     bump_persistent(env, &key);
+    // The vault lives in the instance: a program that sells nothing new still
+    // runs the challenges it sold.
+    bump_instance(env);
 }
 
 fn bump_persistent(env: &Env, key: &DataKey) {

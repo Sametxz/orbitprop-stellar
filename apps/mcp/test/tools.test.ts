@@ -206,6 +206,38 @@ test("an account OrbitProp did not open is refused by every tool, before anythin
   assert.deepEqual(new Set(read), new Set(["info"]));
 });
 
+test("with an owner named, somebody else's account is neither listed nor traded, though its owner made the key its delegate", async () => {
+  const OWNER = "GOWNER";
+  const OTHER = "GOTHER";
+  const agent = "GAGENT";
+  const signer = { address: agent, signTransaction: async () => assert.fail("signed"), signAuthEntry: async () => assert.fail("signed") };
+  const tools = new OrbitTools(network, deployment, { signer, owner: OWNER });
+  const owners: Record<string, string> = { "1": OWNER, "2": OTHER };
+  const t = tools as unknown as Record<string, unknown>;
+  t.venue = {
+    info: async (id: bigint) => ({ ...info, owner: owners[id.toString()] }),
+    delegate: async () => ({ key: agent, until_ledger: 1_000 }),
+  };
+  t.ledgerReader = () => ({
+    opened: async () => ({ found: [{ first: 1n, count: 2n }] }),
+    delegatedTo: async () => ({ ledger: 0, found: [{ account: 1n, until: 1_000 }, { account: 2n, until: 1_000 }] }),
+  });
+  const mine = await tools.myAccounts();
+  assert.deepEqual(mine.accounts.map((a) => [a.account, a.owner]), [["1", OWNER]]);
+  const account = 2n;
+  const calls = [
+    () => tools.placeOrder({ account, market: "BTC", side: "long", notional: "1" }),
+    () => tools.setBrackets({ account, position: 1, stop_loss: "1" }),
+    () => tools.closePosition({ account, position: 1 }),
+    () => tools.cancelOrder({ account, order: 1 }),
+  ];
+  for (const call of calls) await assert.rejects(call(), /account 2 belongs to GOTHER, not to GOWNER/);
+  // Without an owner named, the list says whose each account is.
+  const open = new OrbitTools(network, deployment, { signer });
+  Object.assign(open as unknown as Record<string, unknown>, { venue: t.venue, ledgerReader: t.ledgerReader });
+  assert.deepEqual((await open.myAccounts()).accounts.map((a) => a.owner), [OWNER, OTHER]);
+});
+
 test("an account is told with its last prices, its floor and when it ends unused", async () => {
   const tools = new OrbitTools(network, deployment);
   const state = {

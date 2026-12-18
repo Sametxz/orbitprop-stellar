@@ -1112,3 +1112,26 @@ fn a_claim_after_the_account_expired_pays_what_its_positions_closed_at() {
     assert_eq!((vault.reserved, vault.total_paid), (0, owed));
     assert_eq!(s.balance(&s.program), vault.free);
 }
+
+/// A program that sells nothing new, like one that was replaced, still runs
+/// the challenges it sold: they keep it live.
+#[test]
+fn a_program_that_sells_nothing_new_stays_live_while_its_challenges_run() {
+    use soroban_sdk::testutils::storage::Instance as _;
+    let s = Setup::with_btc(&path(100, 200));
+    let c = s.client();
+    // Entries live 60 days at most.
+    s.env.ledger().set_max_entry_ttl(60 * DAY_LEDGERS);
+    c.add_product(&s.demo_sprint(), &true);
+    let id = c.join(&s.trader, &0);
+    s.round_trip(c.challenge(&id).account, 2);
+    // 40 days of ledgers on (the clock of these tests runs on its own), the
+    // trader moves on; nobody bought anything in between.
+    let seq = s.env.ledger().sequence();
+    s.env.ledger().set_sequence_number(seq + 40 * DAY_LEDGERS);
+    assert_eq!(c.progress(&s.trader, &id), Stage::Phase2);
+    let ttl = s
+        .env
+        .as_contract(&s.program, || s.env.storage().instance().get_ttl());
+    assert!(ttl >= BUMP_THRESHOLD, "{ttl}");
+}

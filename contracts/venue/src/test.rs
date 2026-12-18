@@ -1261,6 +1261,31 @@ fn delegates_trade_until_their_ledger() {
     c.place(&s.owner, &id, &long_btc(1));
 }
 
+#[test]
+fn a_venue_that_opens_nothing_new_stays_live_while_its_accounts_are_used() {
+    let s = Setup::new(&path(100, 0, 8), &path(10, 0, 8));
+    let c = s.client();
+    // Entries live 60 days at most, so the instance of a venue that stops
+    // opening accounts would be archived after that.
+    const DAY: u32 = 17_280;
+    s.env.ledger().set_max_entry_ttl(60 * DAY);
+    s.env.ledger().set_sequence_number(1_000);
+    let id = s.open();
+    let oracle = DemoOracleClient::new(&s.env, &s.oracle);
+    for step in 1..=9u32 {
+        // Every 20 days the account is used, and its price source kept alive.
+        s.env.ledger().set_sequence_number(1_000 + step * 20 * DAY);
+        s.at(START_TIME + u64::from(step) * 20 * 86_400);
+        oracle.extend_ttl();
+        c.advance(&id, &u64::MAX);
+    }
+    use soroban_sdk::testutils::storage::Instance as _;
+    let ttl = s
+        .env
+        .as_contract(&s.venue, || s.env.storage().instance().get_ttl());
+    assert!(ttl >= 30 * DAY, "{ttl}");
+}
+
 // ---- What the heaviest calls use, with the release WASM and metered like the
 // network. They need `stellar contract build` first, so they are ignored by
 // default; CI runs them right after the build (`cargo test -p venue -- --ignored`). ----

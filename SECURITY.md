@@ -22,7 +22,7 @@ anyone can check it. Here is who can affect what.
 | `prop_challenge` admin | Add products; switch their sale on or off; withdraw vault funds not reserved for payouts | Upgrade the contract (no upgrade function); change a product once it is added, sold or not; end, change or pay a challenge; touch reserved payout funds. Each challenge's payouts are bounded by its lifetime cap, reserved at join | `/verify` (hash, wiring, vault, cap below fee on the demo product) |
 | Anyone | Fund the vault; advance any account; extend the Reflector archive; record that a challenge is over (`release`); open venue accounts as their own manager, in any owner's name (the venue checks only the manager), so a list of accounts by owner must also filter by manager (the app lists them through the program) | Change an outcome: advancing and archiving only choose when final ticks are written, and `release` does nothing while the challenge goes on. Not archiving a tick within the feed's history does lose that price for everyone (see "Trust window") | Core property tests; `verify_account` |
 | Keeper (ours, on Fly.io) | Choose when accounts are advanced, the archive is extended and the end of a challenge is recorded | Change outcomes; a trader or anyone can do the same instead. It archives prices first in every pass and follows only accounts our programs opened; after a restart it reads past everybody else's 200 at a time, so opening many does not hold up prices or orders. If it stays down for about a day and nobody else archives, ticks are lost as gaps (see "Trust window") | The account page advances by itself when the keeper falls behind (guest and one-click keys; with another wallet it offers a button) |
-| Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke (orders it left stay in force until they are cancelled). The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract. The server refuses accounts our programs did not open, since a stranger can open one with texts and prices of their own and name the agent's key its delegate | `get_account` shows the delegate and its last ledger |
+| Delegate key (one-click session or an agent) | Place, change and cancel orders on one account until a ledger; that includes trading badly: it can lose the challenge and pay trading fees | Claim payouts, withdraw or move funds; outlive its ledger or the owner's revoke (orders it left stay in force until they are cancelled). The MCP server's `ORBIT_AGENT_MAX_NOTIONAL` is a limit of that server, not of the contract. The server refuses accounts our programs did not open, since a stranger can open one with texts and prices of their own and name the agent's key its delegate. A stranger can also buy a challenge and name the agent's key its delegate, to have it traded on the agent's fees: `ORBIT_AGENT_OWNER` makes the server refuse every other owner's accounts, and without it `my_accounts` shows each account's owner | `get_account` shows the delegate and its last ledger |
 | Reflector's operators | Publish the prices of the 10K to 100K plans | Rewrite a price once it is archived | `/verify` shows the feed address and the newest prices next to Chainlink's. The contracts take a price as it comes (see "If something stops") |
 | `demo_oracle` (Sprint plan) | Serve a synthetic series loaded before sealing. The whole series is public, so anyone can know every future price: Sprint is a demo, and its lifetime payout cap (8 USDC) is below its fee (10 USDC), so knowing the future does not pay. The plans on Reflector are the real test | Change it: sealing removed its admin | `/verify` (sealed, series hash) |
 | Web app server | Choose which contract ids the page reads and serve the page's code. That code can read the guest and one-click keys the page keeps in the browser (test networks only) and sign with them | Sign with a wallet without your approval in that wallet. A script from elsewhere does not run: every address has a content security policy, and pages may only talk to the network's servers | The same checks from the SDK (`verifyContracts`, `verifyLinks`, `verifyAccount`) with your own deployment file |
@@ -46,7 +46,10 @@ same one. Two independent things prevent it:
   - The network fee is at most 20 XLM (ours came to 5.3 at most), or 400 on
     the test network, where XLM is free and storing something gets dear at
     once when the network is full, and the transaction expires after one to three minutes. A clock more than a day
-    behind the network's is refused.
+    behind the network's is refused. When the RPC says the clock is behind,
+    the call is signed once more with that much more time; if that one is
+    refused too, it is reported as open until its time bound, since only the
+    RPC's word says it will not land, and it is never signed again.
   - A purchase that failed is not sent again by itself.
 
 ## Accounts of a challenge
@@ -148,7 +151,7 @@ same one. Two independent things prevent it:
 | The website | It only makes calls to the contracts. The SDK, the scripts and the MCP server make the same ones |
 | The vault's free funds | No further challenge can be sold. Those sold have their payouts reserved |
 | The admin | No new products and no withdrawals. Sold challenges, payouts and the recording of ends need no admin |
-| An entry's time in storage | The network archives an entry that nobody has written to for one to six months. Calls that need it fail until somebody restores it; nothing is lost or read as missing |
+| An entry's time in storage | The network archives an entry that nobody has written to for one to six months. Calls that need it fail until somebody restores it; nothing is lost or read as missing. The venue and the program extend their own instance whenever they save an account or a challenge, so one that was replaced stays live while what it sold runs on (contracts deployed before 18 Dec 2026 did so only when they opened an account or sold a challenge). The demo oracle's `extend_ttl` keeps its series live; anyone may call it |
 
 ## What was attacked
 
@@ -255,6 +258,10 @@ their free funds are 0:
 - The MCP server trades only for accounts whose live delegate is its key;
   use a key made for the agent, never the owner's, and give it to the server
   in a file (`ORBIT_AGENT_SECRET_FILE`).
+- A reflector-adapter is deployed by a new key of its own. Its constructor
+  calls the Reflector feed, which its operators can change, and whatever that
+  call asks for would be authorised under the deployment's signature: signed
+  by the deployer, the program's admin, it could reach the vault's free funds.
 
 ## Verification and its limits
 

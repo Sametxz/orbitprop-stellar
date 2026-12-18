@@ -1318,6 +1318,8 @@ fn save_state(env: &Env, id: u64, acc: &Account) {
     env.storage()
         .persistent()
         .extend_ttl(&DataKey::Info(id), BUMP_THRESHOLD, max);
+    // And the venue itself: one that opens no new accounts still runs these.
+    extend_instance(env);
 }
 
 fn load_state(env: &Env, id: u64) -> Result<Account, Error> {
