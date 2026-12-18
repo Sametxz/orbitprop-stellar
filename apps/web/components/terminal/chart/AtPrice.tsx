@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { choicesAt, type Choice } from "@/lib/at-price";
 import { price, signedPercent } from "@/lib/format";
-import { useDesk } from "../Shell";
+import { useDesk } from "../desk";
 import { useTerm } from "../useTerminal";
 import type { Pick } from "./PriceChart";
 

@@ -19,7 +19,7 @@ import { readPending, sortPending } from "@/lib/pending";
 import { breaches, breakEven, inReach, share } from "@/lib/risk";
 import { daysOf, netOf, report } from "@/lib/stats";
 import { orderTitle, positionTitle, type Known } from "@/lib/titles";
-import { useDesk, type Tab } from "./Shell";
+import { useDesk, type Tab } from "./desk";
 import { toneOf } from "./ui";
 import { useTerm, type Term } from "./useTerminal";
 

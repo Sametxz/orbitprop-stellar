@@ -9,25 +9,9 @@ import { minutes, useClock } from "@/components/app/Status";
 import { outcome } from "@/components/app/useFlows";
 import { isOver, secondsLeft, type Flow } from "@/lib/flow";
 import { clock } from "@/lib/format";
-import { actOf, takesKeys, type Act, type Where } from "@/lib/keys";
-import { useDesk, type Desk } from "./Shell";
+import { CHART_KEY, actOf, takesKeys, type Where } from "@/lib/keys";
+import { useDesk, type Desk } from "./desk";
 import { useTerm, type Term } from "./useTerminal";
-
-/**
- * The chart's own keys (candles, drawing tools) are sent to it as this event
- * on `window`, with the {@link Act} as its detail. The chart calls
- * preventDefault() when it acted, and marks its root with `data-keys` so that
- * the sheet of shortcuts lists them.
- */
-export const CHART_KEY = "orbit:key";
-
-/** Keys of the terminal's frame, beside those of lib/keys.ts: they too only show and hide. */
-type Frame = { do: "full" } | { do: "fold" };
-function frameOf(e: KeyboardEvent, w: Where): Frame | undefined {
-  if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || w.typing || w.covered) return undefined;
-  const k = e.key.toLowerCase();
-  return k === "f" ? { do: "full" } : k === "d" ? { do: "fold" } : undefined;
-}
 
 /** The order form's size field, on a phone in its own view, as anything that wants an order typed does. */
 function typeSize(desk: Desk) {
@@ -49,7 +33,7 @@ function useKeys(t: Term, desk: Desk, help: () => void, covered: boolean) {
         may: t.may,
         markets: t.setup.info.markets.length,
       };
-      const act: Act | Frame | undefined = actOf(e, w) ?? frameOf(e, w);
+      const act = actOf(e, w);
       if (!act) return;
       switch (act.do) {
         case "market":
@@ -233,6 +217,7 @@ function Sheet({ onClose, may, markets }: { onClose: () => void; may: boolean; m
                   ["Shorter, longer candles", "[ ]"],
                   ["Trend line, horizontal line", "T, H"],
                   ["Measure", "R"],
+                  ["Put the tool away", "Esc"],
                 ] as Array<[string, string]>)
               : []),
           ])}

@@ -18,7 +18,6 @@ import { useSaved } from "./useSaved";
 import { useTerm } from "./useTerminal";
 
 // Panels used to import these from here; desk.ts has them, so that nothing imports in a circle.
-export { useDesk, type Desk, type Tab, type View } from "./desk";
 
 const PHONE = "(max-width: 999px)";
 const onResize = (f: () => void) => {
@@ -40,10 +39,10 @@ function useDeskState(): { desk: Desk; height: number; setHeight: (px: number) =
   const [height, setHeight] = useSaved<number>("orbit:term:books", readHeight);
   const [full, setFull] = useState(false);
   const fold = useCallback((on?: boolean) => setFolded((f) => on ?? !f), [setFolded]);
-  // Escape leaves the full-screen chart, wherever the focus is.
+  // Escape leaves the full-screen chart, wherever the focus is, unless it closed something else first.
   useEffect(() => {
     if (!full) return;
-    const off = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    const off = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && setFull(false);
     addEventListener("keydown", off);
     return () => removeEventListener("keydown", off);
   }, [full]);

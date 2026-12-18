@@ -6,13 +6,12 @@ import { seriesOf } from "@/components/app/usePrices";
 import { candles, frameName, frames, span } from "@/lib/candles";
 import { readDrawings, type Drawing, type Tool } from "@/lib/drawings";
 import { assetLabel, clock, price, signedPercent } from "@/lib/format";
-import { takesKeys, type Act } from "@/lib/keys";
+import { CHART_KEY, takesKeys, type Act } from "@/lib/keys";
 import { fillOf, windowName, windowOf } from "@/lib/market";
 import { AtPrice } from "./chart/AtPrice";
 import { PriceChart, type ChartKind, type Pick, type Studies } from "./chart/PriceChart";
 import { useLevels } from "./chart/useLevels";
-import { useDesk } from "./Shell";
-import { CHART_KEY } from "./StatusBar";
+import { useDesk } from "./desk";
 import { Menu, toneOf } from "./ui";
 import { useSaved } from "./useSaved";
 import { useTerm } from "./useTerminal";
@@ -97,6 +96,9 @@ export function ChartPanel() {
   const setSize = useCallback((s: number) => setLook((l) => ({ ...l, size: { ...l.size, [String(resolution)]: s } })), [setLook, resolution]);
 
   const [tool, setTool] = useState<Tool>();
+  /** The tool in hand when a key comes. */
+  const held = useRef(tool);
+  held.current = tool;
   // Kept in this browser for each market of prices of this pace: real prices and the demo's are different markets.
   const [drawings, setDrawings] = useSaved<Record<string, Drawing[]>>(`orbit:term:drawings:${resolution}`, readDrawings);
   const drawn = useMemo(() => drawings[name] ?? [], [drawings, name]);
@@ -124,15 +126,19 @@ export function ChartPanel() {
       } else return;
       e.preventDefault();
     };
-    // Escape puts the tool away; in full screen the frame leaves it too.
+    // Escape puts the tool away, and only that: the full screen stays for the next one. A menu open
+    // over it closes first (ui.tsx), and a field keeps its own Escape.
     const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !takesKeys(document.activeElement as HTMLElement | null)) setTool(undefined);
+      if (e.key !== "Escape" || e.defaultPrevented || !held.current || document.querySelector(".term .t-pop")) return;
+      if (takesKeys(document.activeElement as HTMLElement | null)) return;
+      setTool(undefined);
+      e.preventDefault();
     };
     addEventListener(CHART_KEY, on);
-    addEventListener("keydown", esc);
+    addEventListener("keydown", esc, true);
     return () => {
       removeEventListener(CHART_KEY, on);
-      removeEventListener("keydown", esc);
+      removeEventListener("keydown", esc, true);
     };
   }, [all.all, size, setSize]);
 

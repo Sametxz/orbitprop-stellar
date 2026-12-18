@@ -6,7 +6,7 @@ import { Stage, isOver } from "@orbitprop/sdk";
 import { money, signed, signedPercent, tokens } from "@/lib/format";
 import { share } from "@/lib/risk";
 import { Notes } from "./Notes";
-import { useDesk } from "./Shell";
+import { useDesk } from "./desk";
 import { Access, AccountItems, DailyFacts, MaxFacts, Reset, TargetFacts, type Part } from "./TopBar";
 import { toneOf } from "./ui";
 import { useTerm } from "./useTerminal";

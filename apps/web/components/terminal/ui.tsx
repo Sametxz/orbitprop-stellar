@@ -18,16 +18,19 @@ export function usePop<T extends HTMLElement = HTMLDivElement>() {
     const out = (e: Event) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
+    // Before anything under it: one Escape closes what lies on top, and nothing else (the full screen stays).
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
       setOpen(false);
       if (ref.current?.contains(document.activeElement)) back.current?.focus();
     };
     addEventListener("pointerdown", out);
-    addEventListener("keydown", esc);
+    addEventListener("keydown", esc, true);
     return () => {
       removeEventListener("pointerdown", out);
-      removeEventListener("keydown", esc);
+      removeEventListener("keydown", esc, true);
     };
   }, [open]);
   return { open, setOpen, ref, back };

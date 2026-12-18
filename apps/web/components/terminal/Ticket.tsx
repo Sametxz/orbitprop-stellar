@@ -7,7 +7,7 @@ import { clock, money, price, signed, signedPercent, tokens, typed, units } from
 import { fillOf } from "@/lib/market";
 import type { Kind } from "@/lib/order";
 import { share } from "@/lib/risk";
-import { useDesk } from "./Shell";
+import { useDesk } from "./desk";
 import { toneOf } from "./ui";
 import { useSaved } from "./useSaved";
 import { useTerm } from "./useTerminal";

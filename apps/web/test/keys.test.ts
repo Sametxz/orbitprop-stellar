@@ -9,7 +9,7 @@ const ALL = [..."abcdefghijklmnopqrstuvwxyz0123456789?[]/ ", "Enter", "Escape", 
 
 test("no key sends, closes or cancels: each only looks around or fills the form", () => {
   const does = new Set(ALL.flatMap((k) => actOf(press(k), here)?.do ?? []));
-  assert.deepEqual([...does].sort(), ["candles", "draft", "help", "market", "size", "tool"]);
+  assert.deepEqual([...does].sort(), ["candles", "draft", "fold", "full", "help", "market", "size", "tool"]);
   for (const k of ["Enter", "Escape", "Delete", "Backspace", " "]) assert.equal(actOf(press(k), here), undefined);
 });
 
@@ -21,9 +21,12 @@ test("nothing while typing, under a window, held down, or with another key", () 
   }
 });
 
-test("a visitor has no form to fill", () => {
+test("a visitor has no form to fill, but looks around as anyone does", () => {
   assert.deepEqual([..."bsmlkz"].map((k) => actOf(press(k), { ...here, may: false })), Array(6).fill(undefined));
   assert.deepEqual(actOf(press("2"), { ...here, may: false }), { do: "market", market: 1 });
+  assert.deepEqual(actOf(press("f"), { ...here, may: false }), { do: "full" });
+  assert.deepEqual(actOf(press("D"), { ...here, may: false }), { do: "fold" });
+  assert.deepEqual(actOf(press("h"), { ...here, may: false }), { do: "tool", tool: "level" });
 });
 
 test("markets by number, and letters also as capitals", () => {

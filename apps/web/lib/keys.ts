@@ -5,12 +5,22 @@ import { Side } from "@orbitprop/sdk";
 import type { Tool } from "./drawings.ts";
 import type { Kind } from "./order.ts";
 
+/**
+ * The chart's own keys (candles, drawing tools) are sent to it as this event
+ * on `window`, with the {@link Act} as its detail. The chart calls
+ * preventDefault() when it acted, and marks its root with `data-keys` so that
+ * the sheet of shortcuts lists them; a key nobody takes stays the browser's.
+ */
+export const CHART_KEY = "orbit:key";
+
 export type Act =
   | { do: "market"; market: number }
   | { do: "draft"; side?: Side; kind?: Kind }
   | { do: "size" }
   | { do: "candles"; step: 1 | -1 }
   | { do: "tool"; tool: Tool }
+  | { do: "full" }
+  | { do: "fold" }
   | { do: "help" };
 
 interface Press {
@@ -50,6 +60,10 @@ export function actOf(e: Press, w: Where): Act | undefined {
       return { do: "tool", tool: "level" };
     case "r":
       return { do: "tool", tool: "measure" };
+    case "f":
+      return { do: "full" };
+    case "d":
+      return { do: "fold" };
   }
   if (!w.may) return undefined;
   switch (key) {
