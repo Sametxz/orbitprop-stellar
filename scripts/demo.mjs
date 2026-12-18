@@ -125,7 +125,9 @@ async function loop(key, { brackets }) {
   log(`${name}: flat, balance ${formatUnits(s.balance)} (start ${formatUnits(entry.product.limits.start)})`);
 
   const e = await program.evaluate(id);
-  const shown = (m) => (m.unit === Unit.Seconds ? `${m.value} s` : `${formatUnits(m.value)}/${formatUnits(m.goal)}`);
+  // A goal of 0 means the metric has none (room to the floor, what is claimable): no "/0".
+  const shown = (m) =>
+    m.unit === Unit.Seconds ? `${m.value} s` : m.goal ? `${formatUnits(m.value)}/${formatUnits(m.goal)}` : formatUnits(m.value);
   log(`${name}: stage ${Stage[e.stage]}; ${e.metrics.map((m) => `${m.label} ${shown(m)}`).join(", ")}`);
 }
 
