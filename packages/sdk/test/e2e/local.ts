@@ -144,17 +144,20 @@ async function main() {
   await venue.revokeDelegate(account);
   assert.equal(await venue.delegate(account), undefined);
 
-  // The owner closes; the brackets go with the position.
+  // The owner closes; the brackets go with the position. This waits for the
+  // stored state: `view` works the account out in memory up to now and can
+  // show the close before a transaction has written it, and the events read
+  // below exist only once one has.
   await venue.closeMarket(account, order);
   for (let i = 0; i < 30; i++) {
     await sleep(2_000);
     await venue.advance(account);
-    const v = await venue.view(account);
-    if (v.state.positions.length === 0 && v.state.orders.length === 0) break;
+    const s = await venue.state(account);
+    if (s.positions.length === 0 && s.orders.length === 0) break;
   }
-  const after = await venue.view(account);
-  assert.equal(after.state.positions.length, 0, "close did not fill");
-  assert.equal(after.state.orders.length, 0, "brackets were not dropped with the position");
+  const after = await venue.state(account);
+  assert.equal(after.positions.length, 0, "close did not fill");
+  assert.equal(after.orders.length, 0, "brackets were not dropped with the position");
 
   // Events for this account, read back and decoded.
   const reader = new EventReader(network, deployment);
