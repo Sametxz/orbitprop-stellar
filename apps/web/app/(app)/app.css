@@ -655,11 +655,7 @@ dialog .wallets li {
 .down {
   color: var(--down);
 }
-/*
- * The desk is a tool: on a wide screen it is one screen high, with the chart,
- * the order form and the positions side by side, and each part scrolls by
- * itself. What is below it (notes, contracts, links) follows on scrolling.
- */
+/* Figures set closer, as in a challenge's row on the dashboard. */
 .figures.tight {
   gap: 14px 28px;
 }
@@ -673,7 +669,7 @@ dialog .wallets li {
   color: var(--down);
 }
 
-/* The message sits over the bar at the top, beside the wallet button: never over the chart. */
+/* Messages (Toasts in components/app/Status.tsx): their own look; the terminal places them (books.css). */
 .toasts {
   position: fixed;
   z-index: 40;
