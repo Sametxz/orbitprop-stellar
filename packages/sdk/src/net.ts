@@ -76,6 +76,8 @@ export interface Deployment {
       replaces?: string[];
     };
   };
+  /** Our keeper's address: whoever wants to know whether it runs looks at its account. */
+  keeper?: string;
   /** Deployments with a venue of their own that this one took the place of, newest first. */
   earlier?: Array<{ deployedAt?: string; venue: string; programs: string[] }>;
 }
@@ -116,6 +118,7 @@ export function parseDeployment(json: unknown, network: Network): Deployment {
     throw new Error("deployment: prop_challenge.asset needs a code and an issuer");
   }
   if (!replacedPrograms(d).every(id)) throw new Error("deployment: a replaced program has no valid id");
+  if (d.keeper !== undefined && !/^G[A-Z2-7]{55}$/.test(d.keeper)) throw new Error("deployment: the keeper's address is not valid");
   return d;
 }
 

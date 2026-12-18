@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FAR_APART, Keypair, keypairSigner, Stage, Status, type Deployment, type Network } from "@orbitprop/sdk";
-import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, CHUNK, CHUNKS_PER_PASS, COMPARE_EVERY_SECS, Keeper, LOW_BALANCE, PAGES_PER_PASS, RELEASES_PER_PASS } from "../src/keeper.js";
+import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, CHUNK, CHUNKS_PER_PASS, COMPARE_EVERY_SECS, Keeper, LOW_BALANCE, PAGES_PER_PASS, REFUEL_BELOW, RELEASES_PER_PASS, VAULT_EVERY_SECS, VAULT_SALES } from "../src/keeper.js";
 
 // No RPC is reached: what the keeper reads is replaced.
 const network: Network = {
@@ -90,6 +90,50 @@ test("a replaced adapter is kept up to date next to the current one", async () =
   );
   // Each archive raises its own alert.
   assert.deepEqual(logs.filter((l) => l.alert === "archive-behind").map((l) => l.adapter), ["adapter-1"]);
+});
+
+test("a keeper that runs low on XLM asks for more where it is free, and says so either way", async () => {
+  const { k, logs, at } = keeper();
+  const own = k as unknown as { balance: () => Promise<bigint>; refuel?: () => Promise<void>; checkBalance: () => Promise<void> };
+  let xlm = REFUEL_BELOW, asked = 0;
+  own.balance = async () => xlm;
+  own.refuel = async () => void asked++;
+  at(1_000_000);
+  await own.checkBalance();
+  assert.equal(asked, 0);
+  xlm = LOW_BALANCE - 1n;
+  at(1_000_600);
+  await own.checkBalance();
+  assert.equal(asked, 1);
+  assert.deepEqual(logs.map((l) => l.alert ?? (l.refuelled ? "refuelled" : undefined)), ["low-balance", "refuelled"]);
+  // A friendbot that refuses stops nothing else.
+  own.refuel = async () => Promise.reject(new Error("friendbot 429"));
+  at(1_001_200);
+  await own.checkBalance();
+  assert.equal(logs.at(-1)!.error, "friendbot 429");
+});
+
+test("a vault that is nearly sold out is added to, once every ten minutes", async () => {
+  const { k, logs, at } = keeper();
+  const own = k as unknown as { vault: { read: () => Promise<{ free: bigint; largest: bigint }>; refill?: () => Promise<bigint> }; checkVault: () => Promise<void> };
+  let free = 100n * VAULT_SALES, added = 0;
+  own.vault = { read: async () => ({ free, largest: 100n }), refill: async () => (added++, 50n) };
+  at(1_000_000);
+  await own.checkVault();
+  assert.equal(added, 0);
+  free -= 1n;
+  at(1_000_000 + VAULT_EVERY_SECS - 1);
+  await own.checkVault();
+  assert.equal(added, 0);
+  at(1_000_000 + VAULT_EVERY_SECS);
+  await own.checkVault();
+  assert.equal(added, 1);
+  assert.deepEqual(logs.map((l) => l.alert ?? "added"), ["vault-low", "added"]);
+  // Where nothing is free it only says so.
+  own.vault = { read: async () => ({ free: 0n, largest: 100n }) };
+  at(1_000_000 + 2 * VAULT_EVERY_SECS);
+  await own.checkVault();
+  assert.equal(logs.at(-1)!.alert, "vault-low");
 });
 
 test("an archive within the alert window raises nothing", async () => {

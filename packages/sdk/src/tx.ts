@@ -2,6 +2,7 @@ import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { checkCovers } from "./covers.js";
 import { deliver, pause } from "./deliver.js";
 import { OrbitError } from "./errors.js";
+import { TESTNET_PASSPHRASE } from "./net.js";
 import type { Signer } from "./signers.js";
 import { formatUnits } from "./units.js";
 
@@ -71,9 +72,20 @@ const MAX_BEHIND_SECS = 86_400;
 /**
  * The most a transaction may cost, in stroops (20 XLM). The simulation says
  * what a call costs, and whatever contract the call reaches has a say in it.
- * Our own offered at most 4.2 XLM (archiving prices; a purchase 2.9).
+ * Our own offered at most 5.3 XLM (archiving prices, 17 December 2026; a
+ * purchase 3.1).
  */
 export const MAX_FEE = 200_000_000n;
+
+/**
+ * The same on the test network, where XLM is free: 400 XLM, and a transaction
+ * can offer 429. What an entry costs there goes up with all that the network
+ * stores, and jumps once that is more than its target: the 5 XLM above become
+ * 23 at 0.02 % more than the target, and 160 at 0.15 %.
+ */
+export const MAX_TEST_FEE = 4_000_000_000n;
+
+const maxFee = (passphrase: string | undefined): bigint => (passphrase === TESTNET_PASSPHRASE ? MAX_TEST_FEE : MAX_FEE);
 
 /** How a transaction is sent, where it differs from the usual. */
 export interface WriteOptions {
@@ -154,7 +166,7 @@ async function send<R, T>(
     checkCovers(name, assembled, covers);
     if (adjust) adjustData(assembled, adjust);
     const fee = BigInt(assembled.simulationData.transactionData.resourceFee);
-    if (fee > MAX_FEE) throw new OrbitError(name, "FeeTooHigh", `it asks for up to ${formatUnits(fee)} XLM`);
+    if (fee > maxFee(assembled.options.networkPassphrase)) throw new OrbitError(name, "FeeTooHigh", `it asks for up to ${formatUnits(fee)} XLM`);
     // `sign` starts the time bound, so it counts from when the wallet asks.
     assembled.options.timeoutInSeconds = (signer.silent ? VALID_SECS.silent : VALID_SECS.asks) + behind;
     await assembled.sign();

@@ -58,6 +58,10 @@ import { parseToml } from "./lib/toml.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
+// A misspelt option must not deploy anything.
+const OPTIONS = ["--", "--wasm-from-ci", "--fund", "--program-only", "--replace", "--no-retire", "--retire", "--prebuilt"];
+const unknown = args.filter((a) => a.startsWith("-") && !OPTIONS.includes(a));
+if (unknown.length > 0) throw new Error(`unknown option ${unknown.join(", ")}; there are ${OPTIONS.slice(1).join(", ")}`);
 const ciFlag = args.indexOf("--wasm-from-ci");
 const CI_RUN = ciFlag >= 0 ? args[ciFlag + 1] : undefined;
 if (ciFlag >= 0 && !/^\d+$/.test(CI_RUN ?? "")) throw new Error("--wasm-from-ci needs a GitHub Actions run id");
@@ -84,6 +88,10 @@ const configDir = join(root, ".orbit");
 /** What is recorded about this network's contracts. */
 const RECORD = join(root, "deployments", `${NETWORK}.json`);
 if (REPLACE && !existsSync(RECORD)) throw new Error(`--replace: deployments/${NETWORK}.json names no deployment to take the place of`);
+// People have challenges on the contracts of a public network: only whoever says so puts others in their place.
+if (NETWORK !== "local" && existsSync(RECORD) && !REPLACE && !PROGRAM_ONLY && FUND === undefined && !RETIRE) {
+  throw new Error(`deployments/${NETWORK}.json names contracts that are in use. --replace takes them off the site for new ones; --fund <n> only adds to the vault`);
+}
 let wasmDir = join(root, "target", "wasm32v1-none", "release");
 /** The CI run the WASMs come from, recorded in the deployment. */
 let build;
@@ -780,6 +788,7 @@ async function main() {
     startLedger,
     networkPassphrase: network.networkPassphrase,
     deployedAt: new Date().toISOString(),
+    ...(before?.keeper ? { keeper: before.keeper } : {}),
     ...(build ? { build } : {}),
     contracts: {
       demo_oracle: { id: oracle, wasmSha256: sha256File(oracleWasm), t0, series: "synthetic" },
