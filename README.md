@@ -55,6 +55,11 @@ pnpm orders               # 8 to 32 min: every kind of order made to happen on t
 pnpm proofs               # ~2 min: cheat attempts put on chain (see below)
 ```
 
+On 18 Dec 2026 `pnpm i`, `pnpm demo` (60 s) and `pnpm proofs` (102 s; without
+the deployer key it skips the admin's attempt) ran on a fresh clone with no
+keys, and so did the MCP server's read tools, built as in
+[apps/mcp/README.md](apps/mcp/README.md).
+
 `pnpm showcase` takes a fresh key through phase 1, phase 2 and a funded
 account to a claim. It trades with foresight: the demo oracle's series is
 public by design, and the script recomputes it (after checking it against
