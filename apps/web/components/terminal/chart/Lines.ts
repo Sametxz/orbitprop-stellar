@@ -155,6 +155,17 @@ export class Lines implements ISeriesPrimitive<Time> {
   isFolded() {
     return this.folded;
   }
+  /** The left edge of the tags' boxes between two heights of the pane, if one is there; folded, they show none. */
+  tagEdge(top: number, bottom: number): number | undefined {
+    const width = this.on?.chart.timeScale().width();
+    if (!width || this.folded) return undefined;
+    let edge: number | undefined;
+    for (const r of this.rows) {
+      const box = this.widths.get(r.id) ?? 0;
+      if (box && r.top < bottom && r.top + TAG > top) edge = Math.min(edge ?? width, width - AXIS_GAP - box);
+    }
+    return edge;
+  }
 
   updateAllViews() {
     this.place();

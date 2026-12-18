@@ -1,4 +1,5 @@
 import type { IPrimitivePaneView, ISeriesPrimitive, SeriesAttachedParameter, Time } from "lightweight-charts";
+import { placeName } from "@/lib/extremes";
 
 /** One candle's reach, in the chart's own numbers. */
 export interface Reach {
@@ -15,7 +16,6 @@ interface Mark {
   above: boolean;
 }
 
-const LEADER = 18;
 /** The chart library's attribution logo: 35 by 19 px, 10 px from the bottom left corner of the pane, over the canvas. */
 const LOGO = { left: 10, width: 35, bottom: 10, height: 19 };
 const ROOM = 4;
@@ -31,6 +31,8 @@ export class Extremes implements ISeriesPrimitive<Time> {
     private readonly format: (v: number) => string,
     color: string,
     font: string,
+    /** The left edge of the tags at the price axis between two heights of the pane, if any is there. */
+    private readonly tags?: (top: number, bottom: number) => number | undefined,
   ) {
     const draw = (ctx: CanvasRenderingContext2D, height: number) => {
       ctx.font = `500 12px ${font}`;
@@ -43,14 +45,8 @@ export class Extremes implements ISeriesPrimitive<Time> {
         // Away from the candles: up for the highest, down for the lowest.
         const y = Math.round(m.y + (m.above ? -7 : 7)) + 0.5;
         const width = ctx.measureText(m.text).width;
-        let right = m.right;
-        let to = m.x + (right ? LEADER : -LEADER);
-        const start = right ? to + 5 : to - 5 - width;
-        // A name that would go under the logo is written past it, on its right.
-        if (y + 8 > logo.top && y - 8 < logo.bottom && start < logo.right && start + width > logo.left) {
-          right = true;
-          to = Math.max(m.x + LEADER, logo.right - 5);
-        }
+        // Not under a tag at the price axis, nor over the logo.
+        const { right, to } = placeName(m.x, y, width, m.right, { tag: this.tags?.(y - 9, y + 9), logo });
         ctx.beginPath();
         ctx.moveTo(m.x, m.y);
         ctx.lineTo(m.x + (right ? 5 : -5), y);

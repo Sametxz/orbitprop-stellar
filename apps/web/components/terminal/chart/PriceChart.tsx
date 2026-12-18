@@ -218,7 +218,7 @@ export function PriceChart(props: PriceChartProps) {
       });
       const format = (d: number): PriceFormatCustom => ({ type: "custom", formatter: show, minMove: 10 ** -d, tickmarksFormatter: (ps) => ps.map((p) => (ln.covered(p) ? "" : show(p))) });
       const sketch = new Sketch(inks, (v) => v.toLocaleString("en-US", { minimumFractionDigits: now.current.digits, maximumFractionDigits: now.current.digits }));
-      const extremes = new Extremes(show, inks.text, inks.font);
+      const extremes = new Extremes(show, inks.text, inks.font, (top, bottom) => ln.tagEdge(top, bottom));
       main.attachPrimitive(ln);
       main.attachPrimitive(extremes);
       main.attachPrimitive(sketch);
