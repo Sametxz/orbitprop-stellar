@@ -35,10 +35,8 @@ export async function deliver(
   signed: Transaction | FeeBumpTransaction,
   askMs = ASK_MS,
 ): Promise<Delivered> {
-  const hash = hex(signed.hash());
-  const bounds = (signed instanceof FeeBumpTransaction ? signed.innerTransaction : signed).timeBounds;
-  const expiresAt = Number(bounds?.maxTime ?? 0) || Math.floor(Date.now() / 1000) + 300;
-  const lost = (e: unknown) => new TxPendingError(contract, hash, expiresAt, (e as Error)?.message);
+  const { hash, expiresAt } = sentAs(signed);
+  const lost = (e: unknown) => open(contract, signed, (e as Error)?.message);
 
   for (let busy = 0, unheard = 0; ; ) {
     let reply: rpc.Api.SendTransactionResponse;
@@ -73,6 +71,18 @@ export async function deliver(
     if (r.status === rpc.Api.GetTransactionStatus.FAILED) return { status: "FAILED", tx: r };
     if (Number(r.latestLedgerCloseTime) > expiresAt) return { status: "EXPIRED" };
   }
+}
+
+/** The hash of a signed transaction and the last second it may land. */
+function sentAs(signed: Transaction | FeeBumpTransaction): { hash: string; expiresAt: number } {
+  const bounds = (signed instanceof FeeBumpTransaction ? signed.innerTransaction : signed).timeBounds;
+  return { hash: hex(signed.hash()), expiresAt: Number(bounds?.maxTime ?? 0) || Math.floor(Date.now() / 1000) + 300 };
+}
+
+/** The error for a signed transaction that may still land, until its time bound. */
+export function open(contract: string, signed: Transaction | FeeBumpTransaction, detail?: string): TxPendingError {
+  const { hash, expiresAt } = sentAs(signed);
+  return new TxPendingError(contract, hash, expiresAt, detail);
 }
 
 /**
