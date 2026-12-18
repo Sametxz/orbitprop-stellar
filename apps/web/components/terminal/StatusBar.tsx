@@ -29,7 +29,8 @@ function useKeys(t: Term, desk: Desk, help: () => void, covered: boolean) {
       const { t, desk, help, covered } = now.current;
       const w: Where = {
         typing: takesKeys(document.activeElement as HTMLElement | null),
-        covered: covered || !!document.querySelector('[aria-modal="true"]'),
+        // A sheet, a menu, a pop-up or the price window over the page has the keys: none of them moves the page under it.
+        covered: covered || !!document.querySelector('[aria-modal="true"], .term .t-pop, .term .tb-float, .term .t-atprice'),
         may: t.may,
         markets: t.setup.info.markets.length,
       };

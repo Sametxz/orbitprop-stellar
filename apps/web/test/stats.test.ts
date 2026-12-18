@@ -25,9 +25,10 @@ test("only winners: no profit factor, rather than an endless one", () => {
   assert.equal(r.payoff, undefined);
 });
 
-test("a trade that made nothing is neither won nor lost, and does not end a losing run", () => {
+test("a trade that made nothing is neither won nor lost, and ends a losing run", () => {
   const r = report([trade(-T), trade(0n), trade(-T)], ["BTC"]);
-  assert.deepEqual([r.trades, r.wins, r.losses, r.losingRun], [3, 0, 2, 2]);
+  assert.deepEqual([r.trades, r.wins, r.losses, r.losingRun], [3, 0, 2, 1]);
+  assert.equal(report([trade(-T), trade(-T), trade(0n), trade(-T)], ["BTC"]).losingRun, 2);
 });
 
 test("time held and the hour of the entry need the entry; the rest counts without it", () => {

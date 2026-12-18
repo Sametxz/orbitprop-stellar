@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Side, Stage, U64_MAX, positionPnl, type AccountState, type OrderData } from "@orbitprop/sdk";
+import { Side, Stage, positionPnl, type AccountState, type OrderData } from "@orbitprop/sdk";
 import { useSession } from "@/components/app/Session";
 import { Button, Inline, Refused, RowButton, Spinner, minutes, useClock } from "@/components/app/Status";
 import { TxLink } from "@/components/app/ui";
@@ -10,12 +10,14 @@ import { seriesOf } from "@/components/app/usePrices";
 import { span, suggestExits } from "@/lib/candles";
 import { tradesCsv } from "@/lib/csv";
 import { whyUnfilled } from "@/lib/errors";
+import { endingOf } from "@/lib/ending";
 import { bracketsOf, checkEdit, isUnsaved } from "@/lib/exits";
 import { entryOf, isFor, isOver, refusalOf, secondsLeft, type Ask } from "@/lib/flow";
 import { assetLabel, clock, dateTime, day, money, price, signed, signedPercent, tokens, typed, units } from "@/lib/format";
 import { logOf } from "@/lib/log";
-import { windowOf } from "@/lib/market";
+import { LANDS, windowOf } from "@/lib/market";
 import { readPending, sortPending } from "@/lib/pending";
+import { draftOf } from "@/lib/rewrite";
 import { breaches, breakEven, inReach, share } from "@/lib/risk";
 import { daysOf, netOf, report } from "@/lib/stats";
 import { orderTitle, positionTitle, type Known } from "@/lib/titles";
@@ -146,9 +148,10 @@ export function Books() {
 
 /** What the table on screen offers for all its rows at once. */
 function AllActs({ tab }: { tab: Tab }) {
+  const { phone } = useDesk();
   if (tab === "positions") return <CloseAll />;
   if (tab === "orders") return <CancelAll />;
-  if (tab === "trades") return <TradeStats />;
+  if (tab === "trades") return <TradeStats summary={!phone} />;
   return null;
 }
 
@@ -176,6 +179,7 @@ function Ask({ label, ask, yes, off, run }: { label: string; ask: string; yes: s
       aria-label={ask}
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
+        e.preventDefault();
         e.stopPropagation();
         setAsking(false);
       }}
@@ -196,6 +200,33 @@ function Ask({ label, ask, yes, off, run }: { label: string; ask: string; yes: s
       </button>
       <button type="button" ref={keep} onClick={() => setAsking(false)}>
         Keep them
+      </button>
+    </span>
+  );
+}
+
+/** A question about one row, under it: the focus waits on "no", and Escape answers it. */
+function Confirm({ text, yes, no, onYes, onNo }: { text: string; yes: string; no: string; onYes: () => void; onNo: () => void }) {
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => keep.current?.focus(), []);
+  return (
+    <span
+      className="t-ask"
+      role="group"
+      aria-label={text}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        onNo();
+      }}
+    >
+      <span>{text}</span>
+      <button type="button" className="yes" onClick={onYes}>
+        {yes}
+      </button>
+      <button type="button" ref={keep} onClick={onNo}>
+        {no}
       </button>
     </span>
   );
@@ -231,20 +262,57 @@ function CancelAll() {
   return <Ask label={`Cancel all ${acts.entries}`} ask={`Cancel ${acts.entries} waiting orders?`} yes="Cancel all" off={t.a.locked} run={acts.cancelAll} />;
 }
 
-function TradeStats() {
+/** The figures of the closed trades that the account's events still hold. */
+function useReport() {
+  const names = useNames();
+  const h = useTerm().a.history.h;
+  return useMemo(() => (h?.trades.length ? report(h.trades, names) : undefined), [h, names]);
+}
+
+/** "13 closed, 9 won, 4 lost, +387.26 after 77.85 of fees" */
+function Summary() {
+  const r = useReport();
+  if (!r) return null;
+  return (
+    <>
+      {r.trades} closed, {r.wins} won, {r.losses} lost, <span className={toneOf(r.net)}>{signed(r.net)}</span> after {money(r.fees)} of fees
+    </>
+  );
+}
+
+/** Over the closed trades: what a win and a loss come to, the best and the worst. */
+function Figures({ summary }: { summary: boolean }) {
+  const r = useReport();
+  const names = useNames();
+  if (!r) return null;
+  const fig = (label: string, v: bigint, of?: { market: number; side: Side }) => (
+    <span>
+      {label} <b className={toneOf(v)}>{signed(v)}</b>
+      {of && ` ${names[of.market]} ${of.side === Side.Long ? "long" : "short"}`}
+    </span>
+  );
+  return (
+    <p className="t-figs">
+      {summary && (
+        <span>
+          <Summary />
+        </span>
+      )}
+      {r.wins > 0 && fig("Average win", r.averageWin)}
+      {r.losses > 0 && fig("Average loss", -r.averageLoss)}
+      {r.best && fig("Best", netOf(r.best), r.best)}
+      {r.worst && r.trades > 1 && fig("Worst", netOf(r.worst), r.worst)}
+      {r.losingRun > 1 && <span>{r.losingRun} losses in a row at most</span>}
+      {r.factor !== undefined && <span>{(r.factor / 100).toFixed(2)} won for each 1 lost</span>}
+    </p>
+  );
+}
+
+function TradeStats({ summary }: { summary: boolean }) {
   const t = useTerm();
   const names = useNames();
   const h = t.a.history.h;
   if (!h?.trades.length) return null;
-  const r = report(h.trades, names);
-  const more = [
-    r.wins > 0 && `average win ${signed(r.averageWin)}`,
-    r.losses > 0 && `average loss ${signed(-r.averageLoss)}`,
-    r.best && `best ${signed(netOf(r.best))}`,
-    r.worst && `worst ${signed(netOf(r.worst))}`,
-    r.factor !== undefined && `${(r.factor / 100).toFixed(2)} won for each 1 lost`,
-    r.losingRun > 1 && `${r.losingRun} losses in a row at most`,
-  ].filter(Boolean);
   const save = () => {
     const url = URL.createObjectURL(new Blob([tradesCsv(h.trades, names, t.setup.decimals)], { type: "text/csv" }));
     const a = document.createElement("a");
@@ -257,9 +325,11 @@ function TradeStats() {
   };
   return (
     <>
-      <span className="t-stat" title={more.length ? `${more.join(", ")}.` : undefined}>
-        {r.trades} closed, {r.wins} won, {r.losses} lost, <span className={toneOf(r.net)}>{signed(r.net)}</span> after {money(r.fees)} of fees
-      </span>
+      {summary && (
+        <span className="t-stat">
+          <Summary />
+        </span>
+      )}
       <button type="button" className="t-act" onClick={save} title="Every closed trade with its figures in full and its transaction">
         Save as CSV
       </button>
@@ -511,7 +581,7 @@ function Positions() {
           <th scope="col" className="num">
             Size, USD
           </th>
-          <th scope="col" className="num opt">
+          <th scope="col" className="num opt wide">
             Amount
           </th>
           <th scope="col" className="num">
@@ -554,7 +624,7 @@ function Positions() {
             <Used />
           </th>
           <td className="num">{tokens(sum)}</td>
-          <td className="opt" />
+          <td className="opt wide" />
           <td colSpan={2} />
           <td className="num">
             <b className={toneOf(open)}>{signed(open)}</b>
@@ -604,19 +674,22 @@ function PositionRow({ p, now, cols }: { p: Position; now: number; cols: number 
         <th scope="row">
           <Who market={p.market} side={p.side} />
         </th>
-        <td className="num">{tokens(p.notional)}</td>
-        <td className="num soft opt">
+        <td className="num" title={`${units(p.notional, p.entry, decimals)} ${f.name} at its entry`}>
+          {tokens(p.notional)}
+        </td>
+        <td className="num soft opt wide">
           {units(p.notional, p.entry, decimals)} {f.name}
         </td>
         <td className="num" title={`Break-even after the fees of both fills: ${f.px(f.even)}`}>
           {f.px(p.entry)}
           {!f.written && <small> being written</small>}
         </td>
-        <td className="num" title={f.old ? `The last price, from ${clock(p.marked_at)}` : undefined}>
+        <td className="num" title={f.old ? `The last price, from ${clock(p.marked_at)}: this market has none newer` : undefined}>
           {f.px(p.mark)}
+          {f.old && <small> from {hms(p.marked_at).slice(0, 5)}</small>}
         </td>
-        <td className={`num ${toneOf(f.pnl)}`} title={`${f.ofStart} of the account’s start`}>
-          {signed(f.pnl)} <small>{f.pct}</small>
+        <td className={`num ${toneOf(f.pnl)}`} title={`${f.pct} of its size, ${f.ofStart} of the account’s start`}>
+          {signed(f.pnl)} <small>{f.pct}, account {f.ofStart}</small>
         </td>
         <td className="num">{x.cell("stopLoss")}</td>
         <td className="num">{x.cell("takeProfit")}</td>
@@ -666,14 +739,20 @@ function PositionCard({ p, now }: { p: Position; now: number }) {
           <Who market={p.market} side={p.side} /> <span className="soft">{tokens(p.notional)} USD</span>
         </span>
         <span className={toneOf(f.pnl)}>
-          <b>{signed(f.pnl)}</b> {f.pct}
+          <b>{signed(f.pnl)}</b> {f.pct}, account {f.ofStart}
         </span>
       </p>
       <dl>
         {cell("Entry", f.px(p.entry))}
         {cell("Stop loss", x.cell("stopLoss"))}
         {cell("Take profit", x.cell("takeProfit"))}
-        {cell("Now", f.px(p.mark))}
+        {cell(
+          "Now",
+          <>
+            {f.px(p.mark)}
+            {f.old && <small> from {hms(p.marked_at).slice(0, 5)}</small>}
+          </>,
+        )}
         {cell("Daily limit hit at", <Ends at={f.daily} p={p} f={f} />)}
         {cell("Max loss hit at", <Ends at={f.maxLoss} p={p} f={f} />)}
         {cell("Break-even", f.px(f.even))}
@@ -722,7 +801,7 @@ function NoPosition() {
       <dl className="t-facts">
         {fact("You pass at a balance of", money(s.target), `${pc(goal)} more than the start, with everything closed`)}
         {fact("Today it ends below", money(s.daily), `${pc(product.limits.daily_bps)} under the balance at 00:00 UTC`)}
-        {fact("At any time it ends below", money(s.maxLoss), `${pc(product.limits.trail_bps)} under the highest balance, until that reaches the start`)}
+        {fact("At any time it ends below", money(s.maxLoss), `${pc(product.limits.trail_bps)} under the highest balance, never above the start`)}
         {fact("Open at once", `${t.setup.info.limits.max_positions} positions`, `each fill costs ${t.setup.info.limits.fee_ppm / 10_000}% of its size`)}
       </dl>
     </>
@@ -735,8 +814,14 @@ const TYPES: Record<OrderData["req"]["tag"], string> = { Open: "Market", Limit: 
 
 function Orders() {
   const t = useTerm();
-  const { phone } = useDesk();
+  const desk = useDesk();
+  const { phone } = desk;
   const now = useClock(t.a);
+  // What is on screen when a cancel that was sent to change an order has landed.
+  const latest = useRef({ t, desk });
+  latest.current = { t, desk };
+  /** The order whose Change asks first. */
+  const [asking, setAsking] = useState<number>();
   const names = useNames();
   const { deployment } = useSession();
   const { info, decimals } = t.setup;
@@ -802,11 +887,19 @@ function Orders() {
     }
     return "";
   };
+  /** A cancel that has landed but does not count yet. */
+  const endOf = (o: OrderData) => endingOf(o, { resolution: info.resolution, lag, now: BigInt(Math.floor(now)), cursor: state.cursor });
   /** When and at what it counts. */
   const waits = (o: OrderData): string => {
-    if (o.cancel_from !== U64_MAX) return `nothing: cancelled from the ${hms(o.cancel_from)} price on`;
-    const r = o.req;
     if (orphaned(o)) return "nothing, as the order it belonged to is gone";
+    const end = endOf(o);
+    if (end?.is === "fills") return `the ${hms(end.at)} price: the cancel came too late`;
+    if (end?.is === "gone") return `nothing: cancelled from the ${hms(end.from)} price on`;
+    const what = condition(o);
+    return end ? `${what}, up to the ${hms(end.until)} price: cancelled from the ${hms(end.from)} one on` : what;
+  };
+  const condition = (o: OrderData): string => {
+    const r = o.req;
     if (r.tag === "Open" || r.tag === "Close") return `the ${hms(o.active_from)} price`;
     if (o.triggered) {
       const at = r.tag === "Brackets" ? r.values[0].stop_loss : r.tag === "Limit" || r.tag === "Stop" ? r.values[0].price : null;
@@ -822,20 +915,117 @@ function Orders() {
     const from = o.active_from > state.cursor ? `, from the ${hms(o.active_from)} price on` : "";
     return `${names[e.market]} at ${px(e.price)} or ${below ? "below" : "above"}${from}`;
   };
+  /**
+   * A waiting limit or stop cannot be changed on chain: it is cancelled, and once the cancel has
+   * landed, what it asked for goes into the form, to be changed and sent anew. Nothing goes there if
+   * the cancel does not land: the order is as it was.
+   */
+  const changeable = (o: OrderData) => (o.req.tag === "Limit" || o.req.tag === "Stop") && !o.triggered && !acts.isEnding(o) && !acts.isSet(o);
+  const change = async (o: OrderData) => {
+    const draft = draftOf(o, state.orders, decimals);
+    const e = entryOf(o.req);
+    if (!draft || !e) return;
+    if ((await acts.cancel(o)) !== "landed") return;
+    const { t: on, desk: d } = latest.current;
+    on.show(e.market);
+    on.change(draft);
+    if (d.full) d.setFull(false);
+    if (d.phone) d.setView("trade");
+    requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("t-trigger")?.focus()));
+  };
+  /**
+   * On a full account a cancelled entry keeps its place until the price its cancel counts from is
+   * known, and no new one can be sent before: when that would be for a cancel that lands now, at the
+   * latest. Nothing to wait for while there is room, or when the cancel would take it away at once.
+   */
+  const full = state.positions.length + state.orders.filter((x) => entryOf(x.req)).length >= info.limits.max_positions;
+  const waitOf = (o: OrderData) => {
+    if (!full) return undefined;
+    const from = (BigInt(Math.floor(now) + LANDS.late) / info.resolution + 1n) * info.resolution;
+    return from <= o.active_from ? undefined : { from, known: from + lag };
+  };
+  const fullText = (w: { from: bigint; known: bigint }) =>
+    `The account is full: the changed order can be sent from about ${hms(w.known)} (when the ${hms(w.from)} price is known).`;
+  const changeOrder = (o: OrderData) => {
+    setAsking(undefined);
+    refocus(`t-change-${o.id}`);
+    void change(o);
+  };
+  const dropAsk = (o: OrderData) => {
+    setAsking(undefined);
+    refocus(`t-change-${o.id}`);
+  };
+  const question = (o: OrderData) => {
+    const w = waitOf(o);
+    return (
+      <Confirm text={`${w ? `${fullText(w)} ` : ""}Change it anyway?`} yes="Change it" no="Keep it" onYes={() => changeOrder(o)} onNo={() => dropAsk(o)} />
+    );
+  };
+  /** Change stays where it was while its cancel is under way: the focus stays on it, and goes to the form once the cancel has landed. */
+  const changeButton = (o: OrderData, busy: boolean) => {
+    if (!changeable(o)) return null;
+    const w = waitOf(o);
+    return (
+      <Button
+        id={`t-change-${o.id}`}
+        className="link"
+        off={busy || t.a.locked || asking === o.id}
+        aria-label={`Change order ${o.id}: cancel it and edit it in the form`}
+        title={w && fullText(w)}
+        onClick={() => (w ? setAsking(o.id) : void change(o))}
+      >
+        Change
+      </Button>
+    );
+  };
   const act = (o: OrderData): ReactNode => {
     const ask: Ask = { kind: "cancel", order: o.id };
-    const busy = flows.some((f) => isFor(f, ask));
-    if (!busy && acts.isEnding(o)) return <span className="dim">cancelling</span>;
-    if (!busy && acts.isSet(o))
+    if (flows.some((f) => isFor(f, ask)))
       return (
-        <span className="dim" title="Its price is being made: it fills at it, whatever is sent now.">
-          too late to cancel
+        <>
+          {changeButton(o, true)}
+          <RowButton a={t.a} ask={ask} onClick={() => undefined}>
+            Cancel
+          </RowButton>
+        </>
+      );
+    const end = endOf(o);
+    if (end?.is === "fills")
+      return (
+        <span className="dim" title={`The cancel came after the ${hms(end.at)} price had begun: the order fills at that price.`}>
+          fills anyway
         </span>
       );
+    if (end?.is === "counts")
+      return (
+        <span className="dim" title={`It can still fill at a price up to the ${hms(end.until)} one.`}>
+          cancelling
+        </span>
+      );
+    if (end) return <span className="dim">cancelled</span>;
+    if (acts.isSet(o)) {
+      // Sure only once a cancel could not land before its price begins; until then it may still.
+      const sure = now + LANDS.soon >= Number(o.active_from);
+      return (
+        <span
+          className="dim"
+          title={
+            sure
+              ? `A cancel sent now lands after the ${hms(o.active_from)} price has begun: the order fills at it.`
+              : `A cancel takes some seconds to land. Sent now, it may come after the ${hms(o.active_from)} price has begun, and the order would fill at it all the same.`
+          }
+        >
+          {sure ? "too late to cancel" : "too near its price to cancel"}
+        </span>
+      );
+    }
     return (
-      <RowButton a={t.a} ask={ask} label={`Cancel order ${o.id}`} onClick={() => void acts.cancel(o)}>
-        Cancel
-      </RowButton>
+      <>
+        {changeButton(o, false)}
+        <RowButton a={t.a} ask={ask} label={`Cancel order ${o.id}`} onClick={() => void acts.cancel(o)}>
+          Cancel
+        </RowButton>
+      </>
     );
   };
   const exitsText = (p: { stopLoss?: string; takeProfit?: string }) =>
@@ -880,8 +1070,9 @@ function Orders() {
               <span className="dim">
                 Waits for {waits(o)} {away(o) && `(${away(o)})`}
               </span>
-              {t.may && act(o)}
+              {t.may && <span className="row">{act(o)}</span>}
             </p>
+            {asking === o.id && <p className="t-asking">{question(o)}</p>}
             {refusalOf(flows, { order: o.id }) && <Inline f={refusalOf(flows, { order: o.id })!} a={t.a} />}
           </article>
         ))}
@@ -946,13 +1137,13 @@ function Orders() {
             const e = entryOf(o.req);
             return (
               <Fragment key={o.id}>
-                <tr className={o.cancel_from !== U64_MAX ? "ending" : undefined}>
+                <tr className={endOf(o)?.is === "gone" ? "ending" : undefined}>
                   <th scope="row">{subject(o)}</th>
                   <td>{TYPES[o.req.tag]}</td>
                   <td className="num">{e ? tokens(e.notional) : <span className="dim">all</span>}</td>
                   <td className="num">{priceOf(o)}</td>
                   <td className="num soft">{away(o)}</td>
-                  <td className="soft">{waits(o)}</td>
+                  <td className="soft wrap">{waits(o)}</td>
                   <td className="num dim opt">#{o.id}</td>
                   {t.may && (
                     <td className="num acts">
@@ -960,6 +1151,11 @@ function Orders() {
                     </td>
                   )}
                 </tr>
+                {asking === o.id && (
+                  <tr className="edit">
+                    <td colSpan={cols}>{question(o)}</td>
+                  </tr>
+                )}
                 <Refused a={t.a} order={o.id} columns={cols} />
               </Fragment>
             );
@@ -1037,6 +1233,7 @@ function Trades() {
   if (phone)
     return (
       <>
+        <Figures summary />
         {trades.map((x) => (
           <article key={x.position} className="one slim">
             <p className="two">
@@ -1071,6 +1268,7 @@ function Trades() {
     );
   return (
     <>
+      <Figures summary={false} />
       <table>
         <thead>
           <tr>
@@ -1344,7 +1542,8 @@ export function Peek() {
     return (
       <section className="t-peek panel" aria-label="Positions">
         <p className="t-peek-none">
-          <b>No position yet.</b> You pass at {money(t.s.target)}; the challenge ends below {money(t.s.floor)}.
+          <b>No position yet.</b> {t.live.evaluation.stage === Stage.Funded ? "Payouts open at" : "You pass at"} {money(t.s.target)}; the challenge ends below{" "}
+          {money(t.s.floor)}.
         </p>
       </section>
     );
@@ -1361,7 +1560,7 @@ export function Peek() {
             key={p.id}
             type="button"
             className="t-peek-row"
-            aria-pressed={p.market === t.market}
+            aria-current={p.market === t.market || undefined}
             onClick={() => {
               t.show(p.market);
               setTab("positions");

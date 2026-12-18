@@ -158,6 +158,9 @@
   text-align: right;
 }
 .term .t-books :is(th, td).wrap {
+  padding-top: 5px;
+  padding-bottom: 5px;
+  line-height: 18px;
   white-space: normal;
   text-wrap: pretty;
 }
@@ -601,6 +604,12 @@
     width: 112px;
   }
 }
+/* The amount bought is in the title of the size where the profit needs its room. */
+@media (max-width: 1599px) {
+  .term .t-books .of-positions .wide {
+    display: none;
+  }
+}
 /* Beside the dock, under 1360 px, twelve columns do not fit: the price that ends the challenge stays on the chart and in the order form. */
 @media (max-width: 1360px) {
   .term .t-books .of-positions .opt {
@@ -685,7 +694,8 @@
 /* ---------- toasts: at the bottom right, over the published prices, where terminals put them; never over the rules or the form */
 .term .toasts {
   position: fixed;
-  z-index: 45;
+  /* Over the chart in full screen (50), under the sheet of shortcuts and the price window (60). */
+  z-index: 55;
   top: auto;
   bottom: 34px;
   right: 8px;
@@ -915,7 +925,7 @@
   .term .t-peek .t-peek-row + .t-peek-row {
     border-top: 1px solid var(--line);
   }
-  .term .t-peek .t-peek-row[aria-pressed="true"] {
+  .term .t-peek .t-peek-row[aria-current="true"] {
     background: var(--field);
   }
   .term .t-peek .t-peek-row:focus-visible {
@@ -939,5 +949,47 @@
     bottom: auto;
     right: 8px;
     width: calc(100vw - 16px);
+  }
+  /* A finger needs the whole close button. */
+  .term .toast {
+    grid-template-columns: 16px minmax(0, 1fr) 44px;
+  }
+  .term .toast button {
+    min-height: 44px;
+  }
+}
+
+/* ---------- over the closed trades: what a win and a loss come to */
+.term .t-books .t-figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--label);
+  font-size: 12px;
+  line-height: 16px;
+}
+.term .t-books .t-figs b {
+  font-weight: 450;
+}
+.term .t-books .t-figs b:not(.up, .down) {
+  color: var(--text);
+}
+
+/* ---------- a question about one row, under it */
+.term .t-books tr.edit .t-ask,
+.term .t-books .t-asking .t-ask {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  white-space: normal;
+  text-wrap: pretty;
+}
+.term .t-books .t-asking {
+  padding: 6px 0 2px;
+}
+@media (max-width: 999px) {
+  .term .t-books .t-asking .t-ask button {
+    height: 44px;
   }
 }

@@ -87,6 +87,9 @@ export function report(trades: readonly Trade[], markets: readonly string[]): Re
       losses++;
       lost -= net;
       losingRun = Math.max(losingRun, ++run);
+    } else {
+      // Not a loss: the run of losses ends here too.
+      run = 0;
     }
     if (!best || net > netOf(best)) best = t;
     if (!worst || net < netOf(worst)) worst = t;

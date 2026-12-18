@@ -24,7 +24,11 @@ export interface Acts {
   open: number;
   cancel: (o: OrderData) => Promise<Sent>;
   isEnding: (o: OrderData) => boolean;
-  /** Its price is being made: it fills at it, whatever is sent now. */
+  /**
+   * A market order, a close or a reached order whose price begins so soon that a cancel sent now
+   * would land after it, or may: then it fills at that price all the same. Ledgers close about every
+   * 5 s, and a wallet takes its time, so this is LANDS.late, as for the price an order sent now gets.
+   */
   isSet: (o: OrderData) => boolean;
   /** Cancel every order that waits to open a position. */
   cancelAll: () => Promise<void>;
@@ -59,7 +63,7 @@ export function useActs({ a, setup, live }: { a: Account; setup: AccountSetup; l
   const isClosing = (p: Position) => state.orders.some((o) => o.req.tag === "Close" && o.req.values[0] === p.id);
   const isEnding = (o: OrderData) => o.cancel_from !== U64_MAX;
   // A cancel counts from the price after its ledger on.
-  const isSet = (o: OrderData) => (o.req.tag === "Open" || o.req.tag === "Close" || o.triggered) && a.now() + LANDS.soon >= Number(o.active_from);
+  const isSet = (o: OrderData) => (o.req.tag === "Open" || o.req.tag === "Close" || o.triggered) && a.now() + LANDS.late >= Number(o.active_from);
 
   const close = (p: Position) =>
     a.send({ kind: "close", position: p.id }, `Close ${titleOf(p)}`, async () => {
