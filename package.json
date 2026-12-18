@@ -20,7 +20,8 @@
     "e2e": "turbo run e2e --concurrency=1",
     "keeper": "pnpm --filter @orbitprop/keeper start",
     "mcp": "pnpm --filter @orbitprop/mcp start",
-    "demo:agent": "pnpm --filter @orbitprop/mcp demo:agent"
+    "demo:agent": "pnpm --filter @orbitprop/mcp demo:agent",
+    "crowd": "turbo run build --filter=@orbitprop/sdk --output-logs=errors-only && node scripts/crowd.mjs"
   },
   "devDependencies": {
     "turbo": "2.11.14"

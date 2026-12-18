@@ -57,6 +57,7 @@ pnpm demo -- --10k        # adds the 10K plan on Reflector prices (its orders fi
 pnpm showcase             # ~10 min: a Sprint challenge from purchase to an on-chain payout, with the time of each stage
 pnpm orders               # 8 to 32 min: every kind of order made to happen on two Sprint challenges, checked (see below)
 pnpm proofs               # ~2 min: cheat attempts put on chain (see below)
+pnpm crowd                # 15 to 40 min: five traders at once, two to a payout, two losses, a 10K with an agent's key (see below)
 ```
 
 On 18 Dec 2026 `pnpm i`, `pnpm demo` (60 s) and `pnpm proofs` (102 s; without
@@ -83,6 +84,21 @@ later. It plays both accounts a second time by the rules as written down
 in `scripts/lib/rules.mjs`, from nothing but its own requests and the
 series, and stops if the venue, the SDK's trade history or its verifier
 says anything else, down to the last unit.
+
+`pnpm crowd` runs five traders at once, each with a fresh friendbot key:
+two Sprints from purchase to a claimed payout, one lost in phase 1 and
+one in phase 2 by the max-loss floor, and a 10K on Reflector's prices
+traded by its owner and by an agent's key until that key is revoked. On
+the way it sends what the contracts must refuse (a next stage before the
+target or with a position open, a claim before the floor locks, before
+the gap and past the lifetime cap, a stranger's or the agent's claim,
+an order after the end) and checks every account with the SDK's
+verifier. On 18 Dec 2026 two runs (13 and 30 min) bought 8 challenges,
+paid 2 rewards of 8 test USDC (each the Sprint's whole cap), ended 3
+challenges, saw 21 refusals, each with the error the rules name, and the
+verifier agreed on all 13 accounts. Sprint orders showed as filled 5 to
+11 s after they landed; on 10K, 515 and 551 s, as its 5-minute prices
+and their 6-minute lag make them.
 
 ```sh
 pnpm build
