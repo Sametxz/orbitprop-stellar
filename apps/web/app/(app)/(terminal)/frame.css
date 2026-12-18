@@ -281,10 +281,11 @@ body:has(.term) {
     flex: none;
     border-top: 1px solid var(--line);
   }
+  /* The form scrolls and keeps its button at the bottom; the chart above keeps room to be read. */
   .term[data-view="trade"] .t-dock {
     display: block;
     flex: none;
-    max-height: 71%;
+    max-height: calc(100% - 260px);
     overflow: auto;
     border-top: 1px solid var(--line);
     background: var(--ink);

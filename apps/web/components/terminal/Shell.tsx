@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
 import { Toasts } from "@/components/app/Status";
 import { Books, Peek } from "./Books";
 import { ChartPanel } from "./ChartPanel";
@@ -55,9 +55,20 @@ export function Shell() {
   const t = useTerm();
   const { desk, height, setHeight } = useDeskState();
   const style = { "--books": `${height}px` } as CSSProperties;
+  // In full screen only the chart is there: what lies under it takes neither the keyboard nor the mouse.
+  // The sheet of keys, the menus over the chart and the toasts stay usable.
+  useLayoutEffect(() => {
+    if (!desk.full) return;
+    const under = [...document.querySelectorAll<HTMLElement>(".term .t-top, .term .t-desk > :not(.t-chart), .term .t-status > :not(.t-keys), .term .t-foot, .term .t-views")];
+    for (const el of under) el.inert = true;
+    if (!document.activeElement?.closest(".term .t-chart")) document.querySelector<HTMLElement>(".term .price-chart")?.focus({ preventScroll: true });
+    return () => {
+      for (const el of under) el.inert = false;
+    };
+  }, [desk.full]);
   return (
     <DeskContext value={desk}>
-      <div className="term" data-view={desk.view} data-full={desk.full || undefined}>
+      <div className="term" data-view={desk.view} data-full={desk.full || undefined} data-locked={t.a.locked || undefined}>
         <div className="t-app">
           <TopBar />
           <main className={desk.folded ? "t-desk folded" : "t-desk"} style={style}>
@@ -109,13 +120,25 @@ function Views() {
   );
 }
 
-/** The edge between the chart and the tables: drag it, or use the arrow keys. */
+const fit = (px: number) => Math.round(Math.min(640, Math.max(120, px)));
+
+/**
+ * The edge between the chart and the tables: drag it, or use the arrow keys.
+ * A drag moves the edge itself and keeps the height only when it ends, so the
+ * terminal is not drawn again at every move.
+ */
 function Seam({ height, setHeight, onOpen }: { height: number; setHeight: (px: number) => void; onOpen: () => void }) {
-  const from = useRef<{ y: number; h: number } | undefined>(undefined);
+  const from = useRef<{ y: number; h: number; px?: number } | undefined>(undefined);
   const [held, setHeld] = useState(false);
   const set = (px: number) => {
     onOpen();
-    setHeight(Math.round(Math.min(640, Math.max(120, px))));
+    setHeight(fit(px));
+  };
+  const end = () => {
+    const px = from.current?.px;
+    from.current = undefined;
+    setHeld(false);
+    if (px !== undefined) setHeight(px);
   };
   return (
     <div
@@ -131,12 +154,17 @@ function Seam({ height, setHeight, onOpen }: { height: number; setHeight: (px: n
         e.currentTarget.setPointerCapture(e.pointerId);
         from.current = { y: e.clientY, h: height };
         setHeld(true);
+        onOpen();
       }}
-      onPointerMove={(e) => from.current && set(from.current.h + from.current.y - e.clientY)}
-      onPointerUp={() => {
-        from.current = undefined;
-        setHeld(false);
+      onPointerMove={(e) => {
+        const f = from.current;
+        if (!f) return;
+        f.px = fit(f.h + f.y - e.clientY);
+        e.currentTarget.parentElement?.style.setProperty("--books", `${f.px}px`);
       }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onLostPointerCapture={end}
       onKeyDown={(e) => {
         if (e.key === "ArrowUp") set(height + 24);
         else if (e.key === "ArrowDown") set(height - 24);

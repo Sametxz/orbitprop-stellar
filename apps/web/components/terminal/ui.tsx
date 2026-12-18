@@ -54,7 +54,15 @@ export function Menu({
   const { open, setOpen, ref, back } = usePop();
   const id = useId();
   return (
-    <div className={className ? `t-menu ${className}` : "t-menu"} ref={ref}>
+    <div
+      className={className ? `t-menu ${className}` : "t-menu"}
+      ref={ref}
+      onBlur={(e) => {
+        // The keyboard has gone on past the list: it closes, as a press outside it does.
+        const to = e.relatedTarget as Node | null;
+        if (open && to && !ref.current?.contains(to)) setOpen(false);
+      }}
+    >
       <button ref={(b) => void (back.current = b)} type="button" aria-label={label} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
         {button}
       </button>

@@ -88,5 +88,5 @@ export const takesKeys = (el: { tagName?: string; isContentEditable?: boolean; t
   if (!el?.tagName) return false;
   if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
   if (el.tagName === "INPUT") return !["checkbox", "radio", "button", "range"].includes(el.type ?? "text");
-  return ["menuitem", "option", "combobox", "listbox"].includes(el.getAttribute?.("role") ?? "");
+  return ["menuitem", "menuitemcheckbox", "menuitemradio", "option", "combobox", "listbox"].includes(el.getAttribute?.("role") ?? "");
 };

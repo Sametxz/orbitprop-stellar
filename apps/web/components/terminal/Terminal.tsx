@@ -30,11 +30,18 @@ function useTitle({ last, market, setup, live, s, name }: Base) {
   ]
     .filter(Boolean)
     .join(" · ");
+  // The title element is written, and given back only while it still shows ours: after a client
+  // navigation the next page may already have put up its own.
   useEffect(() => {
-    const before = document.title;
-    document.title = title;
+    const el = document.head.querySelector("title");
+    if (!el) {
+      document.title = title;
+      return;
+    }
+    const before = el.textContent ?? "";
+    el.textContent = title;
     return () => {
-      document.title = before;
+      if (el.isConnected && el.textContent === title) el.textContent = before;
     };
   }, [title]);
 }

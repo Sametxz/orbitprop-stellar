@@ -40,5 +40,6 @@ test("fields and menus keep their letters; buttons and links do not", () => {
   assert.equal(takesKeys({ tagName: "INPUT", type: "checkbox" }), false);
   assert.equal(takesKeys({ tagName: "BUTTON", getAttribute: () => null }), false);
   assert.equal(takesKeys({ tagName: "LI", getAttribute: () => "option" }), true);
+  assert.equal(takesKeys({ tagName: "BUTTON", getAttribute: () => "menuitemcheckbox" }), true);
   assert.equal(takesKeys(null), false);
 });

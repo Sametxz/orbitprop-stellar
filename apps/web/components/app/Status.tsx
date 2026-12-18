@@ -96,9 +96,10 @@ export function Inline({ f, a }: { f: Flow; a: Account }) {
 const TUCK_MS = 6_000;
 
 /**
- * What is under way or just ended, at the top of the window, where it cannot
- * reach the chart: one message, and how many more there are. A finished one
- * goes away by itself, and the next takes its place.
+ * What is under way or just ended: one message, and how many more there are.
+ * A finished one goes away by itself, and the next takes its place. Where it
+ * sits is up to the page (the terminal: at the bottom right, clear of the chart
+ * and the order form; on a phone at the top).
  */
 export function Toasts({ a }: { a: Account }) {
   const { network } = useSession();
@@ -126,7 +127,7 @@ export function Toasts({ a }: { a: Account }) {
           </>
         )}
       </p>
-      <div className="toasts">
+      <div className="toasts" role="region" aria-label="Messages">
         {f && (
           <div key={f.id} className={`toast ${f.phase}${f.phase === "waiting" && tucked === key ? " tucked" : ""}`}>
             <Mark f={f} />
