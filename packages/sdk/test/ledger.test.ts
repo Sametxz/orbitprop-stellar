@@ -160,3 +160,16 @@ test("a challenge, its account, its delegate and the archive's newest tick take 
   assert.equal((await reader.standing(OURS, 3n, 7n, ORACLE))!.head, undefined);
   assert.equal(await reader.standing(OURS, 3n, 8n, ORACLE), undefined, "an account that is not there");
 });
+
+test("the accounts a key may trade are found by their delegates, while these may act", async () => {
+  const other = Keypair.random().publicKey();
+  const s = server(
+    new Map([
+      [`${VENUE} Delegate 1`, struct({ key: at(TRADER), until_ledger: u32(100) })],
+      [`${VENUE} Delegate 2`, struct({ key: at(other), until_ledger: u32(500) })],
+      [`${VENUE} Delegate 4`, struct({ key: at(TRADER), until_ledger: u32(99) })],
+    ]),
+  );
+  assert.deepEqual(await new LedgerReader(network, VENUE, s).delegatedTo(TRADER, [1n, 2n, 3n, 4n]), { ledger: 100, found: [{ account: 1n, until: 100 }] });
+  assert.deepEqual(s.asked, [4]);
+});

@@ -65,6 +65,16 @@ export function createServer(tools: OrbitTools): McpServer {
   );
 
   server.registerTool(
+    "my_accounts",
+    {
+      title: "List the accounts this server may trade",
+      description: "The accounts whose owners gave this server's key access, and for how many more days. Start here when no account number was given. Every phase of a challenge has a new account, which needs access of its own.",
+      annotations: READ,
+    },
+    () => run(() => tools.myAccounts()),
+  );
+
+  server.registerTool(
     "get_account",
     {
       title: "Get an account",

@@ -123,6 +123,18 @@ export class LedgerReader {
     return { ledger, found: found.map(({ contract, val }) => ({ program: contract, challenges: (scValToNative(val) as bigint[]).length })) };
   }
 
+  /** The accounts among `ids` that `key` may trade as their delegate now, and the ledger until which it may. */
+  async delegatedTo(key: string, ids: readonly bigint[]): Promise<Read<{ account: bigint; until: number }>> {
+    const { ledger, found } = await this.entries(ids.map((id) => entryKey(this.venue, "Delegate", id)));
+    return {
+      ledger,
+      found: found.flatMap(({ key: at, val }) => {
+        const d = this.client.spec.scValToNative<venueGen.Delegate>(val, DELEGATE);
+        return d.key === key && ledger <= d.until_ledger ? [{ account: (scValToNative(at) as [string, bigint])[1], until: d.until_ledger }] : [];
+      }),
+    };
+  }
+
   /** The accounts among `ids` that exist: their terms and their state as written on chain. */
   async accounts(ids: readonly bigint[]): Promise<Read<StoredAccount>> {
     const { ledger, found } = await this.entries(ids.flatMap((id) => [entryKey(this.venue, "Info", id), entryKey(this.venue, "State", id)]));

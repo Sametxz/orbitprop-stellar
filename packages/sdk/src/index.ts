@@ -17,6 +17,7 @@ export * from "./pnl.js";
 export * from "./wallets.js";
 export * from "./freshness.js";
 export * from "./marks.js";
+export * from "./health.js";
 export * from "./verify.js";
 export * from "./uptodate.js";
 export * from "./profile.js";

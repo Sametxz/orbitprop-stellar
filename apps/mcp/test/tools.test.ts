@@ -69,13 +69,14 @@ test("the server lists every tool, read tools marked read-only", async () => {
     "get_account",
     "get_prices",
     "list_products",
+    "my_accounts",
     "place_order",
     "set_brackets",
     "verify_account",
     "verify_deployment",
   ]);
   for (const t of tools) {
-    const read = ["get_account", "get_prices", "list_products", "verify_account", "verify_deployment"].includes(t.name);
+    const read = ["get_account", "get_prices", "list_products", "my_accounts", "verify_account", "verify_deployment"].includes(t.name);
     assert.equal(t.annotations?.readOnlyHint, read, t.name);
   }
   // Closing, replacing brackets and cancelling cannot be undone; opening adds.

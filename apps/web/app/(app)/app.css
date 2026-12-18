@@ -95,6 +95,43 @@ h1 {
 .note.bad {
   border-color: var(--floor);
 }
+.warnings {
+  padding: 0;
+  list-style: none;
+}
+/* Over the foot of the window, where it moves nothing, and only while something does not work. */
+.site-notice {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 8;
+  padding-block: 12px;
+  background: var(--polar);
+  border-top: 3px solid var(--rust);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.site-notice .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.site-notice p {
+  margin: 0;
+  max-width: 92ch;
+}
+.health::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.health.bad::before {
+  background: var(--floor);
+}
 .on-light .note.bad {
   border-color: var(--rust);
 }

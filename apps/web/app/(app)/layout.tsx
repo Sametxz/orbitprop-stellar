@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { HealthProvider } from "@/components/app/Health";
 import { SessionProvider } from "@/components/app/Session";
 import { liveConfig } from "@/lib/config";
 import { fonts } from "@/lib/fonts";
@@ -24,7 +25,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <html lang="en" className={fonts}>
       <body className="on-dark">
         <SessionProvider network={network} deployment={deployment}>
-          {children}
+          <HealthProvider>{children}</HealthProvider>
         </SessionProvider>
       </body>
     </html>

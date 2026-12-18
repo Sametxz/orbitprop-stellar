@@ -14,6 +14,7 @@
 
 import {
   Breach,
+  LedgerReader,
   OrbitError,
   Oracle,
   PropChallenge,
@@ -265,6 +266,21 @@ export class OrbitTools {
       }
     }
     return null;
+  }
+
+  /** The accounts this server may trade: those whose owners made its key their delegate. */
+  async myAccounts() {
+    const agent = this.agent;
+    if (!agent) throw new Error("this server has no key, so it only reads: start it with ORBIT_AGENT_SECRET_FILE naming a file that holds one");
+    const reader = new LedgerReader(this.network, this.deployment.contracts.venue.id);
+    const rows = (await reader.opened(challengePrograms(this.deployment))).found;
+    const ids = rows.flatMap((r) => Array.from({ length: Number(r.count) }, (_, i) => r.first + BigInt(i)));
+    const { ledger, found } = await reader.delegatedTo(agent, ids);
+    return {
+      agent,
+      accounts: found.map((f) => ({ account: f.account.toString(), days_left: Math.round(((f.until - ledger) * 5) / 864) / 100 })),
+      ...(found.length === 0 && { note: `No account yet. Its owner opens it on the web site, chooses "Let an AI agent trade this account" and enters ${agent}.` }),
+    };
   }
 
   async getAccount(account: bigint) {

@@ -32,6 +32,7 @@ export default function PrivacyPage() {
             <li>If you turn on one-click trading: a key that can place and cancel orders on one account for about a day.</li>
             <li>What is still on its way: a purchase you signed, and the exits you chose for an order that has not filled.</li>
             <li>How you set up the trading page: the look of the chart and your lines on it, for example, and whether to tell you of fills.</li>
+            <li>If you chose to write missing prices while our keeper was late: the key with free test XLM that your browser made for that. It has nothing to do with yours.</li>
           </ul>
           <p>These stay in this browser. Clearing the site’s data removes them, and a guest key cannot be recovered after that.</p>
         </Part>
