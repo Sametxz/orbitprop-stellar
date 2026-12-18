@@ -2,9 +2,9 @@
 // and buying it with XLM on the Stellar DEX in one transaction.
 
 import { Asset, Keypair, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import { behindBy, deliver, hex, type Delivered } from "./deliver.js";
+import { behindBy, deliver, hex, pause, type Delivered } from "./deliver.js";
 import { OrbitError } from "./errors.js";
-import { INCLUSION_FEE, clientOptions, rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
+import { INCLUSION_FEE, accountExists, clientOptions, fund, isTestNetwork, rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
 import type { Signer } from "./signers.js";
 import { refusal } from "./tx.js";
 import { TOKEN_DECIMALS, formatUnits, toUnits } from "./units.js";
@@ -137,8 +137,8 @@ export function withSlippage(cost: bigint, bps: bigint): bigint {
   return (cost * (10_000n + bps) + 9_999n) / 10_000n;
 }
 
-/** XLM a purchase must leave for the calls after it: buying a challenge costs about 2 XLM in network fees, and every order needs some too. */
-export const XLM_FOR_FEES = 50_000_000n;
+/** XLM a purchase must leave for the calls after it: buying a challenge cost 3 XLM in network fees on 17 December 2026 and can come to 5 as the test network fills up, and every order needs some too. */
+export const XLM_FOR_FEES = 100_000_000n;
 
 /** Why a wallet cannot pay `quote` now, or `undefined` if it can. */
 export function cannotBuy(h: Holdings, quote: Quote): "unfunded" | "not-enough-xlm" | undefined {
@@ -205,6 +205,26 @@ function check(sent: Delivered): void {
   if (sent.status === "EXPIRED") throw new OrbitError("payment", "TxExpired", "it was not in a ledger in time");
   if (sent.reply.errorResult) throw failure(sent.reply.errorResult);
   throw new OrbitError("payment", "SendFailed", "the network is busy");
+}
+
+/**
+ * Some 10,000 more XLM for an account that exists, on a test network: the
+ * friendbot fills an account only once, so it fills one made for this, which
+ * is then merged into `to`.
+ */
+export async function refuel(network: Network, to: string): Promise<void> {
+  if (!isTestNetwork(network)) throw new OrbitError("payment", "NotFree", "only a test network gives XLM away");
+  const pair = Keypair.random();
+  await fund(network, pair.publicKey());
+  // The node that answers may be a ledger behind the one that the friendbot asked.
+  for (let i = 0; i < 10 && !(await accountExists(network, pair.publicKey())); i++) await pause(1_000);
+  const server = rpcServer(network);
+  const tx = new TransactionBuilder(await server.getAccount(pair.publicKey()), { fee: INCLUSION_FEE, networkPassphrase: network.networkPassphrase })
+    .addOperation(Operation.accountMerge({ destination: to }))
+    .setTimeout(60)
+    .build();
+  tx.sign(pair);
+  check(await deliver("payment", server, tx));
 }
 
 /** Network result names, and what they mean for a purchase. */

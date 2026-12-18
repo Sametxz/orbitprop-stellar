@@ -9,12 +9,17 @@ import {
   Venue,
   challengePrograms,
   cursorLost,
+  ensurePayment,
   formatUnits,
   holdings,
   isLastPage,
+  isTestNetwork,
   ledgerOf,
+  lifetimeCap,
   reflectorAdapters,
+  refuel,
   secondOpinion,
+  toUnits,
   type Deployment,
   type Network,
   type SecondOpinion,
@@ -94,6 +99,11 @@ export class Keeper {
   private readonly behindAlertAt = new Map<string, number>();
   private balanceCheckedAt = -Infinity;
   private readonly balance: () => Promise<bigint>;
+  /** Where XLM is free: 10,000 more of it. */
+  private readonly refuel?: () => Promise<void>;
+  private vaultCheckedAt = -Infinity;
+  /** The vault's free money, the most one sale takes of it, and, where money is free, how to add some. */
+  private readonly vault: { read: () => Promise<{ free: bigint; largest: bigint }>; refill?: () => Promise<bigint> };
   private comparedAt = -Infinity;
   private readonly opinion: () => Promise<SecondOpinion[]>;
 
@@ -119,6 +129,27 @@ export class Keeper {
     this.programs = new Map(challengePrograms(deployment).map((id) => [id, new PropChallenge(network, id, counted)]));
     this.archives = reflectorAdapters(deployment).map((id) => new PriceArchive(network, id, counted));
     this.balance = async () => (await holdings(network, { code: "XLM" }, signer.address)).spendableXlm;
+    const { id, token } = deployment.contracts.prop_challenge;
+    const program = this.programs.get(id)!;
+    const read = async () => {
+      const [{ free }, products] = await Promise.all([program.vault(), program.products()]);
+      const takes = products.filter((p) => p.active).map(({ product: p }) => lifetimeCap(p) - p.fee);
+      return { free, largest: takes.reduce((m, t) => (t > m ? t : m), 0n) };
+    };
+    const free = isTestNetwork(network) && !!network.friendbotUrl;
+    if (free) this.refuel = () => refuel(network, signer.address);
+    this.vault = {
+      read,
+      ...(free && {
+        refill: async () => {
+          // Its price in XLM, so that the keeper has no less afterwards.
+          await refuel(network, signer.address);
+          await ensurePayment(network, deployment, counted, VAULT_REFILL);
+          await program.fundVault(VAULT_REFILL, token);
+          return VAULT_REFILL;
+        },
+      }),
+    };
     this.opinion = () => secondOpinion(network, deployment);
     this.log = opts.log ?? ((e) => console.log(JSON.stringify(e, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
   }
@@ -225,6 +256,7 @@ export class Keeper {
     await this.lookUpChallenges();
     const count = await this.advanceDue(backoff);
     await this.releaseEnded(backoff);
+    await this.checkVault();
     await this.comparePrices();
     if (errors.length > 0) throw errors[0];
     return { events, advanced: count };
@@ -373,15 +405,36 @@ export class Keeper {
     }
   }
 
-  /** Say in time that the keeper's key runs out of XLM: without any, nothing is archived. */
+  /** Say in time that the keeper's key runs out of XLM, and get more where it is free: without any, nothing is archived. */
   private async checkBalance(): Promise<void> {
     if (this.now - this.balanceCheckedAt < BALANCE_EVERY_SECS) return;
     try {
       const xlm = await this.balance();
       this.balanceCheckedAt = this.now;
       if (xlm < LOW_BALANCE) this.log({ at: this.now, alert: "low-balance", address: this.signer.address, xlm: formatUnits(xlm) });
+      if (xlm < REFUEL_BELOW && this.refuel) {
+        await this.refuel();
+        this.log({ at: this.now, refuelled: true, before: formatUnits(xlm) });
+      }
     } catch (e) {
       this.log({ at: this.now, step: "balance", error: message(e) });
+    }
+  }
+
+  /**
+   * Keep plans on sale: each sale sets its largest reward aside, and on a test
+   * network anybody can buy with free money until nothing is left to set aside.
+   */
+  private async checkVault(): Promise<void> {
+    if (this.now - this.vaultCheckedAt < VAULT_EVERY_SECS) return;
+    this.vaultCheckedAt = this.now;
+    try {
+      const { free, largest } = await this.vault.read();
+      if (largest === 0n || free >= largest * VAULT_SALES) return;
+      this.log({ at: this.now, alert: "vault-low", free: formatUnits(free), sales: free / largest });
+      if (this.vault.refill) this.log({ at: this.now, vaultAdded: formatUnits(await this.vault.refill()) });
+    } catch (e) {
+      this.log({ at: this.now, step: "vault", error: message(e) });
     }
   }
 
@@ -424,8 +477,16 @@ export const ARCHIVE_BEHIND_ALERT_SECS = 3_600;
 export const ARCHIVE_BEHIND_REPEAT_SECS = 600;
 /** Seconds between two looks at the keeper's own balance. */
 export const BALANCE_EVERY_SECS = 600;
-/** XLM below which the keeper warns. With two archives it spent about 50 a day (December 2026), so this lasts ten days. */
+/** XLM below which the keeper warns. It spent 38 a day with one archive and 60 with two (17 December 2026), so this lasts some ten days. */
 export const LOW_BALANCE = 500n * 10_000_000n;
+/** XLM below which it asks the friendbot for more. When the test network is full, a row of prices can cost 400. */
+export const REFUEL_BELOW = 5_000n * 10_000_000n;
+/** Seconds between two looks at the vault, and so between two additions to it. */
+export const VAULT_EVERY_SECS = 600;
+/** The vault is low when it cannot stand for this many more of the largest plan. */
+export const VAULT_SALES = 40n;
+/** What is added at once: a little less than the friendbot's 10,000 XLM bought on 17 December 2026 (0.44 each). */
+export const VAULT_REFILL = toUnits("20000");
 
 function message(e: unknown): string {
   return String((e as Error)?.message ?? e);

@@ -43,8 +43,9 @@ same one. Two independent things prevent it:
   - The signature covers the one call it is for and nothing below it. Buying
     a challenge may also move the fee: exactly the token and the amount the
     buyer was shown.
-  - The network fee is at most 20 XLM (ours came to 4.2 at most), and the
-    transaction expires after one to three minutes. A clock more than a day
+  - The network fee is at most 20 XLM (ours came to 5.3 at most), or 400 on
+    the test network, where XLM is free and storing something gets dear at
+    once when the network is full, and the transaction expires after one to three minutes. A clock more than a day
     behind the network's is refused.
   - A purchase that failed is not sent again by itself.
 

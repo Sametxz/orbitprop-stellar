@@ -118,6 +118,12 @@ export class PropChallenge {
     return write(C, signer, () => this.client.claim({ trader: signer.address, challenge: id }));
   }
 
+  /** Add to the vault, which backs the rewards of plans still to be sold. Anyone may; only the admin can take free money out. */
+  async fundVault(amount: bigint, token: string): Promise<void> {
+    const signer = requireSigner(C.name, this.signer);
+    await write(C, signer, () => this.client.fund_vault({ from: signer.address, amount }), { covers: [transfer(token, signer.address, this.contractId, amount)], once: true });
+  }
+
   /**
    * Record that a challenge's account has halted or expired, which frees its
    * reserve up to a payout that is due. Anyone may. Returns the stage after,

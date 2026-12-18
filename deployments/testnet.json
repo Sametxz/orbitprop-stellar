@@ -3,6 +3,7 @@
   "startLedger": 6297004,
   "networkPassphrase": "Test SDF Network ; September 2015",
   "deployedAt": "2026-12-17T12:01:02.369Z",
+  "keeper": "GCS3AAKBVHUDAL5PJR447PPGYY7LJ3RF5ILJGRUB6RCGKMJARB2YTWJF",
   "build": {
     "ciRun": 50044027962,
     "commit": "ddab92e0903f62f28b874ff42904daccccfd421f",
