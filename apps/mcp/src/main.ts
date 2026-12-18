@@ -5,6 +5,7 @@
 // file that holds a key the account owner made its delegate (or the key itself
 // in ORBIT_AGENT_SECRET); without one only the read tools work.
 // ORBIT_AGENT_MAX_NOTIONAL (optional, tokens): the largest order it places.
+// ORBIT_AGENT_OWNER (optional, G...): the only owner whose accounts it trades.
 // Logs go to stderr; stdout carries the protocol.
 
 import { existsSync, readFileSync } from "node:fs";
@@ -34,9 +35,12 @@ async function main() {
   if (secret && !/^S[A-Z2-7]{55}$/.test(secret)) throw new Error("the agent's key is not a Stellar secret key: 56 characters, starting with S");
   const signer = secret ? keypairSigner(Keypair.fromSecret(secret), network.networkPassphrase) : undefined;
   const max = process.env.ORBIT_AGENT_MAX_NOTIONAL;
+  const owner = process.env.ORBIT_AGENT_OWNER || undefined;
+  if (owner && !/^G[A-Z2-7]{55}$/.test(owner)) throw new Error("ORBIT_AGENT_OWNER is not a Stellar address: 56 characters, starting with G");
   const tools = new OrbitTools(network, deployment, {
     signer,
     maxNotional: max ? toUnits(max) : undefined,
+    owner,
   });
   await createServer(tools).connect(new StdioServerTransport());
   console.error(

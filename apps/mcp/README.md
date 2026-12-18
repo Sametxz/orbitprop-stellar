@@ -26,6 +26,11 @@ challenge account as its delegate.
   any key their delegate. Every tool refuses an account that OrbitProp's
   programs did not open, before anything of it is read: the model never sees
   what a stranger wrote.
+- Anyone can also buy a challenge of their own and make the agent's key
+  (public once it is a delegate) its delegate, to have the agent trade it and
+  pay its fees. `ORBIT_AGENT_OWNER` names the only owner whose accounts the
+  server lists and trades; without it, `my_accounts` shows each account's
+  owner.
 - A delegate can place, change and cancel orders. It cannot claim payouts,
   withdraw or move funds; the venue enforces this, not the server.
 - Orders the agent left stay in force after its access is revoked, until the
@@ -63,9 +68,11 @@ To let it trade:
 3. Save the secret key it shows to a file, for example `.orbit/agent.key` in
    the repository (git ignores `.orbit/`), and add the server with it:
 
+With `OWNER` set to the address that owns the account:
+
 ```sh
 claude mcp remove orbitprop
-claude mcp add orbitprop --env ORBIT_NETWORK=testnet --env ORBIT_AGENT_SECRET_FILE="$PWD/.orbit/agent.key" --env ORBIT_AGENT_MAX_NOTIONAL=1000 -- node "$PWD/apps/mcp/dist/src/main.js"
+claude mcp add orbitprop --env ORBIT_NETWORK=testnet --env ORBIT_AGENT_SECRET_FILE="$PWD/.orbit/agent.key" --env ORBIT_AGENT_MAX_NOTIONAL=1000 --env ORBIT_AGENT_OWNER="$OWNER" -- node "$PWD/apps/mcp/dist/src/main.js"
 ```
 
 `my_accounts` then lists the account. Every phase of a challenge runs on a new
