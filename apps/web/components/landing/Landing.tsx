@@ -4,6 +4,7 @@ import { questions } from "@/lib/faq";
 import { SiteFooter, type FooterContract } from "@/components/SiteFooter";
 import { SiteNav } from "@/components/SiteNav";
 import { DAYS, EXAMPLE, HEIGHT, PHASE1, PHASE2, POINTS_PER_DAY, TOP, WIDTH, dailyLimits, dayFloors, equityLine, fromTop, moonPhase, trailingFloor } from "./chart";
+import { Desk, Versus } from "./HomeSections";
 import { LandingScript } from "./LandingScript";
 import { Proofs, type Attempt } from "./Proofs";
 import { Sizes } from "./Sizes";
@@ -97,24 +98,21 @@ export function Landing(props: LandingProps) {
                   </dl>
                 </div>
                 <div className="cta">
-                  <a className="btn" href="#sizes">
-                    See the&nbsp;<span data-v="size">{label(first)}</span>&nbsp;challenge
-                  </a>
-                  {sprint ? (
-                    <a className="link" href={`/checkout/${sprint.slug}`}>
+                  {sprint && (
+                    <a className="btn" href={`/checkout/${sprint.slug}`}>
                       Try a whole challenge in minutes
                     </a>
-                  ) : (
-                    <a className="link" href="/transparency">
-                      See every fee and reward
-                    </a>
                   )}
+                  <a className={sprint ? "link" : "btn"} href="#sizes">
+                    See the&nbsp;<span data-v="size">{label(first)}</span>&nbsp;challenge
+                  </a>
                 </div>
               </>
             )}
           </div>
         </section>
 
+        <Desk day="18 December 2026" sprint={sprint && `/checkout/${sprint.slug}`} />
         <Sealed />
         <Rules sizes={sizes} first={first} />
         {first ? (
@@ -131,6 +129,7 @@ export function Landing(props: LandingProps) {
         )}
         {proofs && <Proofs {...proofs} />}
         <Compare />
+        <Versus />
         <Agents refused={!!proofs} />
 
         <section id="faq" className="on-light">
