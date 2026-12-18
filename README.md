@@ -8,6 +8,10 @@ source are on-chain and verifiable.
 > with test money only and without an outside audit. This README lists only
 > what is built. Everything else is in the NOT BUILT table below.
 
+![The trading page of a 10K challenge on real prices: a BTC candle chart with an open long, its stop loss, its take profit and both loss limits drawn as lines, the room left above each limit on top, and the open positions below.](apps/web/public/landing/desk.webp)
+
+*The trading terminal of challenge 11 (10K, phase 1) on 18 Dec 2026.*
+
 **Try it on testnet:** https://orbitprop.vercel.app. Five plans, paid in test
 USDC (or in XLM, which the checkout swaps on Stellar's built-in exchange):
 
@@ -31,7 +35,7 @@ No wallet, no install, nothing to sign:
    funds it.
 3. Press "Swap about … XLM and buy". One click swaps XLM to the fee and buys
    the challenge.
-4. Buy or sell BTC or ETH with a size of 1,000 to 4,800. The order fills at
+4. In the trading terminal, buy or sell BTC or ETH with a size of 1,000 to 4,800. The order fills at
    the next 10-second price. Add a stop loss if you like, then close.
 5. Open "Verify this account yourself": the page replays every fill from
    public data.
@@ -263,6 +267,25 @@ reserved in the vault when it is bought, the admin cannot withdraw it, and
 the trader claims without anyone's approval. Every fill can be replayed by
 anyone (`/verify`). OrbitProp does not make challenges easier to pass; it
 makes the odds and the payout checkable before and after paying.
+
+**Nearest rivals.** Propr and Hypernova show more than most firms do:
+public reserves, and every payout on chain. The difference is who keeps the
+account and decides. Read on their own pages on 17 Dec 2026 (Propr's
+[rules](https://www.propr.xyz/rules) and [funded terms](https://www.propr.xyz/funded-terms),
+Hypernova's [smart contract](https://hypernova.xyz/docs/smart-contract) and
+[payouts](https://hypernova.xyz/docs/payouts) pages); both can change.
+
+| | Propr | Hypernova | OrbitProp |
+|---|---|---|---|
+| Where do my trades live? | On its own system, as signals from a simulated account. It may copy one to Hyperliquid, where that copy is public. | On its own system. The account's rules, its equity when you are flat and each payout are written to Arbitrum. | In the contract: every order, fill and balance. |
+| Who says that I passed, or lost? | Its own risk engine. | Its own risk engine, which writes the result to the contract. | The contract, from your orders and the prices. |
+| Who can hold back a payout? | The firm. Its terms call payouts discretionary, and it makes none before an identity check. | The firm. Payouts are automatic after an identity check, but a risk or compliance check can hold one. | Nobody. You sign the claim and the contract pays. |
+| What is there to pay me with? | A public reserve for all traders together. | A public reserve for all traders together. | Your own maximum, set aside when you buy. |
+
+Where they are ahead: they pay real money, over 5 million dollars each by
+their own count, fill orders at live prices and list 100 markets and more.
+OrbitProp runs on a test network with four markets, an order on real prices
+takes 6 to 11 minutes to fill, and no outside firm has audited the contracts.
 
 **For firms and communities (planned, not built).** The venue is shared
 infrastructure: a prop firm, an exchange's trading competition or a trading
