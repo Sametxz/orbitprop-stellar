@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Stage, isOver } from "@orbitprop/sdk";
 import { Button } from "@/components/app/Status";
-import { dateTime, tokens } from "@/lib/format";
+import { dateTime, day, money, tokens } from "@/lib/format";
 import { nextOf, type Next } from "@/lib/next";
 import { endsSoon, endsUnused } from "@/lib/standing";
 import { useTerm } from "./useTerminal";
@@ -40,7 +40,7 @@ export function useCalls() {
 
 /** What the stage has come to, with the one call it asks for. Also in the top bar's menus. */
 export function Step({ next, compact }: { next: Next; compact?: boolean }) {
-  const { a, live, asset } = useTerm();
+  const { a, live, s, asset } = useTerm();
   const calls = useCalls();
   const c = live.challenge;
   if (next.kind === "ended") {
@@ -83,7 +83,36 @@ export function Step({ next, compact }: { next: Next; compact?: boolean }) {
       </div>
     );
   }
-  // Funded. An amount is "ready" only when the claim can be sent now.
+  // Funded, with payouts still closed: nothing is owed yet, so no reward is the headline; what opens them is.
+  if (next.opens !== undefined) {
+    const toGo = next.opens > s.balance ? next.opens - s.balance : 0n;
+    return (
+      <div className="tb-note tb-reward tb-closed">
+        <p className="tb-two">
+          <b>Payouts open at {money(next.opens)}</b>
+          <span className="tb-big">
+            {toGo > 0n ? (
+              <>
+                {money(toGo)} <span className="dim">to go</span>
+              </>
+            ) : (
+              "Reached"
+            )}
+          </span>
+        </p>
+        <p className="soft tb-more">
+          Nothing is owed until then. The challenge pays at most the {tokens(c.reserved)} {asset} reserved.
+        </p>
+        {next.also && <p className="soft tb-more">{next.also}</p>}
+        <p className="tb-acts">
+          <Link className="tb-link" href={`/certificate/${c.id}`}>
+            Certificate
+          </Link>
+        </p>
+      </div>
+    );
+  }
+  // Funded, with something owed. An amount is "ready" only when the claim can be sent now.
   const who = a.mine ? "Your reward" : "The trader’s reward";
   return (
     <div className={compact ? "tb-note tb-reward compact" : "tb-note tb-reward"}>
@@ -121,7 +150,7 @@ function unusedOf({ a, setup, live }: T): string | undefined {
   const { state } = live.view;
   const at = endsUnused(idle, state);
   if (!endsSoon(at, idle, a.now())) return undefined;
-  return `This account ends on ${dateTime(at)} unless an order is placed or cancelled before then. What is open then closes at that time’s price.`;
+  return `The last order here was placed or cancelled on ${day(state.touched_at)}. Without another one the account ends on ${dateTime(at)}, and what is open then closes at the price of that time.`;
 }
 
 /** The account behind the prices, in words; an exact account that is only not on chain yet is worth a word to its owner alone. */

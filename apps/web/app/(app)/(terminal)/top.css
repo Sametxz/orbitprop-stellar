@@ -191,6 +191,10 @@
   line-height: 16px;
   white-space: nowrap;
 }
+/* A figure's share of the start, beside it and smaller. */
+.term .tb-pct {
+  font-size: 11px;
+}
 .term .tb-figs .tb-used {
   display: none;
 }
@@ -203,6 +207,10 @@
 }
 .term .tb-rules.tb-over {
   grid-template-columns: 320px;
+}
+/* Ended, with a reward still owed: what ended it, and the reward. */
+.term .tb-rules.tb-over.tb-owed {
+  grid-template-columns: 300px 170px;
 }
 .term .tb-rule .tb-open {
   display: grid;
@@ -400,6 +408,11 @@
 }
 .term .tb-two b {
   white-space: nowrap;
+}
+/* Where payouts open, and how far: the distance goes under it when the dock is narrow. */
+.term .tb-closed .tb-two {
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 .term .tb-big {
   font: 560 18px/22px var(--sans);
@@ -732,9 +745,24 @@
   .term .t-notes .tb-reward .tb-btn.go {
     height: 30px;
   }
+  /* An account that ended: why, over the whole row, and the reward with its claim under it. */
+  .term .t-notes .tb-reward > .floor {
+    grid-column: 1 / -1;
+  }
   /* With a claim to make, the amount and its button alone; the certificate stays in the account's menu. */
   .term .t-notes .tb-reward:has(.tb-btn) :is(.tb-two > b, .tb-link) {
     display: none;
+  }
+  /* Payouts still closed: where they open and how far that is, on one line. */
+  .term .t-notes .tb-closed .tb-two {
+    justify-content: space-between;
+  }
+  .term .t-notes .tb-closed .tb-acts {
+    display: none;
+  }
+  .term .t-notes .tb-closed .tb-big {
+    font-size: 13px;
+    line-height: 16px;
   }
   /* The plan's rules are in the top bar's boxes too. */
   .term .t-watching .tb-plan {
@@ -810,6 +838,9 @@
   }
   .term .tb-rules.tb-over {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .term .tb-rules.tb-over.tb-owed {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
   .term.t-opening .t-top {
     grid-template-rows: 48px;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Breach, Stage, type Product } from "@orbitprop/sdk";
-import { endedOf, hms, rewardOf, rulerOf, untilReset } from "../lib/topline.ts";
+import { Breach, Stage, Status, type Product } from "@orbitprop/sdk";
+import { endedOf, endedStage, hms, rewardOf, rulerOf, untilReset } from "../lib/topline.ts";
 import { standing } from "../lib/standing.ts";
 
 const UNIT = 10_000_000n;
@@ -38,6 +38,29 @@ test("the daily limit starts anew at 00:00 UTC", () => {
   assert.equal(untilReset(86_400 * 20_000 + 3_600.5), 82_800);
   assert.equal(hms(27_792), "7:43:12");
   assert.equal(hms(-5), "0:00:00");
+});
+
+test("the new day's limit waits for the 00:00 price to be final", () => {
+  const midnight = 86_400 * 20_000;
+  const lag = 360; // a Reflector plan's 6 minutes
+  // Before 00:00 it counts to 00:06, not to 00:00.
+  assert.equal(untilReset(midnight - 60, lag), 420);
+  // Between 00:00 and 00:06 the day before still holds: a few minutes, not a whole day.
+  assert.equal(untilReset(midnight + 180, lag), 180);
+  assert.equal(hms(untilReset(midnight + 180, lag)), "0:03:00");
+  // From 00:06 on, the next one is a day away.
+  assert.equal(untilReset(midnight + lag, lag), 86_400);
+  assert.equal(untilReset(midnight + 420, lag), 86_340);
+});
+
+test("an account whose status has ended is over, even while the program still calls it funded", () => {
+  assert.equal(endedStage(Stage.Phase1, Status.Active), undefined);
+  assert.equal(endedStage(Stage.Funded, Status.Active), undefined);
+  // Expired with a reward still owed: the program says "Funded", the account has ended.
+  assert.equal(endedStage(Stage.Funded, Status.Expired), Stage.Expired);
+  assert.equal(endedStage(Stage.Phase2, Status.Halted), Stage.Failed);
+  assert.equal(endedStage(Stage.Expired, Status.Expired), Stage.Expired);
+  assert.equal(endedStage(Stage.Failed, Status.Halted), Stage.Failed);
 });
 
 test("an ended account says when and why in a few words", () => {

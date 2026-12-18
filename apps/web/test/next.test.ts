@@ -43,7 +43,8 @@ test("a target that is reached is passed once nothing is open", () => {
 
 test("a funded account says what its first reward waits for", () => {
   const waits = told(Stage.Funded, { balance: 10_300, open: true, as_of: T0 + DAY });
-  assert.equal(text(waits), "You can claim once the balance reaches 11,000, it is 24 Dec 2025, 19:33 UTC and every position and order is closed.");
+  assert.equal(text(waits), "Nothing is owed until payouts open at a balance of 11,000. A claim also waits until it is 24 Dec 2025, 19:33 UTC and every position and order is closed.");
+  assert.match(text(told(Stage.Funded, { balance: 11_000, floor: 10_000, open: true, owed: k(640) })) as string, /^You can claim once every position and order is closed\.$/);
   assert.match(text(told(Stage.Funded, { balance: 11_000, floor: 10_000 })) as string, /^You earn 80% of simulated profit above a balance of 10,200, up to the 800 test USDC/);
   assert.match(text(told(Stage.Funded, { balance: 11_000, floor: 10_000, mine: false })) as string, /^The trader earns/);
   const ready = told(Stage.Funded, { balance: 11_000, floor: 10_000, actions: ["claim"], owed: k(640) });
@@ -51,6 +52,18 @@ test("a funded account says what its first reward waits for", () => {
   assert.match(text(told(Stage.Funded, { balance: 11_000, floor: 10_000, challenge: { reserved: 0n } })) as string, /received the most/);
   const unused = told(Stage.Funded, { balance: 11_000, floor: 10_000, status: Status.Expired, actions: ["claim"], owed: k(640) });
   assert.match((unused as { expired: string }).expired, /^No order was placed or cancelled for 30 days.*Your last reward can still be claimed/);
+});
+
+test("nothing is owed while the max-loss floor stands below the start, whatever a claim would pay later", () => {
+  // The contract's "claimable" counts the profit above the buffer; its claim pays it only once the floor has locked.
+  const early = told(Stage.Funded, { balance: 10_460, floor: 9_460, owed: k(208) });
+  assert.deepEqual(early, { kind: "funded", owed: 0n, ready: false, text: "Nothing is owed until payouts open at a balance of 11,000.", expired: undefined, opens: k(11_000), also: undefined });
+  const busy = told(Stage.Funded, { balance: 10_460, floor: 9_460, open: true }) as { opens: bigint; also: string };
+  assert.equal(busy.opens, k(11_000));
+  assert.equal(busy.also, "A claim also waits until every position and order is closed.");
+  assert.equal((told(Stage.Funded, { balance: 10_460, floor: 9_460, owed: k(208), actions: ["claim"] }) as { ready: boolean }).ready, false);
+  const open = told(Stage.Funded, { balance: 11_000, floor: 10_000, owed: k(640) });
+  assert.equal((open as { owed: bigint }).owed, k(640));
 });
 
 test("a challenge that is over says when and why", () => {

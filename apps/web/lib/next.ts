@@ -8,8 +8,11 @@ import type { Standing } from "./standing.ts";
 export type Next =
   /** It is over. `record`: the end can still be written on chain, which gives the reserve back to the vault. */
   | { kind: "ended"; text: string; record: boolean }
-  /** Funded. `text` says what a claim waits for, or how it is worked out. */
-  | { kind: "funded"; owed: bigint; ready: boolean; text?: string; expired?: string }
+  /**
+   * Funded. `text` says what a claim waits for, or how it is worked out. While payouts are closed, `opens` is the
+   * balance at which they open (nothing is owed before), and `also` what a claim waits for besides.
+   */
+  | { kind: "funded"; owed: bigint; ready: boolean; text?: string; expired?: string; opens?: bigint; also?: string }
   /** The stage is passed, and its owner can go on. */
   | { kind: "passed"; title: string; go: string }
   /** The target is reached, and something still has to happen first. */
@@ -37,25 +40,31 @@ export function nextOf({ product, challenge: c, evaluation, view, s, history, mi
   }
   const busy = view.state.positions.length + view.state.orders.length > 0;
   if (stage === Stage.Funded) {
-    const owed = evaluation.metrics.find((m) => m.label === "claimable")?.value ?? 0n;
+    // The contract's "claimable" is what a claim would pay once the max-loss floor stands at the start. Until it
+    // does (the standing then has a balance at which payouts open), the contract owes nothing: its claim and its
+    // release count with due(), which is 0 until then.
+    const opens = s.target;
+    const owed = opens === undefined ? (evaluation.metrics.find((m) => m.label === "claimable")?.value ?? 0n) : 0n;
     const gapEnds = (c.last_claim_at > c.funded_at ? c.last_claim_at : c.funded_at) + product.rules.claim_gap_secs;
     const waits: string[] = [];
-    if (s.target !== undefined) waits.push(`the balance reaches ${tokens(s.target)}`);
     if (view.as_of < gapEnds) waits.push(`it is ${dateTime(gapEnds)}`);
     if (busy) waits.push("every position and order is closed");
-    const ready = actions.includes("claim");
+    const ready = actions.includes("claim") && owed > 0n;
     const who = mine ? "You" : "The trader";
+    const also = waits.length > 0 ? `A claim also waits until ${list(waits)}.` : undefined;
     const text = ready
       ? undefined
       : c.reserved === 0n
         ? `${who} ${mine ? "have" : "has"} received the most this challenge can pay.`
-        : waits.length > 0
-          ? `${who} can claim once ${list(waits)}.`
+        : opens !== undefined
+          ? `Nothing is owed until payouts open at a balance of ${tokens(opens)}.${also ? ` ${also}` : ""}`
           : owed === 0n
-            ? `${who} ${mine ? "earn" : "earns"} ${percent(product.rules.split_bps)} of simulated profit above a balance of ${tokens(s.start + (s.start * BigInt(product.rules.buffer_bps)) / 10_000n)}, up to the ${tokens(c.reserved)} ${asset} still reserved.`
-            : "The account is catching up with the latest prices.";
+            ? `${who} ${mine ? "earn" : "earns"} ${percent(product.rules.split_bps)} of simulated profit above a balance of ${tokens(s.start + (s.start * BigInt(product.rules.buffer_bps) + 9_999n) / 10_000n)}, up to the ${tokens(c.reserved)} ${asset} still reserved.`
+            : waits.length > 0
+              ? `${who} can claim once ${list(waits)}.`
+              : "The account is catching up with the latest prices.";
     const expired = view.state.status === Status.Expired ? `${unused(product)}, so the account ended. ${mine ? "Your" : "The trader’s"} last reward can still be claimed.` : undefined;
-    return { kind: "funded", owed, ready, text, expired };
+    return { kind: "funded", owed, ready, text, expired, ...(opens === undefined ? {} : { opens, also }) };
   }
   if (!mine) return undefined;
   if (actions.includes("progress")) {

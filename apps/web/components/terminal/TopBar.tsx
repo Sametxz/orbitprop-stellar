@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Keypair, Stage, ensureFunded, isAccountAddress, isOver, rpcServer, traderChallenges, type TraderChallenge } from "@orbitprop/sdk";
 import { WalletButton, useSession } from "@/components/app/Session";
 import { Button, useClock } from "@/components/app/Status";
@@ -11,7 +11,7 @@ import { day, money, short, signed, signedPercent, tokens } from "@/lib/format";
 import type { Next } from "@/lib/next";
 import { CLOSE, share } from "@/lib/risk";
 import { STAGES } from "@/lib/standing";
-import { endedOf, hms, rewardOf, rulerOf, untilReset, type Ruler } from "@/lib/topline";
+import { endedOf, endedStage, hms, rewardOf, rulerOf, untilReset, type Ruler } from "@/lib/topline";
 import { Step, useNext } from "./Notes";
 import { toneOf, usePop } from "./ui";
 import { useTerm } from "./useTerminal";
@@ -75,7 +75,8 @@ export function Drop(p: {
   /** The box gets a function that closes it. */
   children: (close: () => void) => ReactNode;
 }) {
-  const { open, setOpen, ref } = usePop<HTMLDivElement>();
+  // Escape is usePop's: it closes the box before anything else hears the key, and gives the focus to `back`.
+  const { open, setOpen, ref, back } = usePop<HTMLDivElement>();
   const own = useRef<HTMLButtonElement>(null);
   const btn = p.btnRef ?? own;
   const box = useRef<HTMLDivElement>(null);
@@ -86,14 +87,7 @@ export function Drop(p: {
     (el?.querySelector<HTMLElement>('[aria-current="page"]') ?? el?.querySelector<HTMLElement>(FOCUSABLE) ?? el)?.focus({ preventScroll: true });
   }, [open]);
   const keys = (e: KeyboardEvent) => {
-    if (!open) return;
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      setOpen(false);
-      btn.current?.focus();
-      return;
-    }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || !box.current) return;
+    if (!open || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || !box.current) return;
     const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
     if (items.length === 0) return;
     e.preventDefault();
@@ -113,7 +107,19 @@ export function Drop(p: {
         if (open && to && !ref.current?.contains(to)) setOpen(false);
       }}
     >
-      <button ref={btn} type="button" className="tb-open" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={p.label} title={p.title} onClick={() => setOpen(!open)}>
+      <button
+        ref={(b) => {
+          btn.current = b;
+          back.current = b;
+        }}
+        type="button"
+        className="tb-open"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={p.label}
+        title={p.title}
+        onClick={() => setOpen(!open)}
+      >
         {p.button}
       </button>
       {open && (
@@ -331,9 +337,9 @@ function AccountMenu({ btnRef, onAccess }: { btnRef: RefObject<HTMLButtonElement
 function Figures() {
   const t = useTerm();
   const { s, live, asset } = t;
-  if (isOver(live.evaluation.stage)) {
+  if (endedStage(live.evaluation.stage, live.view.state.status) !== undefined) {
     const result = s.balance - s.start;
-    const paid = live.challenge.paid;
+    const c = live.challenge;
     return (
       <dl className="tb-figs">
         <div>
@@ -345,14 +351,18 @@ function Figures() {
         <div className="tb-f2">
           <dt>Result</dt>
           <dd className={toneOf(result)}>
-            {signed(result)} {signedPercent(share(result, s.start))}
+            {signed(result)} <small className="tb-pct">{signedPercent(share(result, s.start))}</small>
           </dd>
         </div>
-        {paid > 0n && (
+        <div className="tb-f3">
+          <dt>Max-loss floor</dt>
+          <dd>{money(s.maxLoss)}</dd>
+        </div>
+        {(c.funded_at > 0n || c.paid > 0n) && (
           <div className="tb-f3">
             <dt>Paid out</dt>
             <dd>
-              {tokens(paid)} <span className="dim">{asset}</span>
+              {tokens(c.paid)} <span className="dim">{asset}</span>
             </dd>
           </div>
         )}
@@ -375,7 +385,10 @@ function Figures() {
       </div>
       <div className="tb-f2">
         <dt>Open profit</dt>
-        <dd className={toneOf(open)}>{signed(open)}</dd>
+        <dd className={toneOf(open)}>
+          {signed(open)}
+          {open !== 0n && <small className="tb-pct"> {signedPercent(share(open, s.start))}</small>}
+        </dd>
       </div>
       <div className="tb-f2 tb-used">
         <dt>Margin used</dt>
@@ -391,10 +404,10 @@ function Figures() {
 
 /* ------------------------------------------------------------------ the rules */
 
-/** Time left until the daily limit starts anew, on the account's clock. */
+/** Time left until the daily limit starts anew, on the account's clock: until the 00:00 UTC price is final. */
 export function Reset() {
-  const { a } = useTerm();
-  return <>{hms(untilReset(useClock(a)))}</>;
+  const { a, setup } = useTerm();
+  return <>{hms(untilReset(useClock(a), Number(setup.info.finality_lag)))}</>;
 }
 
 const usedText = (used: number) => `${used.toFixed(used > 0 && used < 10 ? 1 : 0)}% used`;
@@ -405,7 +418,8 @@ export function DailyFacts() {
   return (
     <>
       <p className="tb-say">
-        {percent(product.limits.daily_bps)} of the balance at 00:00 UTC. If the equity falls below it, the contract ends the challenge at that price.
+        {percent(product.limits.daily_bps)} below the balance at 00:00 UTC. If the equity falls below that, the contract ends the challenge at that price. A
+        new day’s limit counts from the 00:00 price, once it is final.
       </p>
       <Kv k="Balance at 00:00 UTC">{money(live.view.state.sod)}</Kv>
       <Kv k="It ends below">{money(d.floor)}</Kv>
@@ -446,7 +460,7 @@ export function TargetFacts({ next }: { next?: Next }) {
   const target = s.target ?? 0n;
   const say =
     stage === Stage.Funded
-      ? `Rewards can be claimed once the balance reaches ${money(target)}: the max-loss floor then stands at the start.`
+      ? `Payouts open once the balance reaches ${money(target)}: the max-loss floor then stands at the start. Until then nothing is owed.`
       : `You pass at a balance of ${money(target)}, with every position and order closed. ${
           stage === Stage.Phase1 ? `Phase 2 then asks for ${percent(product.rules.p2_bps)} on a new account.` : "Then a funded account opens, also a new one, and shares its profit."
         }`;
@@ -457,7 +471,6 @@ export function TargetFacts({ next }: { next?: Next }) {
       <Kv k="Balance now">{money(s.balance)}</Kv>
       <Kv k="To go">{money(target > s.balance ? target - s.balance : 0n)}</Kv>
       {next && next.kind !== "funded" && <Step next={next} />}
-      {next?.kind === "funded" && next.text && <p className="tb-say">{next.text}</p>}
     </>
   );
 }
@@ -513,19 +526,27 @@ function Rules() {
   const { s, live, limits, product, asset } = t;
   const next = useNext();
   const stage = live.evaluation.stage;
-  if (isOver(stage)) {
-    const e = endedOf(stage, t.a.history.h);
+  const end = endedStage(stage, live.view.state.status);
+  const reward = stage === Stage.Funded && s.target === undefined ? rewardOf(next) : undefined;
+  const rewardCell = reward && (
+    <Rule goal label={reward.label} value={tokens(reward.amount)} unit={asset} tone={reward.ready ? "accent" : undefined} title={next?.kind === "funded" ? next.text : undefined}>
+      {next && <Step next={next} />}
+    </Rule>
+  );
+  if (end !== undefined) {
+    // Trading has ended; a funded account that expired unused may still owe its last reward, which stays here.
+    const e = endedOf(end, t.a.history.h);
     return (
-      <div className="tb-rules tb-over">
+      <div className={rewardCell ? "tb-rules tb-over tb-owed" : "tb-rules tb-over"}>
         <Rule wide label={e.label} value={e.text} tone="floor" title="What ended it">
-          {next ? <Step next={next} /> : null}
+          {next?.kind === "funded" ? <p className="tb-say">{next.expired ?? "The account has ended."}</p> : next ? <Step next={next} /> : null}
         </Rule>
+        {rewardCell}
       </div>
     );
   }
   const near = (used: number) => (used >= CLOSE ? "floor" : undefined);
   const { daily, maxLoss } = limits;
-  const reward = stage === Stage.Funded && s.target === undefined ? rewardOf(next) : undefined;
   const toGo = s.target !== undefined && s.target > s.balance ? s.target - s.balance : 0n;
   return (
     <div className="tb-rules">
@@ -537,7 +558,7 @@ function Rules() {
         value={money(daily.left)}
         unit="left"
         tone={near(daily.used)}
-        title={`Equity below ${money(daily.floor)} ends the challenge today. ${usedText(daily.used)} of ${percent(product.limits.daily_bps)}. A new limit at 00:00 UTC.`}
+        title={`Equity below ${money(daily.floor)} ends the challenge today. ${usedText(daily.used)} of ${percent(product.limits.daily_bps)}. A new limit counts from the 00:00 UTC price, once it is final.`}
         extra={
           <span className="tb-reset">
             , new in <Reset />
@@ -546,10 +567,8 @@ function Rules() {
       >
         <DailyFacts />
       </Rule>
-      {reward ? (
-        <Rule goal label={reward.label} value={tokens(reward.amount)} unit={asset} tone={reward.ready ? "accent" : undefined} title={next?.kind === "funded" ? next.text : undefined}>
-          {next && <Step next={next} />}
-        </Rule>
+      {rewardCell ? (
+        rewardCell
       ) : (
         <Rule
           goal
@@ -604,18 +623,46 @@ const DAY_LEDGERS = 17_280;
 const LEDGER_SECS = 5;
 
 /**
+ * A key made here for an agent. Its secret exists nowhere else, so it is kept above the dialog, which can close,
+ * until its owner says it is saved; `given` once the key has access. One per account, seen by every dialog of it
+ * (the top bar's and the phone's Account view's). Closing or reloading the page loses it.
+ */
+interface Made {
+  key: string;
+  secret: string;
+  given: boolean;
+}
+const madeKeys = new Map<string, Made>();
+const madeHeard = new Set<() => void>();
+const hearMade = (f: () => void) => {
+  madeHeard.add(f);
+  return () => void madeHeard.delete(f);
+};
+function keepMade(account: string, m: Made | undefined) {
+  if (m) madeKeys.set(account, m);
+  else madeKeys.delete(account);
+  for (const f of madeHeard) f();
+}
+const useMade = (account: string): Made | undefined => useSyncExternalStore(hearMade, () => madeKeys.get(account), () => undefined);
+
+/**
  * The one other key that may place and cancel orders on the account: a key in
  * this browser (one-click trading) or an agent's. A dialog over the terminal:
- * Escape closes it, and `onClose` gives the focus back.
+ * Escape closes it (not while a key made here has access and is not saved yet),
+ * and `onClose` gives the focus back.
  */
 export function Access({ part, onClose }: { part: Part; onClose: () => void }) {
   const { a, live } = useTerm();
   const { connection } = useSession();
   const ref = useRef<HTMLDialogElement>(null);
   const title = useId();
+  const account = String(live.challenge.account);
+  const kept = useMade(account);
   const agent = live.delegate && !a.oneClick ? live.delegate : undefined;
-  const [form, setForm] = useState(part === "agent" && !agent);
+  const [form, setForm] = useState(!!kept || (part === "agent" && !agent));
   const ends = useEnd(agent?.until_ledger);
+  // A key with access whose secret its owner has not said is saved: Escape and the backdrop leave the dialog open.
+  const unsaved = !!kept?.given;
   // No close on cleanup: its close event would come after a second effect (React runs them twice in development)
   // and drop the dialog. A dialog taken out of the page leaves the top layer by itself.
   useEffect(() => {
@@ -624,10 +671,40 @@ export function Access({ part, onClose }: { part: Part; onClose: () => void }) {
     if (!d.open) d.showModal();
     d.querySelector<HTMLElement>(`[data-part="${part}"] :is(input, button, a)`)?.focus();
   }, [part]);
+  // The form closing, or the agent's part changing under the focus, leaves the focus on the page's body: it goes
+  // to that part's first control instead.
+  useEffect(() => {
+    const d = ref.current;
+    if (!d?.open || d.contains(document.activeElement)) return;
+    d.querySelector<HTMLElement>(`[data-part="agent"] :is(${FOCUSABLE})`)?.focus();
+  }, [form, agent?.key, kept?.given]);
   const shut = () => ref.current?.close();
+  // The backdrop closes it only when the press began there too: a selection dragged out of the box is no click on it.
+  const pressed = useRef(false);
+  const outside = (e: { clientX: number; clientY: number }) => {
+    const r = ref.current?.getBoundingClientRect();
+    return !!r && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
   const wallet = !!connection && !connection.signer.silent;
   return (
-    <dialog ref={ref} className="t-access" aria-modal="true" aria-labelledby={title} onClose={onClose} onClick={(e) => e.target === ref.current && shut()}>
+    <dialog
+      ref={ref}
+      className="t-access"
+      aria-modal="true"
+      aria-labelledby={title}
+      onClose={onClose}
+      onCancel={(e) => {
+        if (unsaved) e.preventDefault();
+      }}
+      onPointerDown={(e) => {
+        pressed.current = e.target === ref.current && outside(e);
+      }}
+      onClick={(e) => {
+        const away = pressed.current && e.target === ref.current && outside(e);
+        pressed.current = false;
+        if (away && !unsaved) shut();
+      }}
+    >
       <div className="tb-sheet">
         <h2 className="tb-title">
           <span id={title}>Who may trade this account</span>
@@ -658,8 +735,8 @@ export function Access({ part, onClose }: { part: Part; onClose: () => void }) {
         </section>
         <section data-part="agent" aria-label="An AI agent">
           <h3>An AI agent</h3>
-          {form ? (
-            <AgentForm onDone={() => setForm(false)} />
+          {form || kept?.given ? (
+            <AgentForm account={account} kept={kept} onDone={() => setForm(false)} />
           ) : agent ? (
             <>
               <p className="soft">
@@ -688,15 +765,15 @@ export function Access({ part, onClose }: { part: Part; onClose: () => void }) {
   );
 }
 
-function AgentForm({ onDone }: { onDone: () => void }) {
+function AgentForm({ account, kept, onDone }: { account: string; kept: Made | undefined; onDone: () => void }) {
   const { a } = useTerm();
   const { network, connection } = useSession();
-  const [key, setKey] = useState("");
+  const [key, setKey] = useState(kept?.key ?? "");
   const [days, setDays] = useState(7);
-  const [secret, setSecret] = useState<string>();
   const [copied, setCopied] = useState(false);
-  const [given, setGiven] = useState(false);
   const typed = key.trim();
+  // The made key's secret, while the field holds that key.
+  const made = kept && kept.key === typed ? kept : undefined;
   const problem =
     typed && !isAccountAddress(typed)
       ? typed.startsWith("S")
@@ -709,30 +786,41 @@ function AgentForm({ onDone }: { onDone: () => void }) {
   const make = () => {
     const k = Keypair.random();
     setKey(k.publicKey());
-    setSecret(k.secret());
+    keepMade(account, { key: k.publicKey(), secret: k.secret(), given: false });
     setCopied(false);
   };
-  const shown = secret && (
+  // A made key that never had access is let go: nothing on chain knows it.
+  const letGo = () => {
+    if (kept && !kept.given) keepMade(account, undefined);
+  };
+  const shown = (m: Made) => (
     <div className="tb-secret">
       <p className="soft">
-        Its secret key, shown only now and stored nowhere. Save it to a file of its own and start the agent’s MCP server with <span className="mono">ORBIT_AGENT_SECRET_FILE</span> set
-        to that file’s path. Keep it out of environment variables and chats.
+        Its secret key, kept on this page only: closing or reloading the page loses it. Save it to a file of its own and start the agent’s MCP server with{" "}
+        <span className="mono">ORBIT_AGENT_SECRET_FILE</span> set to that file’s path. Keep it out of environment variables and chats.
       </p>
-      <code className="mono">{secret}</code>
-      <button type="button" className="tb-link" onClick={() => void navigator.clipboard.writeText(secret).then(() => setCopied(true), () => undefined)}>
+      <code className="mono">{m.secret}</code>
+      <button type="button" className="tb-link" onClick={() => void navigator.clipboard.writeText(m.secret).then(() => setCopied(true), () => undefined)}>
         {copied ? "Copied" : "Copy it"}
       </button>
     </div>
   );
-  if (given && secret) {
+  if (kept?.given) {
     return (
       <div className="tb-form">
         <p>
-          <b>The agent has access.</b>
+          <b>The agent has access.</b> <span className="soft">Its key stays here, also if this closes, until you press “I have saved its key”.</span>
         </p>
-        {shown}
+        {shown(kept)}
         <p className="tb-acts">
-          <button type="button" className="tb-btn plain" onClick={onDone}>
+          <button
+            type="button"
+            className="tb-btn plain"
+            onClick={() => {
+              keepMade(account, undefined);
+              onDone();
+            }}
+          >
             I have saved its key
           </button>
         </p>
@@ -745,7 +833,13 @@ function AgentForm({ onDone }: { onDone: () => void }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (!typed || problem) return;
-        void a.giveAccess(typed, Math.min(days * DAY_LEDGERS, MAX_DAYS * DAY_LEDGERS), () => prepare(typed)).then((ok) => ok && (secret ? setGiven(true) : onDone()));
+        const m = made;
+        void a.giveAccess(typed, Math.min(days * DAY_LEDGERS, MAX_DAYS * DAY_LEDGERS), () => prepare(typed)).then((ok) => {
+          if (!ok) return;
+          // Kept above the dialog, also if it has closed meanwhile: the key has access now, and its secret is nowhere else.
+          if (m) keepMade(account, { ...m, given: true });
+          else onDone();
+        });
       }}
     >
       <p className="soft">
@@ -763,7 +857,7 @@ function AgentForm({ onDone }: { onDone: () => void }) {
           aria-invalid={!!problem || undefined}
           onChange={(e) => {
             setKey(e.target.value);
-            setSecret(undefined);
+            if (kept && e.target.value.trim() !== kept.key) letGo();
           }}
         />
       </label>
@@ -775,7 +869,7 @@ function AgentForm({ onDone }: { onDone: () => void }) {
           Make a new key for it
         </Button>
       </p>
-      {shown}
+      {made && shown(made)}
       <label className="tb-field tb-days">
         <span>Days</span>
         <input type="number" min={1} max={MAX_DAYS} value={days} onChange={(e) => setDays(Math.max(1, Math.min(MAX_DAYS, Math.floor(Number(e.target.value)) || 1)))} />
@@ -784,7 +878,14 @@ function AgentForm({ onDone }: { onDone: () => void }) {
         <Button type="submit" className="tb-btn go" off={a.locked || !typed || !!problem}>
           Give it access
         </Button>
-        <Button className="tb-link" off={a.locked} onClick={onDone}>
+        <Button
+          className="tb-link"
+          off={a.locked}
+          onClick={() => {
+            letGo();
+            onDone();
+          }}
+        >
           Cancel
         </Button>
       </p>

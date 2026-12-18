@@ -25,6 +25,8 @@ export function WatchingBody() {
   const c = live.challenge;
   const { limits, rules } = product;
   const trades = a.history.h?.trades;
+  // Only the trades whose events the RPC still has: about a week of them.
+  const week = a.history.h?.complete === false ? " in the last week" : "";
   const net = trades?.reduce((sum, x) => sum + x.realized - x.fees, 0n) ?? 0n;
   const wins = trades?.filter((x) => x.realized - x.fees > 0n).length ?? 0;
   const verify = `/verify?account=${c.account}`;
@@ -61,11 +63,12 @@ export function WatchingBody() {
         <Row k="Bought">{dateTime(c.joined_at)}</Row>
         {trades && (
           <Row k="Closed trades">
-            {trades.length === 0 ? "None yet" : `${trades.length}, ${wins} won`}
+            {trades.length === 0 ? `None${week || " yet"}` : `${trades.length}${week}, ${wins} won`}
           </Row>
         )}
         {trades && trades.length > 0 && (
-          <Row k="Result after fees">
+          // Their own fees in and out; the entry fees of what is still open are not in it.
+          <Row k="Closed trades’ result">
             <span className={toneOf(net)}>{signed(net)}</span>
           </Row>
         )}
@@ -74,11 +77,14 @@ export function WatchingBody() {
         <Row k="Targets">
           +{percent(rules.p1_bps)}, then +{percent(rules.p2_bps)}
         </Row>
-        <Row k="Daily loss limit">{percent(limits.daily_bps)} of the day’s first balance</Row>
-        <Row k="Max loss">{percent(limits.trail_bps)} below the start, then up with the highest balance</Row>
+        <Row k="Daily loss limit">{percent(limits.daily_bps)} below the balance at 00:00 UTC</Row>
+        <Row k="Max loss">{percent(limits.trail_bps)} below the start, then up with the highest balance, never above the start</Row>
         <Row k="Fee">{percent(limits.fee_ppm / 100)} at each fill</Row>
         <Row k="Reward">
-          {percent(rules.split_bps)} of the profit, at most {tokens(lifetimeCap(product))} {asset}
+          {percent(rules.split_bps)} of the funded account’s profit above the first {percent(rules.buffer_bps)}
+        </Row>
+        <Row k="Payouts">
+          once its balance has reached +{percent(limits.trail_bps)}; at most {tokens(lifetimeCap(product))} {asset} in all
         </Row>
       </dl>
       <Link className="tb-btn plain" href="/plans">
