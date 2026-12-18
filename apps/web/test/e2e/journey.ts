@@ -186,7 +186,10 @@ async function chart(page: Page) {
   }
   await panel.getByRole("button", { name: "Line", exact: true }).click();
   await panel.getByRole("button", { name: /^Indicators/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: /^Averages, 20 and 50 candles/ }).click();
+  // A study is a button that stays pressed while it is drawn.
+  const averages = page.getByRole("button", { name: /^Averages, 20 and 50 candles/ });
+  await averages.click();
+  assert.equal(await averages.getAttribute("aria-pressed"), "true", "the averages are on");
   await panel.getByText("Average 20").waitFor();
   await page.keyboard.press("Escape");
   await panel.getByRole("button", { name: "Candles", exact: true }).click();
