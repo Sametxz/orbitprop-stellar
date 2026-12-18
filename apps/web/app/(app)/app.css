@@ -767,36 +767,7 @@ dialog .wallets li {
 .on-light .field input[aria-invalid] {
   border-color: var(--rust);
 }
-/* The form passes under its button, which stays in reach. */
-.btn.buy {
-  background: var(--up);
-}
-.btn.buy:hover:not([aria-disabled]) {
-  background: #74d0b2;
-}
-.secret {
-  margin-top: 12px;
-  padding-left: 14px;
-  border-left: 3px solid var(--line);
-}
-.secret code {
-  display: block;
-  margin-top: 8px;
-  font-size: 15px;
-}
-.books {
-  container: books / inline-size;
-  grid-area: books;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-top: 1px solid var(--line);
-}
-/* The table scrolls with its panel, under a head that stays. */
-.books .seg span {
-  font-size: 17px;
-  line-height: 36px;
-}
+/* The verify page's table of fills. */
 .book {
   font-size: 15px;
 }
@@ -840,36 +811,6 @@ dialog .wallets li {
   font-weight: 400;
   white-space: normal;
 }
-/* The totals of the trades take one line, and leave the rest to the trades. */
-.equity {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 130px;
-  margin: 0;
-  padding: 10px 0 8px;
-}
-.equity svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.equity path {
-  fill: none;
-  stroke: var(--text);
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
-}
-.equity path.balance {
-  stroke: var(--soft);
-  stroke-width: 1;
-}
-.equity path.goal {
-  stroke: var(--sulphur);
-  stroke-width: 1;
-}
 .key {
   margin-right: 10px;
 }
@@ -898,13 +839,6 @@ dialog .wallets li {
 }
 /* One part at a time, chosen under the figures, which stay in view. */
 @media (max-width: 999px) {
-  .books {
-    border-top: 0;
-    padding-bottom: 20px;
-  }
-  .equity {
-    height: 300px;
-  }
   .toasts {
     right: var(--gutter);
   }
@@ -913,7 +847,7 @@ dialog .wallets li {
     display: none;
   }
 }
-/* A panel too narrow for the table: each position in three rows, its figures side by side. */
+/* A phone: figures in pairs. */
 @media (max-width: 699px) {
   .figures {
     grid-template-columns: 1fr 1fr;
@@ -922,8 +856,7 @@ dialog .wallets li {
   .figures b {
     font-size: 28px;
   }
-  /* What the notes say is on the rules page; the chart matters more here. */
-  /* A position on a phone: its figures in pairs, then what can be done. */
+  /* A challenge on a phone: its figures in pairs, then what can be done. */
   .challenges .figures {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     justify-content: initial;
