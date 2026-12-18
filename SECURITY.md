@@ -151,7 +151,7 @@ same one. Two independent things prevent it:
 | The website | It only makes calls to the contracts. The SDK, the scripts and the MCP server make the same ones |
 | The vault's free funds | No further challenge can be sold. Those sold have their payouts reserved |
 | The admin | No new products and no withdrawals. Sold challenges, payouts and the recording of ends need no admin |
-| An entry's time in storage | The network archives an entry that nobody has written to for one to six months. Calls that need it fail until somebody restores it; nothing is lost or read as missing. The venue and the program extend their own instance whenever they save an account or a challenge, so one that was replaced stays live while what it sold runs on (contracts deployed before 18 Dec 2026 did so only when they opened an account or sold a challenge). The demo oracle's `extend_ttl` keeps its series live; anyone may call it |
+| An entry's time in storage | The network archives an entry that nobody has written to for one to six months. Calls that need it fail until somebody restores it; nothing is lost or read as missing. The venue and the program extend their own instance whenever they save an account or a challenge, so one that was replaced stays live while what it sold runs on (the contracts now on testnet, deployed from commit ddab92e before this was changed, do so only when they open an account or sell a challenge). The demo oracle's `extend_ttl` keeps its series live; anyone may call it |
 
 ## What was attacked
 
@@ -178,9 +178,12 @@ the attempts on testnet as failed transactions; `/verify` lists them.
 ## Known limits
 
 - **Fees and payout caps are set for a testnet demo.** Passing takes no
-  proof of skill: whoever trades at random sometimes passes. With real
-  money, fees and caps would have to be set so that this does not pay on
-  average.
+  proof of skill: whoever trades at random sometimes passes. On these plans
+  that even pays on average: a model of traders without skill
+  (`node scripts/odds.mjs`) gives 126 test USDC back for the 10K plan's fee
+  of 99 when they trade patiently and without leverage. No trader is short of
+  a payout for it, since each is reserved, but the vault pays the difference.
+  With real money, fees and caps would have to be set so that it does not pay.
 - **A stop loss closes one price late:** at the one after the price that
   reached it, which is five minutes later on the Reflector plans and ten
   seconds on Sprint. The loss can be larger than planned, and the account can
@@ -258,7 +261,8 @@ their free funds are 0:
 - The MCP server trades only for accounts whose live delegate is its key;
   use a key made for the agent, never the owner's, and give it to the server
   in a file (`ORBIT_AGENT_SECRET_FILE`).
-- A reflector-adapter is deployed by a new key of its own. Its constructor
+- `deploy.mjs` deploys a reflector-adapter with a new key of its own (since
+  18 Dec 2026; the one now on testnet is older). Its constructor
   calls the Reflector feed, which its operators can change, and whatever that
   call asks for would be authorised under the deployment's signature: signed
   by the deployer, the program's admin, it could reach the vault's free funds.

@@ -28,7 +28,7 @@ soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/
 - Events use `#[contractevent]`. Each contract has its own error enum.
 - No secrets in the repo. Keys live in a gitignored `.orbit/`; there are no `NEXT_PUBLIC_` secrets.
 - Network IDs and contract addresses come from `config/` and `deployments/`, never hard-coded. No testnet reset is scheduled for 2026 (the 16 Dec reset was cancelled; checked 15 Dec 2026), so testnet deployments are durable; develop and run e2e on the local network (`stellar container start local`).
-- Never claim something works without a test or a run that shows it. The README lists only what is built; everything else goes in a "NOT BUILT" table.
+- Never claim something works without a test or a run that shows it. The README lists only what is built; everything else goes in a "NOT BUILT" table. Keep the README short: details go to `docs/` (`parts.md`, `testnet-runs.md`, `develop.md`).
 - Commit small and often with clear messages (conventional commits). Every commit must build and pass `cargo test` / `pnpm test` for what it touches.
 - At the end of every session, update `planning/PROGRESS.md` (local only, like the rest of `planning/`): done, decisions and why, blocked, next. Newest session first.
 
@@ -40,6 +40,7 @@ soroban-sdk 30.0.0 · stellar-cli 30.0.1 · target `wasm32v1-none` · `@stellar/
 - `pnpm keep:events` (reads only: writes the events of venue and program on testnet to the tracked `deployments/testnet-events.json`, from which web and MCP take what the RPC has forgotten; each transaction is held against the hash of its result in the ledger. Public RPCs forget after a week, so run it at least weekly and before every publication, and commit the file)
 - `cargo run -q -p orbit-core --example accounts -- 80 > packages/sdk/test/accounts.jsonl` (random accounts played by the engine, on which the SDK's verifier is tested; run it when the engine changes, CI compares)
 - `node scripts/stale-price.mjs [days]` (reads only: what a bot earns when orders fill at the last price on chain, which is why ours wait for one made after them; its figures are in SECURITY.md and the FAQ)
+- `node scripts/odds.mjs [games]` (offline: what traders with no skill get on average from each plan, against its fee; its figures are in README, SECURITY.md and the FAQ)
 - `pnpm gen:clients` (regenerates `packages/contracts/src` from the release WASM; commit the result, CI checks it)
 - `pnpm e2e` (SDK, MCP, keeper and web end-to-end on the local network, one at a time; needs `pnpm deploy:local`; the web one drives the production build in the installed Edge or Chrome, alone: `pnpm --filter @orbitprop/web e2e` after `pnpm build`, or `e2e:testnet` for the same journey on testnet without Docker (~4 min), `e2e:wallets` or `e2e:wallets:testnet` for buying and trading with wallets played at the border where the real ones answer (~2 min); `ORBIT_E2E_FULL=1` goes on to a claimed payout, ~10 min)
 - `pnpm keeper` (keeper loop; env `ORBIT_NETWORK`, `ORBIT_KEEPER_SECRET`, `ORBIT_POLL_MS`, `ORBIT_SWEEP_SECS`, `ORBIT_MAX_SWEEPS`; `--once` for one pass)
