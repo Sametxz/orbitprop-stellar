@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@creit.tech/stellar-wallets-kit>@stellar/freighter-api': 6.0.1
   '@creit.tech/stellar-wallets-kit>@hot-wallet/sdk': '-'
   '@creit.tech/stellar-wallets-kit>@ledgerhq/hw-app-str': '-'
   '@creit.tech/stellar-wallets-kit>@ledgerhq/hw-transport': '-'
@@ -466,8 +467,8 @@ packages:
     peerDependencies:
       preact: '>= 10.25.0 || >=11.0.0-0'
 
-  '@stellar/freighter-api@6.0.0':
-    resolution: {integrity: sha512-8CTQcKQmTq/wL715ZUzn1x1POpR0eYhYPKEiaeA7AT0WYBOauOGTxfWPFtSidX3ohAlJZP5HFXy1kG29cVjqxw==}
+  '@stellar/freighter-api@6.0.1':
+    resolution: {integrity: sha512-eqwakEqSg+zoLuPpSbKyrX0pG8DQFzL/J5GtbfuMCmJI+h+oiC9pQ5C6QLc80xopZQKdGt8dUAFCmDMNdAG95w==}
 
   '@stellar/js-xdr@5.0.0':
     resolution: {integrity: sha512-HBDNKnxr+ecdaEmbZ0mcKkirOF8tXXEbWSw34P3wT40Tn3g+u+cCH17xAWZymzscq8cojHB8340pR8QNVaD32w==}
@@ -1238,7 +1239,7 @@ snapshots:
       '@albedo-link/intent': 0.12.0
       '@creit.tech/xbull-wallet-connect': 0.4.0
       '@preact/signals': 2.9.0(preact@10.29.8)
-      '@stellar/freighter-api': 6.0.0
+      '@stellar/freighter-api': 6.0.1
       '@stellar/stellar-sdk': 17.5.0
       preact: 10.29.8
     transitivePeerDependencies:
@@ -1478,7 +1479,7 @@ snapshots:
       '@preact/signals-core': 1.15.0
       preact: 10.29.8
 
-  '@stellar/freighter-api@6.0.0':
+  '@stellar/freighter-api@6.0.1':
     dependencies:
       buffer: 6.0.3
       semver: 7.8.6

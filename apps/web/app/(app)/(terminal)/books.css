@@ -1,0 +1,995 @@
+/* The terminal: the tables under the chart, the line per position under a phone's chart,
+   the status bar, the sheet of shortcuts, and the look of the toasts.
+   Every rule starts with .term, and stays inside .t-books, .t-peek, .t-status, .t-keys or .toasts. */
+
+/* ---------- the tables */
+/* Where each part shows, and whether, is frame.css: on a phone only in its own view. */
+.term .t-books {
+  grid-template-rows: 34px minmax(0, 1fr);
+  overflow: hidden;
+}
+@media (min-width: 1000px) {
+  .term .t-books {
+    display: grid;
+  }
+  .term .t-status {
+    display: flex;
+  }
+}
+.term .t-books .t-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 18px;
+  min-width: 0;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.term .t-desk.folded .t-books .t-tabs {
+  border-bottom: 0;
+}
+.term .t-books .t-tablist {
+  display: flex;
+  align-items: stretch;
+  gap: 18px;
+  flex: none;
+}
+.term .t-books [role="tab"] {
+  position: relative;
+  min-width: 25px;
+  color: var(--label);
+  font-size: 13px;
+  text-align: center;
+}
+.term .t-books [role="tab"]:hover,
+.term .t-books [role="tab"][aria-selected="true"] {
+  color: var(--text);
+}
+.term .t-books [role="tab"] i {
+  color: var(--label);
+}
+.term .t-books [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--sulphur);
+}
+/* Folded, no table is on screen. */
+.term .t-desk.folded .t-books [role="tab"][aria-selected="true"]::after {
+  display: none;
+}
+.term .t-books :is([role="tab"], .t-exit, .go, .t-peek-row):focus-visible {
+  outline-offset: -2px;
+}
+.term .t-books .grow {
+  flex: 1;
+}
+.term .t-books :is(.t-act, .t-unsaved, .t-fold) {
+  align-self: center;
+  height: 24px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.term .t-books .t-act:hover,
+.term .t-books .t-fold:hover {
+  color: var(--text);
+}
+.term .t-books .t-act[aria-disabled] {
+  color: var(--label);
+}
+.term .t-books .t-act.busy,
+.term .t-books .t-act.dim {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--label);
+}
+.term .t-books .t-unsaved {
+  color: var(--sulphur);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.term .t-books .t-fold {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  margin: 0 -6px 0 -8px;
+}
+.term .t-books .t-stat {
+  align-self: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--label);
+}
+.term .t-books .t-ask {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--soft);
+}
+.term .t-books .t-ask button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 2px;
+  color: var(--soft);
+}
+.term .t-books .t-ask button:hover {
+  color: var(--text);
+  background: var(--on);
+}
+.term .t-books .t-ask button.yes {
+  background: var(--sulphur);
+  color: var(--ink);
+  font-weight: 620;
+}
+
+.term .t-books .t-sheet {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.term .t-books .t-sheet:focus-visible {
+  outline-offset: -2px;
+}
+.term .t-books table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.term .t-books :is(th, td) {
+  height: 28px;
+  padding: 0 10px;
+  white-space: nowrap;
+  text-align: left;
+  font-weight: 450;
+}
+.term .t-books :is(th, td):first-child {
+  padding-left: 12px;
+}
+.term .t-books :is(th, td):last-child {
+  padding-right: 12px;
+}
+.term .t-books :is(th, td).num {
+  text-align: right;
+}
+.term .t-books :is(th, td).wrap {
+  padding-top: 5px;
+  padding-bottom: 5px;
+  line-height: 18px;
+  white-space: normal;
+  text-wrap: pretty;
+}
+.term .t-books thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 24px;
+  background: var(--ink);
+  color: var(--label);
+  font-size: 11px;
+}
+.term .t-books tbody tr + tr {
+  box-shadow: inset 0 1px color-mix(in srgb, var(--line) 70%, var(--ink));
+}
+.term .t-books tbody tr.here {
+  background: #0e1b1f;
+}
+.term .t-books tbody tr:not(.sum, .edit, .t-problem, .t-group):hover {
+  background: var(--field);
+}
+.term .t-books small {
+  font-size: 12px;
+  color: var(--label);
+}
+.term .t-books td:is(.up, .down) small {
+  color: inherit;
+}
+.term .t-books .acts {
+  width: 120px;
+}
+.term .t-books .row {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.term .t-books .row :is(button, .link) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  min-height: 0;
+  color: var(--soft);
+  font-size: 12px;
+  text-decoration: none;
+}
+.term .t-books .row :is(button, .link):hover {
+  color: var(--text);
+}
+.term .t-books .row :is(button, .link)[aria-disabled] {
+  color: var(--label);
+  opacity: 1;
+}
+.term .t-books .row button.save,
+.term .t-books .one button.save {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 2px;
+  background: var(--sulphur);
+  color: var(--ink);
+  font-weight: 620;
+}
+.term .t-books button.save[aria-disabled] {
+  background: var(--sulphur-t);
+  color: var(--sulphur);
+}
+.term .t-books .spin {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+  vertical-align: -2px;
+}
+.term .t-books .go {
+  height: 24px;
+}
+.term .t-books .go:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.term .t-books .t-exit {
+  height: 24px;
+  margin: 0 -5px;
+  padding: 0 5px;
+  border-radius: 2px;
+}
+.term .t-books .t-exit:hover {
+  background: var(--on);
+}
+.term .t-books .t-exit.none {
+  color: var(--label);
+}
+.term .t-books input.t-edit {
+  width: 76px;
+  height: 22px;
+  margin-right: -6px;
+  padding: 0 5px;
+  border: 1px solid var(--sulphur);
+  border-radius: 2px;
+  background: var(--field);
+  color: var(--text);
+  text-align: right;
+}
+.term .t-books input.t-edit[aria-invalid] {
+  border-color: var(--floor);
+}
+.term .t-books tr.sum :is(th, td) {
+  color: var(--label);
+}
+.term .t-books tr.sum b {
+  font-weight: 450;
+}
+.term .t-books tr.ending :is(th, td):not(.acts) {
+  color: var(--label);
+}
+.term .t-books tr.t-problem td {
+  height: 24px;
+  color: var(--floor);
+  white-space: normal;
+}
+.term .t-books tr.t-problem.quiet td {
+  color: var(--label);
+}
+.term .t-books tr.t-group th {
+  height: 26px;
+  padding-top: 4px;
+  color: var(--label);
+  font-size: 11px;
+}
+/* A request under a row: on its way, or why it was refused. */
+.term .t-books tr.edit td {
+  height: auto;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  white-space: normal;
+}
+.term .t-books .status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--soft);
+}
+.term .t-books .status b {
+  font-weight: 620;
+  color: var(--text);
+}
+.term .t-books .status.rejected,
+.term .t-books .status.rejected b {
+  color: var(--floor);
+}
+.term .t-books .status .mark {
+  width: 14px;
+  height: 14px;
+  font-size: 13px;
+  line-height: 14px;
+}
+.term .t-books .status .link {
+  min-height: 0;
+  color: var(--soft);
+  text-underline-offset: 3px;
+}
+.term .t-books a.mono {
+  display: inline-block;
+  white-space: nowrap;
+  font: 450 12px/24px var(--mono);
+  color: var(--soft);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 3px;
+}
+.term .t-books a.mono:hover {
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+.term .t-books .t-log td:first-child {
+  width: 112px;
+}
+.term .t-books .t-log td.wrap {
+  padding-top: 5px;
+  padding-bottom: 5px;
+  line-height: 18px;
+}
+.term .t-books .t-blank {
+  display: grid;
+  gap: 6px;
+  max-width: 82ch;
+  padding: 14px 12px;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+.term .t-books .t-blank b {
+  color: var(--text);
+}
+.term .t-books .t-note {
+  max-width: 100ch;
+  padding: 8px 12px 10px;
+  color: var(--label);
+  text-wrap: pretty;
+}
+.term .t-books .t-facts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0 24px;
+  margin: 2px 12px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  text-wrap: pretty;
+}
+.term .t-books .t-facts dt {
+  color: var(--label);
+}
+.term .t-books .t-facts dd {
+  font-size: 13px;
+  line-height: 20px;
+}
+.term .t-books .t-facts dd + dd {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* ---------- the equity curve and the days */
+.term .t-books .t-sheet.of-equity {
+  overflow: hidden;
+}
+.term .t-books .t-equity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+}
+.term .t-books .t-figure {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 12px 8px;
+  color: var(--soft);
+}
+.term .t-books .t-figure > p:only-child {
+  align-self: start;
+  max-width: 82ch;
+  padding: 8px 0;
+  text-wrap: pretty;
+}
+.term .t-books .t-cap {
+  overflow: hidden;
+  padding-bottom: 4px;
+  color: var(--label);
+  font-size: 11px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term .t-books .t-cap:hover {
+  white-space: normal;
+}
+.term .t-books .t-cap .key {
+  margin-right: 8px;
+  color: var(--soft);
+}
+.term .t-books .t-cap .key::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  margin-right: 5px;
+  vertical-align: 3px;
+  background: var(--text);
+}
+.term .t-books .t-cap .key.bal::before {
+  height: 0;
+  border-top: 1px dashed var(--soft);
+  background: none;
+}
+.term .t-books .t-plot {
+  position: relative;
+  min-height: 60px;
+  border-left: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.term .t-books .t-plot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.term .t-books .t-plot path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.term .t-books .t-plot path.equity {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+.term .t-books .t-plot path.balance {
+  stroke: var(--soft);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+.term .t-books .t-plot path.floor {
+  stroke: var(--floor);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.term .t-books .t-plot path.base {
+  stroke: var(--edge);
+  stroke-width: 1;
+}
+.term .t-books .t-plot path.goal {
+  stroke: var(--sulphur);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+/* A line's name stays inside the plot, whatever its height: never cut at an edge. */
+.term .t-books .t-plot .t-mark {
+  position: absolute;
+  left: 6px;
+  top: clamp(8px, var(--y), calc(100% - 8px));
+  width: auto;
+  height: auto;
+  padding: 0 4px;
+  transform: translateY(-50%);
+  background: var(--ink);
+  font: 450 11px/14px var(--sans);
+  text-align: left;
+  white-space: nowrap;
+}
+.term .t-books .t-plot .t-mark.floor {
+  color: var(--floor);
+}
+.term .t-books .t-plot .t-mark.base {
+  color: var(--label);
+}
+.term .t-books .t-plot .t-mark.goal {
+  color: var(--sulphur);
+}
+.term .t-books .t-days {
+  width: auto;
+  align-self: start;
+  border-left: 1px solid var(--line);
+}
+.term .t-books .t-equity > .t-days {
+  max-height: 100%;
+  overflow: auto;
+  display: block;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.term .t-books .t-days :is(th, td) {
+  height: 24px;
+}
+
+/* ---------- the status bar */
+.term .t-status {
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--label);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.term .t-status > * {
+  flex: none;
+}
+.term .t-status .grow {
+  flex: 1;
+}
+.term .t-status .net {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--soft);
+}
+.term .t-status .net i {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--soft);
+}
+.term .t-status .net.quiet i {
+  background: var(--floor);
+}
+.term .t-status .said {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.term .t-status .said b {
+  font-weight: 450;
+}
+.term .t-status .said.floor {
+  color: var(--floor);
+}
+.term .t-status :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  color: var(--soft);
+  font-size: 11px;
+  text-decoration: none;
+}
+.term .t-status :is(a, button):hover {
+  color: var(--text);
+}
+.term .t-status kbd {
+  margin-left: 4px;
+}
+.term .t-status .health.ok,
+.term .t-status .health.soon {
+  color: var(--soft);
+}
+.term .t-status .health.bad {
+  color: var(--floor);
+}
+.term .t-status .health::before {
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+}
+@media (max-width: 1360px) {
+  .term .t-status .wide {
+    display: none;
+  }
+  .term .t-books :is(th, td) {
+    padding: 0 7px;
+  }
+  .term .t-books .acts {
+    width: 112px;
+  }
+}
+/* The amount bought is in the title of the size where the profit needs its room. */
+@media (max-width: 1599px) {
+  .term .t-books .of-positions .wide {
+    display: none;
+  }
+}
+/* Beside the dock, under 1360 px, twelve columns do not fit: the price that ends the challenge stays on the chart and in the order form. */
+@media (max-width: 1360px) {
+  .term .t-books .of-positions .opt {
+    display: none;
+  }
+}
+@media (max-width: 1240px) {
+  .term .t-books .opt {
+    display: none;
+  }
+}
+
+/* ---------- the sheet of shortcuts */
+.term .t-keys {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: rgb(8 15 17 / 0.72);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: normal;
+}
+.term .t-keys > div {
+  width: 720px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  padding: 18px 22px 20px;
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+  background: #0f1c20;
+  box-shadow: 0 10px 30px rgb(3 8 9 / 0.5);
+  outline: 0;
+}
+.term .t-keys h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  font: 620 13px/18px var(--sans);
+}
+.term .t-keys h2 button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--label);
+}
+.term .t-keys h2 button:hover {
+  color: var(--text);
+}
+.term .t-keys .cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px 30px;
+}
+.term .t-keys h3 {
+  margin-bottom: 4px;
+  font: 450 11px/16px var(--sans);
+  color: var(--label);
+}
+.term .t-keys li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  height: 24px;
+  color: var(--soft);
+}
+.term .t-keys kbd {
+  color: var(--text);
+  font-size: 12px;
+}
+.term .t-keys p {
+  margin-top: 14px;
+  text-wrap: pretty;
+}
+
+/* ---------- toasts: at the bottom right, over the published prices, where terminals put them; never over the rules or the form */
+.term .toasts {
+  position: fixed;
+  /* Over the chart in full screen (50), under the sheet of shortcuts and the price window (60). */
+  z-index: 55;
+  top: auto;
+  bottom: 34px;
+  right: 8px;
+  display: grid;
+  gap: 6px;
+  width: min(380px, calc(100vw - 24px));
+}
+.term .toast {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 28px;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  padding: 4px 0 4px 10px;
+  border-radius: 2px;
+  background: #0f1c20;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 16px;
+  box-shadow:
+    0 0 0 1px var(--edge),
+    0 10px 30px rgb(3 8 9 / 0.5);
+}
+.term .toast.rejected {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--floor) 55%, var(--ink)),
+    0 10px 30px rgb(3 8 9 / 0.5);
+}
+.term .toast p {
+  margin: 0;
+  color: var(--soft);
+}
+.term .toast b {
+  font-weight: 620;
+  color: var(--text);
+}
+.term .toast.rejected p {
+  color: var(--floor);
+}
+.term .toast :is(.mark, .spin) {
+  width: 14px;
+  height: 14px;
+  font-size: 13px;
+  line-height: 14px;
+}
+.term .toast .spin {
+  border-width: 2px;
+}
+.term .toast button {
+  align-self: stretch;
+  color: var(--label);
+  font-size: 16px;
+  text-align: center;
+}
+.term .toast button:hover {
+  color: var(--text);
+}
+.term .toast .link {
+  min-height: 0;
+  color: var(--soft);
+  font-size: 12px;
+  text-underline-offset: 3px;
+}
+.term .toast .link:hover {
+  color: var(--text);
+}
+/* While it waits for its price, the status bar and the orders say so: the message does not stay over the rules. */
+.term .toast.tucked {
+  display: none;
+}
+
+/* ---------- a phone: the tables are the Positions view, a card per row */
+@media (max-width: 999px) {
+  .term .t-books {
+    grid-template-rows: 45px minmax(0, 1fr);
+  }
+  .term .t-books .t-tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .term .t-books .t-tablist {
+    gap: 20px;
+  }
+  .term .t-books [role="tab"] {
+    font-size: 14px;
+  }
+  .term .t-books .one {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px 4px;
+    border-bottom: 1px solid var(--line);
+  }
+  .term .t-books .one.here {
+    background: #0e1b1f;
+  }
+  .term .t-books .one.slim {
+    gap: 2px;
+    padding: 10px 12px;
+  }
+  .term .t-books .two {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+  }
+  .term .t-books .one .two:first-child {
+    font-size: 14px;
+  }
+  .term .t-books .one dl {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px 12px;
+  }
+  .term .t-books .one dt {
+    color: var(--label);
+    font-size: 11px;
+    line-height: 14px;
+  }
+  .term .t-books .one .t-exit {
+    height: 44px;
+    margin: -13px -5px;
+  }
+  .term .t-books .one input.t-edit {
+    width: 100%;
+    height: 36px;
+    margin: -9px 0;
+    font-size: 14px;
+  }
+  .term .t-books .one .go {
+    height: 44px;
+    min-width: 32px;
+    margin: -13px 0;
+    text-align: left;
+  }
+  .term .t-books .one .acts {
+    width: auto;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .term .t-books .one .row {
+    gap: 24px;
+  }
+  .term .t-books .one .row :is(button, .link) {
+    height: 44px;
+    font-size: 13px;
+  }
+  .term .t-books .one .row button.save,
+  .term .t-books .one button.save {
+    height: 36px;
+    padding: 0 18px;
+  }
+  .term .t-books .one .status {
+    padding: 4px 0;
+  }
+  .term .t-books .one.slim .two :is(button, .link) {
+    height: 32px;
+    color: var(--soft);
+    text-decoration: none;
+  }
+  .term .t-books .t-used {
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 12px;
+    color: var(--label);
+  }
+  .term .t-books .t-side {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 16px;
+    padding: 4px 12px 12px;
+  }
+  .term .t-books .t-side :is(.t-act, .t-ask button) {
+    height: 44px;
+  }
+  .term .t-books .t-side .t-ask {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .term .t-books .t-side .t-stat {
+    white-space: normal;
+  }
+  .term .t-books .t-facts {
+    grid-template-columns: 1fr 1fr;
+    gap: 14px 20px;
+  }
+  .term .t-books .t-log td:first-child {
+    width: 64px;
+    vertical-align: top;
+    padding-top: 5px;
+  }
+  .term .t-books .t-log td:last-child {
+    vertical-align: top;
+  }
+  .term .t-books .t-sheet.of-equity {
+    overflow: auto;
+  }
+  .term .t-books .t-equity {
+    display: block;
+    height: auto;
+  }
+  .term .t-books .t-figure {
+    grid-template-rows: auto 170px;
+  }
+  .term .t-books .t-cap {
+    white-space: normal;
+  }
+  .term .t-books .t-days {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .term .t-books .t-equity > .t-days {
+    display: table;
+    max-height: none;
+  }
+
+  .term .t-peek .t-peek-row {
+    display: grid;
+    grid-template-columns: 36px 38px 52px 1fr auto;
+    gap: 4px;
+    align-items: center;
+    width: 100%;
+    height: 44px;
+    padding: 0 12px;
+  }
+  .term .t-peek .t-peek-row + .t-peek-row {
+    border-top: 1px solid var(--line);
+  }
+  .term .t-peek .t-peek-row[aria-current="true"] {
+    background: var(--field);
+  }
+  .term .t-peek .t-peek-row:focus-visible {
+    outline-offset: -2px;
+  }
+  .term .t-peek .t-peek-row i {
+    font-size: 12px;
+  }
+  .term .t-peek .t-peek-none {
+    padding: 12px;
+    color: var(--soft);
+    text-wrap: pretty;
+  }
+  .term .t-peek .t-peek-none b {
+    color: var(--text);
+  }
+
+  /* A phone keeps Long and Short at the bottom: the toasts go over the bar at the top for their seconds. */
+  .term .toasts {
+    top: 4px;
+    bottom: auto;
+    right: 8px;
+    width: calc(100vw - 16px);
+  }
+  /* A finger needs the whole close button. */
+  .term .toast {
+    grid-template-columns: 16px minmax(0, 1fr) 44px;
+  }
+  .term .toast button {
+    min-height: 44px;
+  }
+}
+
+/* ---------- over the closed trades: what a win and a loss come to */
+.term .t-books .t-figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--label);
+  font-size: 12px;
+  line-height: 16px;
+}
+.term .t-books .t-figs b {
+  font-weight: 450;
+}
+.term .t-books .t-figs b:not(.up, .down) {
+  color: var(--text);
+}
+
+/* ---------- a question about one row, under it */
+.term .t-books tr.edit .t-ask,
+.term .t-books .t-asking .t-ask {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  white-space: normal;
+  text-wrap: pretty;
+}
+.term .t-books .t-asking {
+  padding: 6px 0 2px;
+}
+@media (max-width: 999px) {
+  .term .t-books .t-asking .t-ask button {
+    height: 44px;
+  }
+}

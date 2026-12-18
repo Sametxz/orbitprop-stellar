@@ -25,7 +25,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     {
       top: true,
       q: "Where do prices come from?",
-      a: "Reflector, a public oracle on Stellar, every five minutes. Sprint uses a demo replay instead, one price every 10 seconds. That replay is public in advance, so Sprint’s maximum reward is below its fee.",
+      a: "Reflector, a public oracle on Stellar, every five minutes. Sprint, the demo, uses made-up prices instead, one every 10 seconds. They are public in advance, so Sprint’s maximum reward is below its fee.",
     },
     {
       top: true,
@@ -34,9 +34,9 @@ export function questions(links: { venue?: string; prices?: string; code: string
         <>
           An account’s orders are in the {to(links.venue, "trading venue")} and its prices in the {to(links.prices, "price adapter")}. Both are
           public. <a href="/verify">The verify page</a> replays an account from them in your browser, and an agent can do the same with{" "}
-          <code>verify_account</code>. It reads about the last week, which is how long public nodes keep events. It checks every order and
-          fill, and if the account was opened within that week also its balance, its margin and both loss limits at every price, so whether it ended
-          when it should and not before.
+          <code>verify_account</code>. It checks every order and fill, the balance, the margin and both loss limits at every price, so whether the
+          account ended when it should and not before. Public nodes forget events after about a week. Older ones come from a copy we keep, and each is
+          compared with the hash that the ledger holds of every transaction, so you do not have to trust the copy.
         </>
       ),
     },
@@ -60,7 +60,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     {
       top: true,
       q: "Which wallets can I use?",
-      a: "Varial (formerly Freighter), xBull, Albedo, Hana and Rabet, set to testnet. Or use a guest key, which is made and kept in your browser and gets free test XLM. So far we have tested this site with the guest key only, not with the other wallets installed.",
+      a: "Varial (formerly Freighter), xBull, Albedo, Hana and Rabet, set to testnet. Or use a guest key, which is made and kept in your browser and gets free test XLM. We have tested the other wallets only with stand-ins that answer as they do, not with the wallets themselves.",
     },
     {
       top: true,
@@ -93,7 +93,7 @@ export function questions(links: { venue?: string; prices?: string; code: string
     },
     {
       q: "What does it cost besides the fee?",
-      a: "Stellar’s network fees, paid in XLM. Buying a challenge costs about 2 test XLM because it opens an account on chain; an order costs a fraction of that. Each fill also costs 0.045% of its size, taken from the simulated balance.",
+      a: "Stellar’s network fees, paid in XLM. Buying a challenge costs about 3 test XLM because it opens an account on chain, moving to the next phase about 2, and an order about a third of one. Each fill also costs 0.045% of its size, taken from the simulated balance.",
     },
     {
       q: "Is there a time limit?",

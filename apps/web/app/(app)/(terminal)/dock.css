@@ -1,0 +1,664 @@
+/* The terminal: dock. Every rule starts with .term.
+   Right of the chart, 300 wide (284 under 1361, 320 from 1700): markets, notes, the order form, prices.
+   Markets and notes take what they need, the order form next (it scrolls, its button stays in view), prices the rest.
+   Type: 13 what is typed or pressed, 12 everything else, 11 heads and small print. */
+
+/* ---------- how the dock's panels share its height (a phone shows one part at a time: frame.css) */
+@media (min-width: 1000px) {
+  .term .t-dock > .t-markets,
+  .term .t-dock > .t-notes {
+    flex: none;
+  }
+  .term .t-dock > .t-ticket,
+  .term .t-dock > .t-watching {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  /* Prices get what the form leaves: the form comes first, so a note above it takes its room from the prices,
+     down to their head. */
+  .term .t-dock > .t-prices {
+    flex: 1 1 0;
+    min-height: 28px;
+    overflow: hidden;
+  }
+}
+
+/* ---------- markets */
+.term .t-markets {
+  padding-bottom: 4px;
+}
+.term .t-mrow {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 72px 58px;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+.term .t-mhead {
+  height: 28px;
+  color: var(--label);
+  font-size: 11px;
+}
+.term button.t-mrow:hover {
+  background: var(--field);
+}
+.term .t-mrow[aria-pressed="true"] {
+  background: var(--on);
+}
+.term .t-mname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term .t-spark {
+  justify-self: center;
+  width: 52px;
+  height: 16px;
+  stroke: var(--label);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+/* ---------- the order form */
+.term .t-ticket {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  padding: 10px 12px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.term .t-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 32px;
+  background: var(--field);
+  border-radius: 2px;
+}
+.term .t-sides button {
+  text-align: center;
+  font-size: 13px;
+  color: var(--soft);
+  border: 1px solid transparent;
+  border-radius: 2px;
+}
+.term .t-sides button:hover {
+  color: var(--text);
+}
+.term .t-sides .t-l[aria-pressed="true"] {
+  background: var(--up-t);
+  color: var(--up);
+  border-color: color-mix(in srgb, var(--up) 45%, var(--ink));
+  font-weight: 620;
+}
+.term .t-sides .t-s[aria-pressed="true"] {
+  background: var(--down-t);
+  color: var(--down);
+  border-color: color-mix(in srgb, var(--down) 45%, var(--ink));
+  font-weight: 620;
+}
+.term .t-kinds {
+  display: flex;
+  align-items: stretch;
+  gap: 18px;
+  height: 28px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--line);
+}
+.term .t-kinds button {
+  position: relative;
+  min-width: 25px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--label);
+  white-space: nowrap;
+}
+.term .t-kinds button:hover,
+.term .t-kinds button[aria-pressed="true"] {
+  color: var(--text);
+}
+.term .t-kinds button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--sulphur);
+}
+.term .t-fact {
+  margin-left: auto;
+  align-self: center;
+  color: var(--label);
+}
+
+/* A field: its name, what is typed, what it comes to. */
+.term .t-f {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  cursor: text;
+}
+.term .t-f:hover {
+  border-color: var(--edge);
+}
+.term .t-f:focus-within {
+  border-color: var(--sulphur);
+}
+.term .t-f.t-bad {
+  border-color: var(--floor);
+}
+.term .t-f label {
+  color: var(--label);
+  white-space: nowrap;
+  cursor: text;
+}
+.term .t-f input {
+  flex: 1;
+  width: 40px;
+  height: 100%;
+  text-align: right;
+  font-size: 13px;
+}
+.term .t-out {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: default;
+}
+.term .t-put {
+  height: 24px;
+  color: var(--soft);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 3px;
+}
+.term .t-put:hover {
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+.term .t-x {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: -8px;
+  color: var(--label);
+}
+.term .t-x:hover {
+  color: var(--text);
+}
+/* What an exit comes to: USD over the part of the account. */
+.term .t-res {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 14px;
+}
+.term .t-res .dim {
+  font-size: 11px;
+}
+.term .t-both {
+  display: contents;
+}
+.term .t-swap {
+  display: flex;
+  gap: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--edge);
+}
+.term .t-swap button {
+  height: 24px;
+  color: var(--label);
+}
+.term .t-swap button:hover,
+.term .t-swap button[aria-pressed="true"] {
+  color: var(--text);
+}
+.term .t-parts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.term .t-parts button {
+  height: 26px;
+  text-align: center;
+  color: var(--soft);
+  background: var(--field);
+  border-radius: 2px;
+}
+.term .t-parts button:hover,
+.term .t-parts button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--on);
+}
+.term .t-parts button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.term .t-parts button[aria-disabled="true"] {
+  color: var(--label);
+  background: var(--field);
+  cursor: default;
+}
+.term .t-amount {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 16px;
+  color: var(--label);
+  white-space: nowrap;
+}
+
+/* What the order would change. */
+.term .t-lines {
+  display: grid;
+  padding: 2px 0;
+}
+.term .t-lines > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+}
+.term .t-lines dt {
+  color: var(--label);
+  white-space: nowrap;
+}
+.term .t-lines dd {
+  white-space: nowrap;
+}
+.term .t-small {
+  color: var(--label);
+  font-size: 11px;
+  line-height: 15px;
+  text-wrap: pretty;
+}
+
+/* The button, why it cannot be pressed, and when it fills: always in view. */
+.term .t-go {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 4px 0 10px;
+  background: var(--ink);
+}
+.term .t-say {
+  color: var(--floor);
+  text-wrap: pretty;
+}
+.term .t-say.t-calm {
+  color: var(--soft);
+}
+.term .t-send {
+  width: 100%;
+  height: 36px;
+  border-radius: 2px;
+  text-align: center;
+  font: 640 13px/18px var(--sans);
+  color: var(--ink);
+  background: var(--up);
+}
+.term .t-send.t-sell {
+  background: var(--down);
+}
+.term .t-send:hover {
+  filter: brightness(1.08);
+}
+.term .t-send[aria-disabled="true"] {
+  background: var(--up-t);
+  color: var(--up);
+  filter: none;
+  cursor: default;
+}
+.term .t-send.t-sell[aria-disabled="true"] {
+  background: var(--down-t);
+  color: var(--down);
+}
+.term .t-send .spin {
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  color: inherit;
+}
+.term .t-hint {
+  min-height: 32px;
+  color: var(--label);
+  text-wrap: pretty;
+}
+.term .t-hint b {
+  color: var(--text);
+  font-weight: 450;
+}
+.term .t-go .status {
+  display: flex;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--soft);
+}
+.term .t-go .status b {
+  font-weight: 620;
+  color: var(--text);
+}
+.term .t-go .status.rejected {
+  color: var(--floor);
+}
+.term .t-go .status :is(.mark, .spin) {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 14px;
+  color: var(--soft);
+}
+.term .t-go .status .spin {
+  color: var(--sulphur);
+}
+.term .t-go .status.rejected .mark {
+  color: var(--floor);
+}
+
+/* An entry that landed without its exits. */
+.term .t-unset {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: var(--sulphur-t);
+  border-radius: 2px;
+  text-wrap: pretty;
+}
+.term .t-unset div {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.term .t-unset .t-set {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 2px;
+  background: var(--sulphur);
+  color: var(--ink);
+  font-weight: 620;
+}
+.term .t-unset .t-leave {
+  height: 28px;
+  color: var(--soft);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 3px;
+}
+.term .t-unset [aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* ---------- prices */
+.term .t-prices {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.term .t-phead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  color: var(--label);
+  font-size: 11px;
+}
+.term .t-phead h2 {
+  flex: 1;
+  font: 620 12px/16px var(--sans);
+  color: var(--text);
+}
+.term .t-phead span[title] {
+  cursor: help;
+}
+.term .t-plist {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.term .t-print {
+  display: grid;
+  grid-template-columns: 62px 1fr 76px;
+  align-items: center;
+  height: 21px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.term .t-print .t-t {
+  color: var(--label);
+}
+.term .t-coming {
+  grid-template-columns: 62px auto minmax(0, 1fr);
+  gap: 6px;
+  color: var(--label);
+}
+.term .t-coming .t-t,
+.term .t-coming b {
+  color: var(--text);
+  font-weight: 450;
+}
+.term .t-coming .num {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term .t-first {
+  box-shadow: inset 0 1px var(--line);
+}
+.term .t-first .t-t,
+.term .t-first span:nth-child(2) {
+  color: var(--text);
+  font-weight: 620;
+}
+.term .t-gap {
+  grid-template-columns: 62px 1fr;
+  color: var(--label);
+}
+.term .t-none {
+  padding: 3px 12px;
+  color: var(--label);
+  text-wrap: pretty;
+}
+.term .t-none.floor {
+  color: var(--floor);
+  box-shadow: inset 0 1px var(--line);
+}
+
+/* ---------- keyboard */
+.term :is(.t-mrow, .t-sides button, .t-kinds button, .t-parts button, .t-send, .t-plist):focus-visible {
+  outline-offset: -2px;
+}
+
+/* ---------- a window under 801 high: the button stays in view */
+@media (max-height: 800px) and (min-width: 1000px) {
+  .term .t-ticket {
+    gap: 4px;
+    padding-top: 8px;
+  }
+  .term .t-sides {
+    height: 30px;
+  }
+  .term .t-f {
+    height: 30px;
+  }
+  .term .t-parts button {
+    height: 24px;
+  }
+  .term .t-lines > div {
+    height: 20px;
+  }
+  .term .t-hint,
+  .term .t-go .status {
+    min-height: 16px;
+  }
+  .term .t-long,
+  .term .t-small.t-quiet {
+    display: none;
+  }
+  .term .t-go {
+    gap: 4px;
+    padding-bottom: 6px;
+  }
+  .term .t-mrow {
+    height: 24px;
+  }
+}
+
+/* While the form goes on under its button, a line marks the edge (a timeline of its own scroll: none while nothing scrolls). */
+@supports (animation-timeline: scroll()) {
+  @media (min-width: 1000px) {
+    .term .t-go {
+      animation: t-under linear both;
+      animation-timeline: scroll(nearest block);
+    }
+  }
+}
+@keyframes t-under {
+  0%,
+  99% {
+    box-shadow: 0 -1px var(--line);
+  }
+  100% {
+    box-shadow: 0 0 transparent;
+  }
+}
+
+/* ---------- a phone: the Trade view, and Long and Short under the chart */
+@media (max-width: 999px) {
+  .term .t-ticket {
+    gap: 8px;
+    padding: 10px 12px 0;
+    overflow: visible;
+  }
+  .term .t-sides,
+  .term .t-send {
+    height: 44px;
+  }
+  /* Inside its border, what is typed in is 44 high. */
+  .term .t-f {
+    height: 46px;
+  }
+  .term .t-sides button,
+  .term .t-kinds button {
+    font-size: 14px;
+  }
+  .term .t-f input {
+    font-size: 16px;
+  }
+  .term .t-kinds {
+    height: 45px;
+    gap: 22px;
+  }
+  .term .t-parts button,
+  .term .t-put,
+  .term .t-swap button,
+  .term .t-unset button {
+    height: 44px;
+  }
+  .term .t-x {
+    width: 36px;
+    height: 44px;
+    margin-right: -10px;
+  }
+  .term .t-both {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  /* The two exits side by side: the name over the price, what it comes to beside the name; the whole field takes the tap. */
+  .term .t-both .t-f {
+    position: relative;
+    gap: 4px;
+    height: 56px;
+  }
+  .term .t-both .t-f label {
+    position: absolute;
+    top: 7px;
+    left: 10px;
+    font-size: 11px;
+    line-height: 16px;
+    pointer-events: none;
+  }
+  .term .t-both .t-f input {
+    padding-top: 18px;
+    text-align: left;
+  }
+  .term .t-both .t-out {
+    align-self: stretch;
+    font-size: 12px;
+  }
+  .term .t-both .t-out > span {
+    position: absolute;
+    top: 7px;
+    right: 32px;
+    line-height: 16px;
+  }
+  /* USD beside the name, the part of the account beside the price. */
+  .term .t-both .t-res {
+    bottom: 9px;
+    justify-content: space-between;
+  }
+  .term .t-both .t-f:has(.t-res) input {
+    padding-right: 44px;
+  }
+  .term .t-both .t-put {
+    height: 100%;
+    max-width: 60px;
+    white-space: normal;
+    text-align: right;
+    line-height: 16px;
+  }
+  .term .t-both .t-x {
+    width: 30px;
+    height: 100%;
+  }
+  .term .t-lines > div {
+    height: 24px;
+  }
+  .term .t-small {
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .term .t-hint {
+    min-height: 0;
+    text-align: center;
+  }
+  .term .t-go .status {
+    min-height: 0;
+  }
+  .term .t-go {
+    padding-top: 8px;
+  }
+  .term .t-deal {
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--ink);
+  }
+  .term .t-deal .t-send {
+    flex: 1 1 0;
+    font-size: 14px;
+  }
+}

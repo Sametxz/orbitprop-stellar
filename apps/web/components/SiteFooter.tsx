@@ -22,6 +22,7 @@ export function SiteFooter({ network, contracts }: { network: string; contracts:
         <nav className="foot-links" aria-label="More pages">
           <a href="/rules">Rules</a>
           <a href="/verify">Verify an account</a>
+          <a href="/status">Status</a>
           <a href="/terms">Terms</a>
           <a href="/risk">Risk notice</a>
           <a href="/privacy">Privacy</a>

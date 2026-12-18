@@ -26,6 +26,11 @@ test("an error that is a plain object is told with its own message", () => {
   for (const e of [undefined, null, {}, 7, new Error("")]) assert.equal(errorText(e), "Something went wrong, and no reason was given.");
 });
 
+test("a friendbot that refuses is told in words, not with its JSON", () => {
+  assert.match(errorText(new Error('friendbot 429: {"type":"https://stellar.org/horizon-errors/rate_limit_exceeded"'), true), /^The friendbot.*few minutes\.$/);
+  assert.match(errorText(new Error("friendbot 400: {}"), true), /^The friendbot.*refused/);
+});
+
 test("a busy network is not told as an empty wallet", () => {
   const refused = (result: string) => errorText(new OrbitError("venue", "SendFailed", result));
   assert.match(refused("tx_insufficient_fee"), /network is busy/);

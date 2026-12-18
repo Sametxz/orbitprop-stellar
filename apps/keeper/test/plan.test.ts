@@ -321,6 +321,20 @@ test("a halted challenge account is releasable once, until the failure is record
   assert.deepEqual(releasable(tracks, 4), []);
 });
 
+test("an end that its trader recorded before our next sweep leaves one advance to send", () => {
+  const tracks = setup();
+  seedChallenge(tracks, 7n, { account: 1n, stage: Stage.Phase1 });
+  apply(tracks, venue("OrderFilled", { account: 1n, order: 1, position: 1, closing: false }));
+  tracks.get(1n)!.lastAdvance = 100;
+  // Recording it works the account out and writes nothing to the venue.
+  apply(tracks, program("ChallengeFailed", { challenge: 7n }));
+  assert.deepEqual(due(tracks, { now: 101, sweepSecs: 60 }), [{ account: 1n, reason: "behind" }]);
+  advanced(tracks.get(1n)!, 101, { more: false, status: Status.Halted });
+  assert.deepEqual(due(tracks, { now: 999, sweepSecs: 60 }), []);
+  // Looked at once more: there is nothing to release, and then it is forgotten.
+  assert.deepEqual(releasable(tracks, 999), [{ account: 1n, challenge: 7n }]);
+});
+
 test("challenges seeded as failed, or accounts without a challenge, are never released", () => {
   const tracks = setup();
   apply(tracks, venue("AccountHalted", { account: 1n }));

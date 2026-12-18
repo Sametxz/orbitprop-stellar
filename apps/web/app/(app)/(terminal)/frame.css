@@ -1,0 +1,399 @@
+/* The terminal: its colours, its type, and where each panel stands.
+   Grid at 1440x900: top 44 | desk | status 26, seams of 4. Desk: chart and the tables
+   below it on the left, the dock (markets, order, prices) 300 wide on the right.
+   A panel styles its own inside in its own stylesheet; this one only places it.
+   Every rule starts with .term: the styles stay in the document after a visit. */
+
+body:has(.term) {
+  background: #16282d;
+}
+
+.term {
+  --seam: #16282d;
+  --ink: #0b1517;
+  --field: #112024;
+  --on: #1a2e34;
+  --line: #172a2f;
+  --edge: #2a424a;
+  --text: #f6f1ea;
+  --soft: #b9c6c6;
+  --label: #879799;
+  --sulphur: #ebe08a;
+  --floor: #e08a63;
+  --up: #5cc0a0;
+  --down: #ec6f58;
+  --cloud: #e3cfaf;
+  --polar: #c6d3d2;
+  --up-t: color-mix(in srgb, var(--up) 17%, var(--ink));
+  --down-t: color-mix(in srgb, var(--down) 19%, var(--ink));
+  --floor-t: color-mix(in srgb, var(--floor) 18%, var(--ink));
+  --cloud-t: color-mix(in srgb, var(--cloud) 15%, var(--ink));
+  --sulphur-t: color-mix(in srgb, var(--sulphur) 16%, var(--ink));
+  --text-t: #223236;
+  --gap: 4px;
+  --dock: 300px;
+  --books: 200px;
+  --axis: 74px;
+  position: relative;
+  background: var(--seam);
+  color: var(--text);
+  font: 450 12px/16px var(--sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  color-scheme: dark;
+  text-align: left;
+}
+
+/* ---------- what the site's stylesheet would otherwise give */
+.term *,
+.term *::before,
+.term *::after {
+  box-sizing: border-box;
+}
+.term :is(h1, h2, h3, h4, p, dl, dd, ul, ol, figure) {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.term :is(ul, ol) {
+  list-style: none;
+}
+.term :is(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+  font-variant-numeric: inherit;
+  letter-spacing: inherit;
+  text-transform: none;
+}
+.term button {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  text-align: inherit;
+  cursor: pointer;
+}
+.term button:disabled {
+  cursor: default;
+}
+.term input {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  outline: 0;
+}
+.term input::placeholder {
+  color: var(--label);
+  opacity: 1;
+}
+.term a {
+  color: inherit;
+}
+.term :is(b, strong) {
+  font-weight: 620;
+}
+.term :is(em, i) {
+  font-style: normal;
+}
+.term svg {
+  display: block;
+  flex: none;
+}
+.term [hidden] {
+  display: none !important;
+}
+.term :focus-visible {
+  outline: 2px solid var(--sulphur);
+  outline-offset: 2px;
+  border-radius: 1px;
+}
+.term input:focus-visible {
+  outline: 0;
+}
+.term .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.term .mono {
+  font: 450 11px/16px var(--mono);
+}
+.term kbd {
+  font: 450 11px/14px var(--sans);
+  color: var(--label);
+}
+
+/* ---------- words that mean something */
+.term .up {
+  color: var(--up);
+}
+.term .down {
+  color: var(--down);
+}
+.term .floor {
+  color: var(--floor);
+}
+.term .dim {
+  color: var(--label);
+}
+.term .soft {
+  color: var(--soft);
+}
+.term .accent {
+  color: var(--sulphur);
+}
+.term .num {
+  text-align: right;
+}
+.term .panel {
+  background: var(--ink);
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------- the frame */
+.term .t-app {
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr) 26px;
+  gap: var(--gap);
+}
+.term .t-desk {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) var(--gap) var(--dock);
+  grid-template-rows: minmax(0, 1fr) var(--gap) var(--books);
+}
+.term .t-chart {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+.term .t-seam {
+  grid-area: 2 / 1;
+  position: relative;
+  z-index: 4;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.term .t-seam::after {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
+}
+.term .t-seam:hover,
+.term .t-seam.held {
+  background: var(--edge);
+}
+.term .t-seam:focus-visible {
+  outline-offset: 0;
+}
+.term .t-books {
+  grid-area: 3 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+.term .t-dock {
+  grid-area: 1 / 3 / 4 / 4;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+  min-height: 0;
+}
+.term .t-me,
+.term .t-views,
+.term .t-peek,
+.term .t-deal {
+  display: none;
+}
+.term .t-desk.folded {
+  --books: 34px;
+}
+
+/* The chart alone, over everything. */
+.term[data-full] .t-chart {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+
+@media (min-width: 1700px) {
+  .term {
+    --dock: 320px;
+  }
+}
+@media (max-width: 1360px) {
+  .term {
+    --dock: 284px;
+  }
+}
+@media (max-height: 800px) and (min-width: 1000px) {
+  .term {
+    --books: 172px;
+  }
+}
+
+/* ---------- a phone: one part at a time, the chart first */
+@media (max-width: 999px) {
+  .term {
+    --axis: 62px;
+    font-size: 13px;
+    line-height: 18px;
+    background: var(--ink);
+  }
+  .term .t-app {
+    grid-template-rows: auto minmax(0, 1fr) 52px;
+    gap: 0;
+  }
+  .term .t-status,
+  .term .t-seam,
+  .term .t-dock,
+  .term .t-books,
+  .term .t-me {
+    display: none;
+  }
+  .term .t-desk {
+    display: flex;
+    flex-direction: column;
+  }
+  .term .t-chart {
+    flex: 1 1 0;
+  }
+  .term[data-view="chart"] .t-peek {
+    display: block;
+    flex: none;
+    border-top: 1px solid var(--line);
+  }
+  .term[data-view="chart"] .t-deal {
+    display: flex;
+    flex: none;
+    border-top: 1px solid var(--line);
+  }
+  /* The form scrolls and keeps its button at the bottom; the chart above keeps room to be read. */
+  .term[data-view="trade"] .t-dock {
+    display: block;
+    flex: none;
+    max-height: calc(100% - 260px);
+    overflow: auto;
+    border-top: 1px solid var(--line);
+    background: var(--ink);
+  }
+  .term[data-view="trade"] .t-dock > :is(.t-markets, .t-prices) {
+    display: none;
+  }
+  .term:is([data-view="books"], [data-view="me"]) .t-chart {
+    display: none;
+  }
+  .term[data-view="books"] .t-books {
+    display: grid;
+    flex: 1;
+  }
+  .term[data-view="me"] .t-me {
+    display: block;
+    flex: 1;
+    overflow: auto;
+  }
+  .term .t-views {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    border-top: 1px solid var(--line);
+    background: var(--ink);
+  }
+  .term .t-views button {
+    position: relative;
+    text-align: center;
+    color: var(--label);
+  }
+  .term .t-views button[aria-pressed="true"] {
+    color: var(--text);
+    font-weight: 620;
+  }
+  .term .t-views button[aria-pressed="true"]::before {
+    content: "";
+    position: absolute;
+    left: 24%;
+    right: 24%;
+    top: -1px;
+    height: 2px;
+    background: var(--sulphur);
+  }
+  .term .t-views i {
+    color: var(--label);
+    font-weight: 450;
+  }
+}
+
+/* ---------- lists that open under a button (ui.tsx) */
+.term .t-menu {
+  position: relative;
+  display: flex;
+}
+.term .t-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 180px;
+  padding: 4px 0;
+  background: var(--on);
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+.term .t-pop.start {
+  left: 0;
+}
+.term .t-pop.end {
+  right: 0;
+}
+.term .t-pop :is(button, a) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 12px;
+  color: var(--soft);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.term .t-pop :is(button, a):hover {
+  background: var(--edge);
+  color: var(--text);
+}
+.term .t-pop hr {
+  height: 1px;
+  margin: 4px 0;
+  border: 0;
+  background: var(--line);
+}
+
+/* ---------- what the site's own rules for footer give every footer; the terminal's footers start from nothing */
+.term footer {
+  padding: 0;
+  background: none;
+  --line: #172a2f;
+  --focus: var(--sulphur);
+}
+.term footer :is(dl, dl div, dt, dd, dd a) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-height: 0;
+  font-size: inherit;
+}
+.term footer dl div {
+  display: block;
+}

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { LINGER_MS, isFor, isOver, queueOf, refusalOf, secondsLeft, type Ask, type Flow } from "@/lib/flow";
 import { clock } from "@/lib/format";
+import { stopWaiting } from "@/lib/wallets";
 import { useSession } from "./Session";
 import { TxLink } from "./ui";
 import type { Account } from "./useAccount";
@@ -18,6 +19,13 @@ export function useClock(a: Pick<Account, "now">, on = true): number {
   }, [on]);
   return a.now();
 }
+
+const onVisible = (f: () => void) => {
+  document.addEventListener("visibilitychange", f);
+  return () => document.removeEventListener("visibilitychange", f);
+};
+/** Whether the page is in front, so that somebody can see it. */
+export const useVisible = (): boolean => useSyncExternalStore(onVisible, () => document.visibilityState === "visible", () => true);
 
 export const minutes = (secs: number) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 
@@ -35,7 +43,17 @@ export function Button({ off, onClick, ...rest }: ComponentProps<"button"> & { o
 /** How a request stands: on its way, waiting for which price and how long, or what came of it. */
 export function Standing({ f, a }: { f: Flow; a: Account }) {
   const now = useClock(a, f.phase === "waiting");
-  if (f.phase === "submitting") return <>{a.asks(f.ask.kind) && !f.hash ? "Confirm it in your wallet…" : "Submitting…"}</>;
+  if (f.phase === "submitting") {
+    if (!f.asked) return <>{a.asks(f.ask.kind) && !f.hash ? "Preparing it…" : "Submitting…"}</>;
+    return (
+      <>
+        Confirm it in your wallet…{" "}
+        <button type="button" className="link inline" onClick={stopWaiting}>
+          Stop waiting
+        </button>
+      </>
+    );
+  }
   if (f.phase === "unknown") return <>Sent, but not confirmed yet. It may still land, so nothing else can be sent meanwhile.</>;
   if (f.phase === "resting") return <>Placed. It waits for its price.</>;
   if (f.phase !== "waiting" || !a.setup) return <>{outcome(f, a.setup?.decimals ?? 14)}</>;
@@ -78,9 +96,10 @@ export function Inline({ f, a }: { f: Flow; a: Account }) {
 const TUCK_MS = 6_000;
 
 /**
- * What is under way or just ended, at the top of the window, where it cannot
- * reach the chart: one message, and how many more there are. A finished one
- * goes away by itself, and the next takes its place.
+ * What is under way or just ended: one message, and how many more there are.
+ * A finished one goes away by itself, and the next takes its place. Where it
+ * sits is up to the page (the terminal: at the bottom right, clear of the chart
+ * and the order form; on a phone at the top).
  */
 export function Toasts({ a }: { a: Account }) {
   const { network } = useSession();
@@ -92,11 +111,13 @@ export function Toasts({ a }: { a: Account }) {
   const key = f && keyOf(f);
   const more = queue.length - 1;
   const stay = !f || !isOver(f) ? undefined : LINGER_MS[f.phase as keyof typeof LINGER_MS] / (more ? 2 : 1);
+  const visible = useVisible();
   useEffect(() => {
-    if (key === undefined) return;
+    // Its time runs while it can be read.
+    if (key === undefined || !visible) return;
     const t = setTimeout(() => (stay === undefined ? setTucked(key) : setGone((s) => new Set(s).add(key))), stay ?? TUCK_MS);
     return () => clearTimeout(t);
-  }, [key, stay]);
+  }, [key, stay, visible]);
   return (
     <>
       <p className="sr" role="status">
@@ -106,7 +127,7 @@ export function Toasts({ a }: { a: Account }) {
           </>
         )}
       </p>
-      <div className="toasts">
+      <div className="toasts" role="region" aria-label="Messages">
         {f && (
           <div key={f.id} className={`toast ${f.phase}${f.phase === "waiting" && tucked === key ? " tucked" : ""}`}>
             <Mark f={f} />

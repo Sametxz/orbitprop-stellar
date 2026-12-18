@@ -1,5 +1,6 @@
-import { rpc } from "@stellar/stellar-sdk";
+import { rpc, scValToNative } from "@stellar/stellar-sdk";
 import type { ChainlinkFeeds } from "./chainlink.js";
+import type { ReadKept } from "./kept.js";
 
 /** One entry of config/networks.json. */
 export interface Network {
@@ -80,6 +81,8 @@ export interface Deployment {
   keeper?: string;
   /** Deployments with a venue of their own that this one took the place of, newest first. */
   earlier?: Array<{ deployedAt?: string; venue: string; programs: string[] }>;
+  /** Reads events that the RPC has forgotten. Not in the file: whoever loads it knows where they are kept. */
+  kept?: ReadKept;
 }
 
 /** Every Reflector adapter of a deployment, the current one first. Accounts keep the one they were opened on. */
@@ -124,6 +127,12 @@ export function parseDeployment(json: unknown, network: Network): Deployment {
 
 /** Longest one RPC request may take; without it a hung connection waits forever. */
 export const RPC_TIMEOUT_MS = 20_000;
+
+/**
+ * Longest one request of a contract call may take. The same signed
+ * transaction can be handed over again, and somebody waits in front of it.
+ */
+const CALL_TIMEOUT_MS = 8_000;
 
 /** One attempt recorded by scripts/proofs.mjs. */
 export interface ProofAttempt {
@@ -188,8 +197,9 @@ export async function pickRpc(
   return network;
 }
 
-export function rpcServer(network: Network): rpc.Server {
-  return new rpc.Server(network.rpcUrl, { allowHttp: network.rpcUrl.startsWith("http://"), timeout: RPC_TIMEOUT_MS });
+/** The network's RPC. A request that takes longer than `timeoutMs` fails. */
+export function rpcServer(network: Network, timeoutMs = RPC_TIMEOUT_MS): rpc.Server {
+  return new rpc.Server(network.rpcUrl, { allowHttp: network.rpcUrl.startsWith("http://"), timeout: timeoutMs });
 }
 
 /**
@@ -199,14 +209,14 @@ export function rpcServer(network: Network): rpc.Server {
  */
 export const INCLUSION_FEE = "10000";
 
-/** Options shared by every generated client (requests time out, see {@link RPC_TIMEOUT_MS}). */
+/** Options shared by every generated client. */
 export function clientOptions(network: Network) {
   return {
     fee: INCLUSION_FEE,
     rpcUrl: network.rpcUrl,
     networkPassphrase: network.networkPassphrase,
     allowHttp: network.rpcUrl.startsWith("http://"),
-    server: rpcServer(network),
+    server: rpcServer(network, CALL_TIMEOUT_MS),
   };
 }
 
@@ -222,6 +232,12 @@ export async function txStatus(network: Network, hash: string, expiresAt: number
   if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return "SUCCESS";
   if (r.status === rpc.Api.GetTransactionStatus.FAILED) return "FAILED";
   return Number(r.latestLedgerCloseTime) > expiresAt ? "EXPIRED" : "NOT_FOUND";
+}
+
+/** What a transaction that landed returned, as a plain value. Undefined if it did not land, or returned nothing. */
+export async function txResult(network: Network, hash: string): Promise<unknown> {
+  const r = await rpcServer(network).getTransaction(hash);
+  return r.status === rpc.Api.GetTransactionStatus.SUCCESS && r.returnValue ? (scValToNative(r.returnValue) as unknown) : undefined;
 }
 
 /** Passphrase of a local standalone network. */

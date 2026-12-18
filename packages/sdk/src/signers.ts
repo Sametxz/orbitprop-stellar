@@ -1,4 +1,5 @@
 import { StrKey, contract, FeeBumpTransaction, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { hex } from "./deliver.js";
 import { OrbitError } from "./errors.js";
 
 /**
@@ -17,20 +18,36 @@ export function keypairSigner(keypair: Keypair, networkPassphrase: string): Sign
   return { address: keypair.publicKey(), silent: true, ...contract.basicNodeSigner(keypair, networkPassphrase) };
 }
 
+/** What a page wants to know while a {@link checkedSigner} signs. */
+export interface Signing {
+  /** The signer is about to be asked: once more when the network turned the first transaction down. */
+  asks?: () => void;
+  /**
+   * The hash of a signed transaction, to link to it and to ask what became of
+   * it, and the second after which it can no longer land. Signed does not
+   * mean sent or successful.
+   */
+  signed?: (hash: string, expiresAt: number) => void;
+}
+
 /**
- * The same signer, checked: a transaction it returns must carry a valid
- * signature by its own address, so a wallet that switched account or network
- * is caught before anything is sent. `onSigned` gets the hash of each signed
- * transaction (to link to it; signed does not mean sent or successful).
+ * The same signer, checked: what it returns must be the transaction it was
+ * given, with a valid signature by its own address. So a wallet that switched
+ * account or network, or that answers with something else, is caught before
+ * anything is sent.
  */
-export function checkedSigner(signer: Signer, networkPassphrase: string, onSigned?: (hash: string) => void): Signer {
+export function checkedSigner(signer: Signer, networkPassphrase: string, on: Signing = {}): Signer {
+  const read = (xdr: string) => {
+    const parsed = TransactionBuilder.fromXDR(xdr, networkPassphrase);
+    return parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
+  };
   return {
     ...signer,
     async signTransaction(xdr, opts) {
+      on.asks?.();
       const r = await signer.signTransaction(xdr, opts);
       if (r.error || !r.signedTxXdr) return r;
-      const parsed = TransactionBuilder.fromXDR(r.signedTxXdr, networkPassphrase);
-      const tx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
+      const tx = read(r.signedTxXdr);
       const hash = tx.hash();
       const key = Keypair.fromPublicKey(signer.address);
       const own = tx.signatures.some((s) => {
@@ -43,7 +60,10 @@ export function checkedSigner(signer: Signer, networkPassphrase: string, onSigne
       if (!own) {
         throw new OrbitError("wallet", "WrongSignature", "it signed with another account or for another network");
       }
-      onSigned?.(Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join(""));
+      if (hex(hash) !== hex(read(xdr).hash())) {
+        throw new OrbitError("wallet", "OtherTransaction", "it returned a different transaction from the one it was given");
+      }
+      on.signed?.(hex(hash), Number(tx.timeBounds?.maxTime ?? 0));
       return r;
     },
   };

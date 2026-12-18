@@ -11,11 +11,12 @@ const TEXT: Record<string, string> = {
   "prop_challenge:ClaimTooEarly": "The time between two payouts has not passed yet.",
   "prop_challenge:NothingToClaim": "There is nothing to claim right now.",
   "prop_challenge:NotTrader": "This challenge belongs to another address.",
+  "venue:AccountNotFound": "There is no account with this number.",
   "venue:NotActive": "This account has ended and takes no more orders.",
   "venue:Expired": "This account has ended: too long without an order. It takes no more.",
   "venue:InvalidAmount": "The size is not one the venue accepts.",
-  "venue:TooManyOrders": "The account already has 12 orders, the most it can hold.",
-  "venue:SlotsFull": "The account already holds as many positions as its plan allows.",
+  "venue:TooManyOrders": "The account holds 12 orders, the most it can. Exits that were replaced count among them until the next price is known: try again after it.",
+  "venue:SlotsFull": "No position is free: open ones and waiting entries each take one, up to the number your plan allows.",
   "venue:ClosePending": "That position is already closing.",
   "venue:CancelPending": "That order is already being cancelled.",
   "venue:OrderNotFound": "That order no longer exists: it filled or was cancelled.",
@@ -31,13 +32,15 @@ const TEXT: Record<string, string> = {
   "payment:Unfunded": "This address has no XLM yet.",
   "payment:TxExpired": "It did not reach the network in time, so nothing was spent. Try again.",
   "payment:StaleAccount": "Another transaction from your address went first. Try again.",
+  "payment:NotSigned": "The wallet did not return the swap it was given, so nothing was spent. Try again.",
+  "wallet:OtherTransaction": "The wallet returned a different transaction from the one it was given, so nothing was sent.",
   "wallet:WrongSignature": "The wallet signed with another account or for another network. Check both in the wallet and try again.",
 };
 
 /** Why an entry was cancelled or refused without a fill, as a sentence. */
 export const whyUnfilled = (reason: string): string =>
   reason === "margin"
-    ? "Not enough free margin, or no free position, when its turn came."
+    ? "Not enough margin was free when its turn came: open positions, and the orders before it, come first."
     : reason === "no-price"
       ? "No price arrived in time."
       : errorText(new OrbitError("venue", reason));
@@ -66,6 +69,9 @@ export function errorText(e: unknown, sending = false): string {
   // An error that the RPC itself answers with is a plain object.
   const said = typeof e === "string" ? e : (e as { message?: unknown } | undefined)?.message;
   const text = typeof said === "string" && said ? said : "Something went wrong, and no reason was given.";
+  // Its answer is a page of JSON.
+  if (/^friendbot 429/.test(text)) return "The friendbot, which gives free test XLM, takes no more requests for now. Try again in a few minutes.";
+  if (/^friendbot \d/.test(text)) return "The friendbot, which gives free test XLM, refused. Try again in a moment.";
   if (NO_ANSWER.test(text)) {
     return sending ? "The Stellar RPC did not answer, so this did not go through. Try again." : "The Stellar RPC did not answer. Check your connection; the page keeps trying.";
   }

@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { OrbitError, TxPendingError, txStatus, type AccountState } from "@orbitprop/sdk";
+import { Breach, OrbitError, TxPendingError, txStatus, type AccountState } from "@orbitprop/sdk";
 import { errorText, whyUnfilled } from "@/lib/errors";
-import { REASON, follow, isSending, lacksFills, letGo, owed, unasked, type Ask, type Flow } from "@/lib/flow";
-import { price, signed } from "@/lib/format";
+import { REASON, asking, follow, isSending, lacksFills, letGo, owed, unasked, underWay, type Ask, type Flow } from "@/lib/flow";
+import { clock, price, signed } from "@/lib/format";
 import { settle } from "@/lib/settle";
 import { orderTitle, positionTitle } from "@/lib/titles";
 import { useSession } from "./Session";
@@ -36,7 +36,9 @@ export interface Flows {
   send: (ask: Ask, title: string, f: () => Promise<Landed>) => Promise<Sent>;
   /** A request is on its way, or its outcome is still unknown: nothing else may be signed. */
   locked: boolean;
-  /** A transaction was signed for the request under way. */
+  /** The wallet is asked to sign the request under way: a second time when the network turned the first transaction down. */
+  asked: () => void;
+  /** A transaction was signed for it. */
   signed: (hash: string) => void;
 }
 
@@ -47,26 +49,29 @@ export function useFlows(o: {
   setup?: AccountSetup;
   history: HistoryReading;
   refresh: () => Promise<void>;
+  /** The reader owns the account. */
+  mine: boolean;
 }): Flows {
   const { network } = useSession();
-  const { account, state, setup, refresh } = o;
+  const { account, state, setup, refresh, mine } = o;
   const { h, again } = o.history;
   const [list, setList] = useState<Flow[]>([]);
   const [settling, setSettling] = useState(false);
   const ids = useRef(1);
   /** The request being signed and sent: one at a time. */
   const under = useRef<number | undefined>(undefined);
-  const now = useRef({ state, refresh });
-  now.current = { state, refresh };
+  const now = useRef({ state, refresh, network });
+  now.current = { state, refresh, network };
 
   const patch = useCallback((id: number, p: Partial<Flow>) => setList((l) => l.map((f) => (f.id === id ? { ...f, ...p, since: p.phase && p.phase !== f.phase ? Date.now() : f.since } : f))), []);
-  const signed = useCallback((hash: string) => under.current !== undefined && patch(under.current, { hash }), [patch]);
+  const asked = useCallback(() => under.current !== undefined && patch(under.current, { asked: true, hash: undefined }), [patch]);
+  const signed = useCallback((hash: string) => under.current !== undefined && patch(under.current, { asked: false, hash }), [patch]);
 
   const send = useCallback(
     async (ask: Ask, title: string, f: () => Promise<Landed>): Promise<Sent> => {
       const id = ids.current++;
       under.current = id;
-      setList((l) => [...l.slice(1 - KEPT), { id, ask, title, phase: "submitting", nextId: now.current.state?.next_id ?? 0, since: Date.now() }]);
+      setList((l) => [...asking(l, ask).slice(1 - KEPT), { id, ask, title, phase: "submitting", nextId: now.current.state?.next_id ?? 0, since: Date.now() }]);
       const waits = ask.kind === "open" || ask.kind === "close" || ask.kind === "cancel";
       let sent: Sent = "landed";
       try {
@@ -78,9 +83,10 @@ export function useFlows(o: {
         if (e instanceof TxPendingError) {
           patch(id, { phase: "unknown", hash: e.hash });
           sent = "unknown";
-          void settle(() => txStatus(network, e.hash, e.expiresAt)).then((s) => {
+          // The page may have moved to another RPC since.
+          void settle(() => txStatus(now.current.network, e.hash, e.expiresAt)).then((s) => {
             if (s === "SUCCESS") patch(id, waits ? { phase: "waiting" } : { phase: "done", text: "It landed after all." });
-            else patch(id, { phase: "rejected", text: s === "EXPIRED" ? "It never landed and has expired. Nothing changed." : "It failed on the network, and nothing changed." });
+            else patch(id, { phase: "rejected", hash: s === "EXPIRED" ? undefined : e.hash, text: s === "EXPIRED" ? "It never landed and has expired. Nothing changed." : "It failed on the network, and nothing changed." });
             void now.current.refresh().catch(() => undefined);
           });
         } else {
@@ -93,12 +99,22 @@ export function useFlows(o: {
       setSettling(false);
       return sent;
     },
-    [network, patch],
+    [patch],
   );
 
   // A stage's requests mean nothing on the next stage's account.
   const seen = useRef<{ account: bigint; keys: Set<string> } | undefined>(undefined);
   useEffect(() => setList((l) => (l.some((f) => f.ask.kind !== "call") ? l.filter((f) => f.ask.kind === "call") : l)), [account]);
+
+  // What the account already waits for as its owner opens the page.
+  const resumed = useRef<bigint | undefined>(undefined);
+  useEffect(() => {
+    if (!mine || !state || !setup || account === undefined || resumed.current === account) return;
+    resumed.current = account;
+    const what = { markets: setup.info.markets, decimals: setup.decimals, positions: state.positions };
+    const found = underWay(state.orders, (req) => orderTitle(req, what), Date.now()).map((f): Flow => ({ ...f, id: ids.current++ }));
+    if (found.length) setList((l) => [...found.filter((f) => !l.some((x) => x.order === f.order)), ...l].slice(-KEPT));
+  }, [mine, account, state, setup]);
 
   // Follow what is on chain, and tell of fills that nobody here asked for. Those
   // wait while a request is on its way: one of them may be its own.
@@ -120,8 +136,16 @@ export function useFlows(o: {
       const news = h && already && !sending ? unasked(next, h, new Set(already)) : [];
       if (!news.length) return next.some((f, i) => f !== l[i]) ? next : l;
       const what = { markets: setup.info.markets, decimals: setup.decimals, positions: state.positions, history: h };
-      const told = news.map(({ key, fill, trade, missed }): Flow => {
+      // A challenge that ended is told once, whatever it closed.
+      const ended = news.filter((n) => n.trade?.reason === "halt" || n.trade?.reason === "expired");
+      const told = news.filter((n) => n === ended[0] || !ended.includes(n)).map((n): Flow => {
+        const { key, fill, trade, missed } = n;
         const base = { id: ids.current++, ask: { kind: "call", key } as const, nextId: 0, since: at };
+        if (n === ended[0]) {
+          const closed = `What was open closed at the price of ${clock(fill!.tick)}.`;
+          const why = trade!.reason === "expired" ? "The account was not used for too long." : `The equity fell below the ${h!.halt?.breach === Breach.Daily ? "daily loss limit" : "max-loss floor"}.`;
+          return { ...base, title: "The challenge ended", phase: "rejected", text: `${why} ${closed}` };
+        }
         if (missed) return { ...base, title: missed.req ? orderTitle(missed.req, what) : "A queued request", phase: "rejected", text: whyUnfilled(missed.reason) };
         const title = `${positionTitle(fill!.position, what)} ${fill!.closing ? "closed" : "opened"}`;
         return { ...base, title, phase: "filled", price: fill!.price, net: trade && trade.realized - trade.fees, text: trade && REASON[trade.reason] };
@@ -145,7 +169,7 @@ export function useFlows(o: {
     return () => clearInterval(t);
   }, [owing, version, again]);
 
-  return { list, send, signed, locked: settling || sending };
+  return { list, send, asked, signed, locked: settling || sending };
 }
 
 /** One line on how a request stands, without its countdown. */

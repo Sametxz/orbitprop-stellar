@@ -142,7 +142,7 @@ same one. Two independent things prevent it:
 | Our keeper | Nothing is lost for most of a day, only later. Anyone may advance an account, extend the price archive or record an end, and the account page does it when the keeper is late |
 | Reflector, for a while | Accounts wait and orders queue. Nothing is skipped |
 | Reflector, for good | The archive waits two days for each price and then goes on without it. Positions can be closed at their last price once it is a day old, and accounts nobody uses expire as always. Fees are not refunded |
-| Reflector's honesty: it publishes a wrong price | It counts. The archive copies what the feed says, and nobody can take a price back. Every five minutes the keeper compares the newest prices with Chainlink's on Stellar and logs an alert when a market is more than 2 % apart (in 31 hours of December 2026 it was never more than 0.5 %), so that the admin can stop selling the plans that use it. Running challenges go on with it. `/verify` shows the same comparison. SOL has no Chainlink feed on testnet |
+| Reflector's honesty: it publishes a wrong price | It counts. The archive copies what the feed says, and nobody can take a price back. Every five minutes the keeper compares the newest prices with Chainlink's on Stellar and logs an alert when a market is more than 2 % apart (in 53 hours of December 2026 it was never more than 1 %), so that the admin can stop selling the plans that use it. Running challenges go on with it. `/verify` shows the same comparison. SOL has no Chainlink feed on testnet |
 | One market of the feed | Its positions count at their last price, its market orders are cancelled after a few ticks, the other markets go on |
 | The RPC | The web server and the keeper use the second one. A transaction whose outcome nobody can tell is reported as open, with its hash; a purchase is never sent a second time |
 | The website | It only makes calls to the contracts. The SDK, the scripts and the MCP server make the same ones |
@@ -270,16 +270,27 @@ their free funds are 0:
 - These rules are written a second time for the verifier, in TypeScript, so
   a mistake in one shows against the other. CI compares both on 80 random
   accounts that the engine itself played
-  (`crates/orbit-core/examples/accounts.rs`). When the rules last changed, on
-  17 Dec 2026, both agreed on 200,000 accounts. Of 88,931 false records made
-  by 35 engines that each break one rule, none passed as long as every event
-  of the account was there.
+  (`crates/orbit-core/examples/accounts.rs`), and on the same accounts
+  tampered with: an event left out, any number off by one, a fill a tick late
+  and more have to be found out. Anyone can do that with as many accounts as
+  they like:
+  `cargo run -q -p orbit-core --example accounts -- 1000 > more.jsonl`, then
+  `ORBIT_ACCOUNTS=<full path of more.jsonl> pnpm --filter @orbitprop/sdk test`.
+  On 17 Dec 2026, when the rules last changed, 5,000 passed, and 200,000
+  without the tampering.
 - They take the venue's word for what a trader asked for. The proof of that is
   the transaction the trader signed, which is on chain too. A request that is
   refused at once is a failed transaction and leaves no event.
-- They can only read events the RPC still keeps (about 7 days on testnet). Of
-  an older account they check what is left, without its balance, margin and
-  loss limits, and report it as not fully verified rather than as clean.
+- Public RPCs forget events after about 7 days. Before that,
+  `pnpm keep:events` writes those of our two contracts to
+  `deployments/<network>-events.json`, and what an RPC no longer has is read
+  from there. Nobody has to trust the file. The result of every contract call
+  in the ledger is the SHA-256 of what the call returned and emitted; Horizon
+  keeps that result long after the events are gone, and every transaction
+  taken from the file is compared with it (`packages/sdk/src/kept.ts`). One
+  with another hash is a problem, and one that could not be looked up an open
+  check. What neither the RPC nor the file has is reported as not checked,
+  never as clean.
 - The contracts' WASM hashes on chain are compared with those recorded at
   deployment; the README says how CI builds and records them. With the pinned
   toolchain a build repeats: on 17 Dec 2026 a Windows computer and CI's Linux

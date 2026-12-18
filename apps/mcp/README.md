@@ -6,6 +6,7 @@ challenge account as its delegate.
 | Tool | What it does | Needs a key |
 |---|---|---|
 | `list_products` | Products: fee, size, targets, loss floors, markets, price source | no |
+| `my_accounts` | The accounts this server's key may trade, and for how long | delegate |
 | `get_account` | Status, the challenge it belongs to and whether it still counts for it (each phase has its own account), equity, balance, halt floor, positions, orders, freshness, delegate, and when the account ends if nobody trades it | no |
 | `get_prices` | Latest final oracle price of each market | no |
 | `verify_account` | Works the account out again from its requests and the oracle's prices, by the rules: orders, fills, balance, margin, loss limits | no |
@@ -41,22 +42,38 @@ challenge account as its delegate.
 
 ## Run
 
-Put the agent's secret key in a file, for example `.orbit/agent.key` (git
-ignores `.orbit/`). Then:
+You need Node 22 and pnpm. From a fresh clone of the repository:
 
 ```sh
-pnpm --filter @orbitprop/mcp build
-ORBIT_NETWORK=testnet ORBIT_AGENT_SECRET_FILE=.orbit/agent.key node apps/mcp/dist/src/main.js
+pnpm i
+pnpm --filter "@orbitprop/mcp..." build     # with the three dots: the SDK it needs is built first
+claude mcp add orbitprop --env ORBIT_NETWORK=testnet -- node "$PWD/apps/mcp/dist/src/main.js"
 ```
 
-With Claude Code, from the repository root:
+That is enough to read: ask "Which OrbitProp plans are there?" or "Verify
+OrbitProp account 11". Another MCP client takes the same command and
+arguments. The server starts from any folder and needs no port.
+
+To let it trade:
+
+1. Buy a challenge on the web site with a guest key; the test money is free.
+2. On the account's page choose "Let an AI agent trade this account", then
+   "Make a new key for it" and "Give it access". The page gives the key free
+   test XLM for its fees.
+3. Save the secret key it shows to a file, for example `.orbit/agent.key` in
+   the repository (git ignores `.orbit/`), and add the server with it:
 
 ```sh
-claude mcp add orbitprop --env ORBIT_NETWORK=testnet --env ORBIT_AGENT_SECRET_FILE=.orbit/agent.key -- node apps/mcp/dist/src/main.js
+claude mcp remove orbitprop
+claude mcp add orbitprop --env ORBIT_NETWORK=testnet --env ORBIT_AGENT_SECRET_FILE="$PWD/.orbit/agent.key" --env ORBIT_AGENT_MAX_NOTIONAL=1000 -- node "$PWD/apps/mcp/dist/src/main.js"
 ```
 
-Without a key only the read tools work. (Hosts that keep secrets in the
-environment can set `ORBIT_AGENT_SECRET` to the key itself.)
+`my_accounts` then lists the account. Every phase of a challenge runs on a new
+account, so give the key access again after you move on.
+
+If it does not start, run the `node …` command by itself: it says why in one
+line. (Hosts that keep secrets in the environment can set
+`ORBIT_AGENT_SECRET` to the key itself.)
 
 ## Demo agent
 

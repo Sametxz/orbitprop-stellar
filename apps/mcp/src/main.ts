@@ -7,20 +7,31 @@
 // ORBIT_AGENT_MAX_NOTIONAL (optional, tokens): the largest order it places.
 // Logs go to stderr; stdout carries the protocol.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { Keypair, keypairSigner, pickRpc, toUnits } from "@orbitprop/sdk";
-import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { findRoot, loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { createServer } from "./server.js";
 import { OrbitTools } from "./tools.js";
 
+/** The key file, named from where the client starts this server or from the repository. */
+function keyFile(name: string, root: string): string {
+  const found = [resolve(name), resolve(root, name)].find((f) => existsSync(f));
+  if (!found) throw new Error(`ORBIT_AGENT_SECRET_FILE: there is no file ${resolve(name)}`);
+  return found;
+}
+
 async function main() {
-  const configured = loadNetwork(process.env.ORBIT_NETWORK || "testnet");
-  const deployment = loadDeployment(configured);
+  // A client starts it from wherever it was started itself.
+  const root = findRoot(import.meta.dirname);
+  const configured = loadNetwork(process.env.ORBIT_NETWORK || "testnet", root);
+  const deployment = loadDeployment(configured, root);
   // The first healthy RPC of the network's list (the server runs for one session).
   const network = await pickRpc(configured);
   const file = process.env.ORBIT_AGENT_SECRET_FILE;
-  const secret = file ? readFileSync(file, "utf8").trim() : process.env.ORBIT_AGENT_SECRET;
+  const secret = file ? readFileSync(keyFile(file, root), "utf8").trim() : process.env.ORBIT_AGENT_SECRET;
+  if (secret && !/^S[A-Z2-7]{55}$/.test(secret)) throw new Error("the agent's key is not a Stellar secret key: 56 characters, starting with S");
   const signer = secret ? keypairSigner(Keypair.fromSecret(secret), network.networkPassphrase) : undefined;
   const max = process.env.ORBIT_AGENT_MAX_NOTIONAL;
   const tools = new OrbitTools(network, deployment, {
@@ -34,6 +45,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e);
+  // One line: MCP clients show the last of what a server says before it ends.
+  console.error(`orbitprop: ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);
 });

@@ -115,6 +115,11 @@ export class PriceArchive {
     return readPlain(this.reader.source());
   }
 
+  /** How many ticks anybody could archive now, up to `n`: those the feed has published and nobody has written. */
+  available(n = 1): Promise<number> {
+    return readPlain(this.reader.record({ n }));
+  }
+
   /**
    * Archive the next ticks the feed has published, up to {@link MAX_RECORD_TICKS}.
    * Simulates first and sends nothing when there is nothing new. Returns how

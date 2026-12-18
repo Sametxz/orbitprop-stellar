@@ -1,6 +1,6 @@
 import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { checkCovers } from "./covers.js";
-import { deliver, pause } from "./deliver.js";
+import { behindBy, deliver, pause } from "./deliver.js";
 import { OrbitError } from "./errors.js";
 import { TESTNET_PASSPHRASE } from "./net.js";
 import type { Signer } from "./signers.js";
@@ -36,6 +36,18 @@ export async function read<T>(c: ContractRef, tx: Tx<contract.Result<T>>): Promi
   return simulated(c, await tx);
 }
 
+/** What was read, and the ledger it was read at. */
+export interface At<T> {
+  ledger: number;
+  value: T;
+}
+
+/** {@link read}, with the ledger: nodes of one RPC are not all at the same one. */
+export async function readAt<T>(c: ContractRef, tx: Tx<contract.Result<T>>): Promise<At<T>> {
+  const t = await tx;
+  return { value: simulated(c, t), ledger: t.simulation?.latestLedger ?? 0 };
+}
+
 /**
  * Read a struct by its field names. The generated clients match fields by
  * position, so they misread a struct stored by an older build with fewer
@@ -61,13 +73,6 @@ export const SEND_ATTEMPTS = 3;
  * little time; a person has to read what the wallet shows first.
  */
 const VALID_SECS = { silent: 60, asks: 180 };
-
-/**
- * Most seconds this computer's clock may be behind the network's and still be
- * made up for: a wrong time zone, not a wrong year. It is the RPC that says
- * what time it is, and a transaction must not stay valid for as long as it likes.
- */
-const MAX_BEHIND_SECS = 86_400;
 
 /**
  * The most a transaction may cost, in stroops (20 XLM). The simulation says
@@ -180,9 +185,9 @@ async function send<R, T>(
     const reason = refusal(sent.reply);
     if (reason.endsWith("tx_too_late")) {
       // Either it took too long to sign, or the clock here is behind the network's: then use that one.
-      const skew = Math.ceil(Number(sent.reply.latestLedgerCloseTime) - Date.now() / 1000);
-      if (last || skew <= behind) throw late();
-      if (skew > MAX_BEHIND_SECS) throw new OrbitError(name, "ClockWrong", "this computer's clock is more than a day behind the network's");
+      if (last) throw late();
+      const skew = behindBy(name, sent.reply);
+      if (skew <= behind) throw late();
       behind = skew;
     } else if (reason.endsWith("tx_bad_seq") && !last) {
       await pause(2_500 * attempt);

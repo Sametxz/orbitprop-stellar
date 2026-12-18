@@ -33,9 +33,23 @@ export function units(notional: bigint, at: bigint, decimals = 14): string {
   return (Number((notional * 10n ** BigInt(decimals)) / at) / 1e7).toLocaleString("en-US", { maximumSignificantDigits: 4 });
 }
 
-export function signed(v: bigint, dp = 2): string {
-  const s = tokens(v, dp);
-  return v > 0n && s !== "0" ? "+" + s : s;
+/** An amount that stands among others: always two decimals, so that they line up. */
+export function money(v: bigint): string {
+  const cents = (v < 0n ? -v : v) / 100_000n;
+  return `${v < 0n && cents > 0n ? "-" : ""}${(cents / 100n).toLocaleString("en-US")}.${String(cents % 100n).padStart(2, "0")}`;
+}
+
+/** {@link money} with a plus for a gain. */
+export function signed(v: bigint): string {
+  const s = money(v);
+  return v > 0n && s !== "0.00" ? `+${s}` : s;
+}
+
+/** "+0.45%" */
+export function signedPercent(v: number, digits = 2): string {
+  // Too little to show has no sign either.
+  const seen = Math.abs(v) < 0.5 * 10 ** -digits ? 0 : v;
+  return `${seen > 0 ? "+" : ""}${seen.toFixed(digits)}%`;
 }
 
 export function assetLabel(a: Asset): string {

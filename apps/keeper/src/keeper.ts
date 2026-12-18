@@ -13,7 +13,6 @@ import {
   formatUnits,
   holdings,
   isLastPage,
-  isOver,
   isTestNetwork,
   ledgerOf,
   lifetimeCap,
@@ -220,11 +219,10 @@ export class Keeper {
       const ids = Array.from({ length: Math.min(CHUNK, Number(row.end - row.next)) }, (_, k) => row.next + BigInt(k));
       const challenges = await this.ledger.challenges([row.program], ids);
       check(challenges.ledger);
-      const current = challenges.found.filter((f) => !isOver(f.challenge.stage)).map((f) => f.challenge.account);
-      const accounts = await this.ledger.accounts(current);
+      const accounts = await this.ledger.accounts(challenges.found.map((f) => f.challenge.account));
       check(accounts.ledger);
+      for (const { id, info, state } of accounts.found) seed(this.tracks, id, state, info, this.now);
       for (const { challenge } of challenges.found) seedChallenge(this.tracks, challenge.id, challenge);
-      for (const { id, info, state } of accounts.found) if (this.tracks.has(id)) seed(this.tracks, id, state, info, this.now);
       row.next += BigInt(ids.length);
       if (row.next >= row.end) rows.shift();
     }

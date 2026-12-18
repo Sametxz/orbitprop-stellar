@@ -1785,3 +1785,135 @@ input[type="range"]::-moz-range-thumb {
     max-width: 52ch;
   }
 }
+
+/* desk: the product itself */
+#desk {
+  background: var(--petrol);
+  padding: calc(var(--sec) * 0.8) 0;
+}
+.desk-top {
+  align-items: end;
+  row-gap: 20px;
+}
+.desk-top h2 {
+  grid-column: 1/8;
+}
+.desk-top p {
+  grid-column: 8/13;
+  max-width: 46ch;
+}
+#desk figure {
+  margin-top: 40px;
+}
+#desk img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+}
+#desk figcaption {
+  margin-top: 12px;
+}
+
+/* versus: two named firms, in their own words' sense */
+#versus {
+  background: var(--polar);
+  padding: 0 0 104px;
+}
+#versus h2 {
+  max-width: 14em;
+}
+#versus .lead {
+  margin-top: 20px;
+}
+.versus {
+  width: 100%;
+  margin-top: 40px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.versus th,
+.versus td {
+  padding: 18px 24px 18px 0;
+  text-align: left;
+  vertical-align: baseline;
+  font-size: 17px;
+  line-height: 1.45;
+  font-weight: 400;
+  border-top: 1px solid var(--line);
+}
+.versus thead th {
+  padding: 0 24px 12px 0;
+  border-top: 0;
+  font-weight: 600;
+  color: var(--text-ink-2);
+}
+.versus thead th:last-child {
+  color: var(--text-ink);
+}
+.versus tbody th {
+  font-weight: 600;
+}
+.versus td {
+  color: var(--text-ink-2);
+}
+.versus td:last-child {
+  color: var(--text-ink);
+}
+.ahead-of-us {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  row-gap: 8px;
+}
+.ahead-of-us h3 {
+  grid-column: 1/4;
+}
+.ahead-of-us p {
+  grid-column: 4/12;
+  max-width: 68ch;
+}
+#versus .small {
+  margin-top: 28px;
+}
+@media (max-width: 699px) {
+  .desk-top h2,
+  .desk-top p,
+  .ahead-of-us h3,
+  .ahead-of-us p {
+    grid-column: 1/-1;
+  }
+  #versus {
+    padding-bottom: 72px;
+  }
+  .versus thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .versus,
+  .versus tbody,
+  .versus tr,
+  .versus :is(th, td) {
+    display: block;
+  }
+  .versus tr {
+    padding: 20px 0;
+    border-top: 1px solid var(--line);
+  }
+  .versus tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+  .versus tbody th {
+    font-size: 20px;
+  }
+  .versus td {
+    margin-top: 12px;
+  }
+  .versus td::before {
+    content: attr(data-who);
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+  }
+}

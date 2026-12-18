@@ -65,6 +65,16 @@ export function createServer(tools: OrbitTools): McpServer {
   );
 
   server.registerTool(
+    "my_accounts",
+    {
+      title: "List the accounts this server may trade",
+      description: "The accounts whose owners gave this server's key access, and for how many more days. Start here when no account number was given. Every phase of a challenge has a new account, which needs access of its own.",
+      annotations: READ,
+    },
+    () => run(() => tools.myAccounts()),
+  );
+
+  server.registerTool(
     "get_account",
     {
       title: "Get an account",
@@ -92,7 +102,7 @@ export function createServer(tools: OrbitTools): McpServer {
     {
       title: "Verify an account",
       description:
-        "Work the account out again from public events and oracle prices: every request, order and fill, and, if it was opened within the last week or so, its balance, margin and loss limits at every tick, so whether it ended when it should and not before. Independent of the app and the keeper.",
+        "Work the account out again from public events and oracle prices: every request, order and fill, its balance, margin and loss limits at every tick, so whether it ended when it should and not before. Independent of the app and the keeper. Events older than a week, which public RPCs no longer have, come from deployments/<network>-events.json; each is compared with the hash the ledger keeps of it.",
       inputSchema: { account },
       annotations: READ,
     },

@@ -49,6 +49,10 @@ export interface Flow {
   net?: bigint;
   /** Why it was refused, or what came of it, in words. */
   text?: string;
+  /** The wallet is being asked to sign it right now. */
+  asked?: boolean;
+  /** It was refused, and then the same was asked for again. */
+  answered?: boolean;
   hash?: string;
   /** When it got to this phase, in ms. */
   since: number;
@@ -142,6 +146,22 @@ function followCancel(f: Flow, order: number, r: Reading): Flow {
 }
 
 const TAGS = { market: "Open", limit: "Limit", stop: "Stop" } as const;
+
+/**
+ * What the account already waits for as its page is opened: a market order, a
+ * close, or a stop that was reached. They are followed as if they had been
+ * sent from here.
+ */
+export function underWay(orders: State["orders"], title: (req: OrderReq) => string, since: number): Array<Omit<Flow, "id">> {
+  return orders.flatMap((o) => {
+    const entry = entryOf(o.req);
+    if (o.cancel_from !== U64_MAX || !(o.req.tag === "Close" || o.req.tag === "Open" || (entry && o.triggered))) return [];
+    const ask: Ask = entry
+      ? { kind: "open", type: o.req.tag === "Open" ? "market" : o.req.tag === "Limit" ? "limit" : "stop", market: entry.market, side: entry.side, notional: entry.notional }
+      : { kind: "close", position: (o.req as Extract<OrderReq, { tag: "Close" }>).values[0] };
+    return [{ ask, title: title(o.req), phase: "waiting" as const, nextId: o.id, order: o.id, from: o.active_from, since }];
+  });
+}
 
 /** The size, side and market of an order that opens a position. */
 export const entryOf = (req: OrderReq | undefined) => (req?.tag === "Open" || req?.tag === "Limit" || req?.tag === "Stop" ? req.values[0] : undefined);
@@ -239,16 +259,29 @@ export const LINGER_MS = { filled: 6_000, done: 6_000, resting: 6_000, rejected:
 
 const RANK: Record<Phase, number> = { submitting: 0, rejected: 1, filled: 2, done: 2, resting: 2, unknown: 3, waiting: 3 };
 
+/** The same thing, asked for a second time. An order of another size or at another price counts as that. */
+const isAgain = (x: Ask, y: Ask): boolean =>
+  (x.kind === "open" && y.kind === "open" && x.market === y.market && x.side === y.side) ||
+  ((x.kind === "close" || x.kind === "exits") && x.kind === y.kind && x.position === y.position) ||
+  (x.kind === "cancel" && y.kind === "cancel" && x.order === y.order) ||
+  (x.kind === "call" && y.kind === "call" && x.key === y.key);
+
+/** The requests so far, as `ask` is made: what was refused and is asked for again has been answered. */
+export const asking = (flows: readonly Flow[], ask: Ask): Flow[] =>
+  flows.map((f) => (f.phase === "rejected" && !f.answered && isAgain(f.ask, ask) ? { ...f, answered: true } : f));
+
 /**
  * Requests in the order they are told: what was just asked for, then how
- * others ended, oldest first, then what still waits. An order cancelled here
- * is left out, as the request that cancelled it says so.
+ * others ended, newest first, then what still waits. An order cancelled here
+ * is left out, as the request that cancelled it says so, and so is a refusal
+ * after which the same was asked for again: it would cover how that one stands.
  */
 export function queueOf(flows: readonly Flow[]): Flow[] {
   const cancelled = new Set(flows.map((f) => f.ask.kind === "cancel" && f.ask.order));
   return flows
     .filter((f) => !(f.phase === "done" && f.order !== undefined && cancelled.has(f.order)))
-    .sort((x, y) => RANK[x.phase] - RANK[y.phase] || (isOver(x) ? x.id - y.id : y.id - x.id));
+    .filter((f) => !f.answered)
+    .sort((x, y) => RANK[x.phase] - RANK[y.phase] || y.id - x.id);
 }
 
 /** Whether the state has fills that `h`, read for it, does not: the node asked for the events is behind. */

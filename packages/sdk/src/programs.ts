@@ -3,7 +3,7 @@ import { transfer } from "./covers.js";
 import { withSpareAccounts } from "./footprint.js";
 import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
-import { read, readByName, readPlain, requireSigner, write, type ContractRef } from "./tx.js";
+import { read, readAt, readByName, readPlain, requireSigner, write, type At, type ContractRef } from "./tx.js";
 
 export { Stage, Unit } from "@orbitprop/contracts/prop-challenge";
 export type {
@@ -72,6 +72,11 @@ export class PropChallenge {
   /** Where a challenge stands, as generic metrics, and what can be done now. */
   evaluate(id: bigint): Promise<gen.Evaluation> {
     return read(C, this.reader.evaluate({ challenge: id }));
+  }
+
+  /** {@link evaluate}, and the ledger it was computed at. */
+  evaluateAt(id: bigint): Promise<At<gen.Evaluation>> {
+    return readAt(C, this.reader.evaluate({ challenge: id }));
   }
 
   /** Challenges a trader has joined, oldest first. */

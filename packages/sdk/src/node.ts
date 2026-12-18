@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
+import { keptFor, type KeptEvents } from "./kept.js";
 import { ensureFunded, fund, parseDeployment, type Deployment, type Network, type Proofs } from "./net.js";
 
 /** Walk up from `start` to the folder that holds config/networks.json. */
@@ -42,7 +43,24 @@ export function loadDeployment(network: Network, root: string = findRoot()): Dep
         : `${file} not found; deploy first`,
     );
   }
-  return parseDeployment(JSON.parse(readFileSync(file, "utf8")), network);
+  const deployment = parseDeployment(JSON.parse(readFileSync(file, "utf8")), network);
+  /** Read when it is first asked for: most have no use for it. */
+  let all: KeptEvents | undefined | null = null;
+  return {
+    ...deployment,
+    kept: async (account) => {
+      if (all === null) all = loadEvents(network, deployment, root);
+      return all && keptFor(all, account);
+    },
+  };
+}
+
+/** deployments/<network>-events.json, if scripts/keep-events.mjs has been run there for the contracts of this deployment. */
+export function loadEvents(network: Network, deployment: Deployment, root: string = findRoot()): KeptEvents | undefined {
+  const file = join(root, "deployments", `${network.name}-events.json`);
+  if (!existsSync(file)) return undefined;
+  const all = JSON.parse(readFileSync(file, "utf8")) as KeptEvents;
+  return all.venue === deployment.contracts.venue.id ? all : undefined;
 }
 
 /** deployments/<network>-proofs.json, if scripts/proofs.mjs has been run there. */

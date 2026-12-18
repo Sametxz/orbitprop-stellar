@@ -94,8 +94,7 @@ export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
     } else if (pe.name === "PhaseAdvanced" && pe.data.account !== undefined) {
       moveTo(tracks, pe.data.challenge, pe.data.account);
     } else if (pe.name === "ChallengeFailed" || pe.name === "ChallengeExpired") {
-      // Its reserve is back in the vault, but for a payout its trader can claim: nothing is left to do for it.
-      for (const [id, t] of tracks) if (t.challenge === pe.data.challenge) tracks.delete(id);
+      ended(tracks, pe.data.challenge);
     }
     return;
   }
@@ -210,14 +209,30 @@ function moveTo(tracks: Tracks, challenge: bigint, account: bigint): void {
 }
 
 /**
+ * The challenge is over. Its reserve is back in the vault, but for a payout
+ * its trader can claim, and it is forgotten once the venue has the end of its
+ * account too. Recording the one does not write the other: when somebody was
+ * quicker than our sweep, the account stays stored as active, with positions
+ * it no longer has, until it is advanced once more.
+ */
+function ended(tracks: Tracks, challenge: bigint): void {
+  for (const [id, t] of tracks) {
+    if (t.challenge !== challenge) continue;
+    if (t.over || !working(t)) tracks.delete(id);
+    else t.behind = true;
+  }
+}
+
+/**
  * Tie a challenge to its current account, from stored program state, and
- * forget the accounts it has passed, and all of them once it is over.
+ * forget the accounts it has passed, and that one too once nothing is left to
+ * do for it. What is stored of the account comes first (see {@link seed}).
  * (Programs from before every phase had its own account store no `phase2`.)
  */
 export function seedChallenge(tracks: Tracks, challenge: bigint, ch: { account: bigint; phase2?: bigint; stage: Stage }): void {
   for (const past of [challenge, ch.phase2]) if (past !== undefined && past !== ch.account) tracks.delete(past);
-  if (isOver(ch.stage)) tracks.delete(ch.account);
-  else moveTo(tracks, challenge, ch.account);
+  moveTo(tracks, challenge, ch.account);
+  if (isOver(ch.stage)) ended(tracks, challenge);
 }
 
 /** Whether advancing the account could do anything, now or at a later tick. */

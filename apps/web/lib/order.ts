@@ -7,23 +7,27 @@ import { price, tokens } from "./format.ts";
 
 export type Kind = "market" | "limit" | "stop";
 
+/** 0.01 USD. A smaller order would be told as one of 0. */
+const CENT = 100_000n;
+
 export interface Read {
   value?: bigint;
   problem?: string;
 }
 
 /**
- * A number as a person types it: "1250.5" or "1,250.50". A comma counts only
- * between thousands, so that "0,23" is never read as 23. Empty text has
+ * A number as a person types it: "1250.5", ".5" or "1,250.50". A comma counts
+ * only between thousands, so that "0,23" is never read as 23. Empty text has
  * neither a value nor a problem.
  */
 export function readNumber(text: string, decimals: number): Read {
   const t = text.trim();
   if (!t) return {};
-  const plain = /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t) ? t.replaceAll(",", "") : t;
-  if (!/^\d+(\.\d+)?$/.test(plain)) return { problem: "Use a point for decimals, and commas only between thousands: 1,250.50." };
-  if ((plain.split(".")[1]?.length ?? 0) > decimals) return { problem: `Use at most ${decimals} decimals.` };
-  const value = toUnits(plain, decimals);
+  const plain = /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(t) ? t.replaceAll(",", "") : t;
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(plain)) return { problem: "Use a point for decimals, and commas only between thousands: 1,250.50." };
+  const [whole, part = ""] = plain.split(".");
+  if (part.length > decimals) return { problem: `Use at most ${decimals} decimals.` };
+  const value = toUnits(`${whole || "0"}${part && "."}${part}`, decimals);
   return value > 0n ? { value } : { problem: "Enter a number above zero." };
 }
 
@@ -49,22 +53,37 @@ export function checkExits(side: Side, sl: Read, tp: Read, at: bigint | undefine
 export interface Draft {
   side: Side;
   kind: Kind;
+  /** In USD; not looked at while there is a `risk`. */
   size: string;
+  /** Lose no more than this at the stop loss, in percent of the starting balance: the size follows from it. Empty when a size is typed. */
+  risk: string;
   trigger: string;
   stopLoss: string;
   takeProfit: string;
 }
 
-export const EMPTY: Draft = { side: Side.Long, kind: "market", size: "", trigger: "", stopLoss: "", takeProfit: "" };
+export const EMPTY: Draft = { side: Side.Long, kind: "market", size: "", risk: "", trigger: "", stopLoss: "", takeProfit: "" };
+
+/**
+ * The form after a change. Prices typed for one direction are on the wrong
+ * side for the other, and so is a limit's price for a stop: those go.
+ */
+export function revised(d: Draft, p: Partial<Draft>): Draft {
+  const turned = p.side !== undefined && p.side !== d.side;
+  const other = p.kind !== undefined && p.kind !== d.kind;
+  return { ...d, ...(turned && { stopLoss: "", takeProfit: "" }), ...((turned || other) && { trigger: "" }), ...p };
+}
 
 export interface Market {
   decimals: number;
   leverage: number;
   feePpm: number;
-  /** Newest price on screen. */
+  /** Newest price on screen. Nothing can be sent without one: an order would be checked against nothing. */
   last?: bigint;
   /** Margin not used by open positions. */
   free: bigint;
+  /** What of it waiting limits have set aside: a new limit does not get it. */
+  aside?: bigint;
 }
 
 export interface Checked {
@@ -109,7 +128,15 @@ export function checkOrder(d: Draft, m: Market): Checked {
   const notional = size.value;
   const margin = notional === undefined ? 0n : (notional + lev - 1n) / lev;
   const fee = notional === undefined ? 0n : feeOf(notional, m.feePpm);
-  if (notional !== undefined && margin + fee > m.free) problems.size = `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`;
+  const aside = d.kind === "limit" ? (m.aside ?? 0n) : 0n;
+  if (notional !== undefined && margin + fee > m.free - aside) {
+    problems.size =
+      margin + fee > m.free
+        ? `This needs ${tokens(margin + fee)} of margin, and ${tokens(m.free)} is free.`
+        : `This needs ${tokens(margin + fee)} of margin. Of the ${tokens(m.free)} that is free, limits that already wait have set ${tokens(aside)} aside, and this one would be cancelled.`;
+  }
+
+  if (notional !== undefined && notional < CENT) problems.size = "Use at least 0.01 USD.";
 
   const result = (exit: bigint | undefined, problem: string | undefined) => {
     if (at === undefined || at === 0n || exit === undefined || problem || notional === undefined) return undefined;
@@ -127,7 +154,7 @@ export function checkOrder(d: Draft, m: Market): Checked {
     risk: result(sl.value, problems.stopLoss),
     gain: result(tp.value, problems.takeProfit),
     problems,
-    ok: clean && notional !== undefined && (d.kind === "market" || level !== undefined),
+    ok: clean && notional !== undefined && m.last !== undefined && (d.kind === "market" || level !== undefined),
   };
 }
 
@@ -157,15 +184,60 @@ export function floorPrice(
   return at > 0n ? at : undefined;
 }
 
-const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) + 999_999n) / 1_000_000n;
+/**
+ * The size at which an order that fills at `at` loses `risk` when its stop
+ * loss fills at its price, with the fees of both fills. Nothing without a move
+ * between the two.
+ */
+export function sizeFor(risk: bigint, at: bigint, stopLoss: bigint, feePpm: number): bigint | undefined {
+  const move = at > stopLoss ? at - stopLoss : stopLoss - at;
+  if (risk <= 0n || at <= 0n || move === 0n) return undefined;
+  const size = (risk * at * 1_000_000n) / (move * 1_000_000n + 2n * BigInt(feePpm) * at);
+  return size > 0n ? size : undefined;
+}
+
+/** A risk as it is typed, in percent with at most two decimals, of `start`. */
+export function readRisk(text: string, start: bigint): Read {
+  const { value, problem } = readNumber(text, 2);
+  if (value === undefined) return { problem: problem && "Enter a percentage, with at most two decimals." };
+  return value > 100_00n ? { problem: "That is more than the whole account." } : { value: (start * value) / 100_00n };
+}
+
+/**
+ * The size of a draft as its field shows it. With a risk it is the size that
+ * loses it at the stop loss, in whole USD from 100 up, and no more than
+ * `most` fits: `less` says that it was cut to that. It is empty until there
+ * is a stop loss.
+ */
+export function sizeOf(d: Draft, m: { at?: bigint; decimals: number; feePpm: number; start: bigint; most: bigint }): { size: string; less: boolean; problem?: string } {
+  if (!d.risk) return { size: d.size, less: false };
+  const risk = readRisk(d.risk, m.start);
+  if (risk.value === undefined) return { size: "", less: false, problem: risk.problem };
+  const stop = readNumber(d.stopLoss, m.decimals).value;
+  if (stop === undefined || m.at === undefined) return { size: "", less: false };
+  // On the wrong side of the price there is no loss to count with.
+  if (d.side === Side.Long ? stop >= m.at : stop <= m.at) return { size: "", less: false };
+  const size = sizeFor(risk.value, m.at, stop, m.feePpm) ?? 0n;
+  const less = size > m.most;
+  const fits = less ? m.most : size;
+  if (less && fits < CENT) return { size: "", less, problem: "No margin is free for another position." };
+  return { size: tokens(fits, fits < 10_000n * CENT ? 2 : 0).replaceAll(",", ""), less };
+}
+
+/** What one fill of `notional` costs: opening and closing a position each are one. */
+export const feeOf = (notional: bigint, ppm: number) => (notional * BigInt(ppm) + 999_999n) / 1_000_000n;
 
 /** A price move against the open positions that the largest size leaves room for: 0.5 %. */
 const CUSHION_BPS = 50n;
 
 /**
- * Margin free now, and the largest size that should still fit at the next
- * price: it leaves room for the entries already waiting and for a small move
- * against the open positions. The engine cancels an entry it has no margin for.
+ * Margin free now; what of it waiting limits have set aside; and the largest
+ * size that should still fit at the next price: it leaves room for the entries
+ * already waiting and for a small move against the open positions. The engine
+ * cancels an entry it has no margin for. A limit that waits keeps its margin
+ * from the limits placed after it, whether or not its price is reached. Market
+ * orders have their turn before any limit, so none of that counts for them:
+ * they may leave the limit without.
  */
 export function roomFor(
   market: number,
@@ -173,19 +245,26 @@ export function roomFor(
   state: Pick<AccountState, "orders" | "positions">,
   equity: bigint,
   usedMargin: bigint,
-): { free: bigint; most: bigint } {
+  kind: Kind = "limit",
+): { free: bigint; aside: bigint; most: bigint } {
   const ppm = info.limits.fee_ppm;
   const free = equity > usedMargin ? equity - usedMargin : 0n;
   let kept = 0n;
+  let aside = 0n;
   for (const p of state.positions) kept += (p.notional * CUSHION_BPS) / 10_000n;
-  for (const o of state.orders) {
+  for (const o of [...state.orders].sort((x, y) => x.id - y.id)) {
     if (o.cancel_from !== U64_MAX) continue;
     if (o.req.tag !== "Open" && o.req.tag !== "Limit" && o.req.tag !== "Stop") continue;
     const { market: m, notional } = o.req.values[0];
     const lev = BigInt(info.markets[m]!.leverage);
-    kept += (notional + lev - 1n) / lev + feeOf(notional, ppm);
+    const needs = (notional + lev - 1n) / lev + feeOf(notional, ppm);
+    if (kind !== "market" || o.req.tag === "Open" || o.triggered) kept += needs;
+    if (o.req.tag === "Limit" && aside + needs <= free) aside += needs;
   }
   const spare = free > kept ? free - kept : 0n;
   const lev = BigInt(info.markets[market]!.leverage);
-  return { free, most: (spare * lev * 1_000_000n) / (1_000_000n + BigInt(ppm) * lev) };
+  let most = (spare * lev * 1_000_000n) / (1_000_000n + BigInt(ppm) * lev);
+  // The margin and the fee are rounded up each.
+  while (most > 0n && (most + lev - 1n) / lev + feeOf(most, ppm) > spare) most -= 1n;
+  return { free, aside, most };
 }

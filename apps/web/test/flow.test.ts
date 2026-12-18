@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CancelReason, Side, U64_MAX } from "@orbitprop/sdk";
-import { OWED_MAX_MS, follow, isFor, isSending, lacksFills, letGo, owed, queueOf, refusalOf, secondsLeft, unasked, type Ask, type Flow, type Reading } from "../lib/flow.ts";
+import { OWED_MAX_MS, asking, follow, isFor, isSending, lacksFills, letGo, owed, queueOf, refusalOf, secondsLeft, unasked, underWay, type Ask, type Flow, type Reading } from "../lib/flow.ts";
 
 const buy = { kind: "open", type: "market", market: 0, side: Side.Long, notional: 1_000n } as const;
 const flow = (x: Partial<Flow> = {}): Flow => ({ id: 1, ask: buy, title: "Buy BTC", phase: "waiting", nextId: 5, order: 5, from: 100n, since: 0, ...x });
@@ -22,6 +22,17 @@ test("a market order waits for its price, then shows the price it filled at", ()
   assert.equal(follow(f, read({ orders: [order(5)] })), f);
   const done = follow(f, read({ positions: [open(5, 77n)] }));
   assert.deepEqual([done.phase, done.price], ["filled", 77n]);
+});
+
+test("what waits for its price as the page is opened is followed like something sent from it", () => {
+  const close = { tag: "Close", values: [3] } as never;
+  const reached = { ...(order(8, entry("Stop")) as object), triggered: true } as never;
+  const found = underWay([order(5), order(6, close), order(7, entry("Limit")), reached, order(9, entry(), 200n)], (r) => r.tag, 10);
+  assert.deepEqual(found.map((f) => [f.title, f.order, f.phase, f.from]), [["Open", 5, "waiting", 100n], ["Close", 6, "waiting", 100n], ["Stop", 8, "waiting", 100n]]);
+  assert.deepEqual(found[0]!.ask, buy);
+  const done = follow({ id: 1, ...found[0]! }, read({ positions: [open(5, 77n)], next_id: 10 }));
+  assert.deepEqual([done.phase, done.price], ["filled", 77n]);
+  assert.equal(follow({ id: 2, ...found[1]! }, read({ positions: [open(3)], orders: [order(6, close)] })).phase, "waiting");
 });
 
 test("an order that opened and closed between two readings still counts as filled", () => {
@@ -181,7 +192,7 @@ test("a row says why its last request was refused, until the next one", () => {
   assert.equal(refusalOf([cancel], { position: 5 }), undefined);
 });
 
-test("messages come one at a time: the newest request, then refusals and results in order, then what waits", () => {
+test("messages come one at a time: the newest request, then refusals and results, newest first, then what waits", () => {
   const flows = [
     flow({ id: 1, phase: "waiting" }),
     flow({ id: 2, phase: "filled" }),
@@ -190,7 +201,15 @@ test("messages come one at a time: the newest request, then refusals and results
     flow({ id: 5, phase: "waiting" }),
     flow({ id: 6, phase: "submitting" }),
   ];
-  assert.deepEqual(queueOf(flows).map((f) => f.id), [6, 3, 2, 4, 5, 1]);
+  assert.deepEqual(queueOf(flows).map((f) => f.id), [6, 3, 4, 2, 5, 1]);
+  // A refusal is answered by asking for the same again, and by nothing else.
+  const other = { ...buy, market: 1 };
+  assert.deepEqual(queueOf(asking(flows, other)).map((f) => f.id), [6, 3, 4, 2, 5, 1]);
+  assert.deepEqual(queueOf(asking(flows, { ...buy, notional: 7n })).map((f) => f.id), [6, 4, 2, 5, 1]);
+  const close = (position: number) => ({ kind: "close", position }) as const;
+  const refused = [flow({ id: 1, ask: close(3), phase: "rejected" }), flow({ id: 2, ask: { kind: "exits", position: 3 }, phase: "rejected" })];
+  assert.deepEqual(queueOf(asking(refused, close(4))).map((f) => f.id), [2, 1]);
+  assert.deepEqual(queueOf(asking(refused, close(3))).map((f) => f.id), [2]);
   // One message for a cancel, not a second one for the order it ended.
   const pair = [flow({ id: 1, order: 5, phase: "done" }), flow({ id: 2, order: undefined, ask: { kind: "cancel", order: 5 }, phase: "done" })];
   assert.deepEqual(queueOf(pair).map((f) => f.id), [2]);

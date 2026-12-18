@@ -2,8 +2,8 @@
 
 import { Side, type PositionData } from "@orbitprop/contracts/venue";
 import type { AccountHistory } from "./history.js";
-import type { Fill, Marks } from "./verify.js";
-import { lastMark } from "./verify.js";
+import { lastMark, type Marks } from "./marks.js";
+import type { Fill } from "./verify.js";
 import { positionPnl } from "./pnl.js";
 
 export interface EquityPoint {

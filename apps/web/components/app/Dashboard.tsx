@@ -66,6 +66,13 @@ export function Dashboard() {
     };
   }, [network, deployment, address]);
 
+  if (!address && !ready) {
+    return (
+      <Head title="Your challenges.">
+        <p className="lead">Looking for the wallet you used last…</p>
+      </Head>
+    );
+  }
   if (!address) {
     return (
       <>
@@ -115,7 +122,7 @@ export function Dashboard() {
           {rows?.length === 0 && (
             <div className="empty">
               <h2>{before.length > 0 ? "No challenge on the current contracts." : "No challenge yet."}</h2>
-              <p className="lead">Pick a size, or try Sprint: a demo on replayed prices that takes minutes instead of weeks.</p>
+              <p className="lead">Pick a size, or try Sprint: a demo on made-up prices that takes minutes instead of weeks.</p>
               <div className="row">
                 <Link className="btn" href="/plans">
                   See the plans
@@ -197,6 +204,9 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
   const room = s.equity > s.floor ? s.equity - s.floor : 0n;
   const active = summary.status === Status.Active;
   const ends = active ? summary.expires_at : undefined;
+  // All that was set aside for it is paid: it can be traded on, but earns nothing more.
+  const done = evaluation.stage === Stage.Funded && c.reserved === 0n;
+  const claimFrom = (c.last_claim_at > c.funded_at ? c.last_claim_at : c.funded_at) + product.product.rules.claim_gap_secs;
   const next = evaluation.actions.includes("claim")
     ? `Claim ${tokens(claimable)}`
     : evaluation.actions.includes("progress")
@@ -219,10 +229,16 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
         <Figure label="Today" tone={today < 0n ? "down" : today > 0n ? "up" : undefined}>
           {signed(today)}
         </Figure>
-        <Figure label="Room above the loss floor" tone={room < s.start / 100n ? "bad" : undefined}>
+        <Figure
+          label="Room above the loss floor"
+          hint={s.daily > s.maxLoss ? "today’s limit, new at 00:00 UTC" : "max loss"}
+          tone={room < s.start / 100n ? "bad" : undefined}
+        >
           {tokens(room)}
         </Figure>
-        {s.target !== undefined ? (
+        {done ? (
+          <Figure label={`Paid, ${asset}`}>{tokens(c.paid)}</Figure>
+        ) : s.target !== undefined ? (
           <Figure label={`Left to ${s.targetName === "Payouts open" ? "open payouts" : "the target"}`}>
             {s.target > s.balance ? tokens(s.target - s.balance) : "0"}
           </Figure>
@@ -233,7 +249,7 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
       </dl>
       <div className="go">
         <Link className={next ? "btn" : "btn quiet"} href={`/account/${c.id}`}>
-          {next ?? (active ? "Trade" : "See the account")}
+          {next ?? (active && !done ? "Trade" : "See the account")}
         </Link>
         {c.funded_at > 0n && (
           <Link className="link" href={`/certificate/${c.id}`}>
@@ -244,7 +260,13 @@ function OpenRow({ r, asset }: { r: TraderChallenge; asset: string }) {
       <Track product={product.product} s={s} />
       {claimable > 0n && !next && (
         <p className="soft small wide">
-          {tokens(claimable)} {asset} earned so far; open it to see when you can claim.
+          {tokens(claimable)} {asset} earned so far. You can claim {Number(claimFrom) * 1000 > Date.now() && `from ${dateTime(claimFrom)} on, `}
+          once payouts are open and every position and order is closed.
+        </p>
+      )}
+      {done && (
+        <p className="soft small wide">
+          It has paid its maximum of {tokens(c.paid)} {asset}. You can trade on, but it pays nothing more.
         </p>
       )}
       {endsSoon(ends, product.product.limits.idle_secs, Date.now() / 1000) && (

@@ -43,6 +43,22 @@ export interface StoredAccount {
   state: venueGen.AccountState;
 }
 
+/** All that may change of a challenge, as written on chain at one ledger. */
+export interface Standing {
+  ledger: number;
+  /** Differs whenever the challenge, its account or its delegate was written again. */
+  version: string;
+  /** The ledger at which the challenge or its account was last written: what was read at an earlier one is out of date. */
+  written: number;
+  challenge: Challenge;
+  /** The account asked for. The challenge names another one once it has moved on. */
+  state: venueGen.AccountState;
+  /** The account's delegate while it may act. */
+  delegate?: venueGen.Delegate;
+  /** The newest tick in its price archive; none for an oracle without one. */
+  head?: bigint;
+}
+
 /** The ledger key of what `contract` stores under `[name, of]`. */
 export function entryKey(contract: string, name: string, of: bigint | string): xdr.LedgerKey {
   return xdr.LedgerKey.contractData(
@@ -60,6 +76,7 @@ export function entryKey(contract: string, name: string, of: bigint | string): x
 const udt = (name: string) => xdr.ScSpecTypeDef.scSpecTypeUdt(new xdr.ScSpecTypeUdt({ name }));
 const INFO = udt("AccountInfo");
 const STATE = udt("AccountState");
+const DELEGATE = udt("Delegate");
 
 /** Reads the venue's accounts and the programs' challenges in bulk. */
 export class LedgerReader {
@@ -106,6 +123,18 @@ export class LedgerReader {
     return { ledger, found: found.map(({ contract, val }) => ({ program: contract, challenges: (scValToNative(val) as bigint[]).length })) };
   }
 
+  /** The accounts among `ids` that `key` may trade as their delegate now, and the ledger until which it may. */
+  async delegatedTo(key: string, ids: readonly bigint[]): Promise<Read<{ account: bigint; until: number }>> {
+    const { ledger, found } = await this.entries(ids.map((id) => entryKey(this.venue, "Delegate", id)));
+    return {
+      ledger,
+      found: found.flatMap(({ key: at, val }) => {
+        const d = this.client.spec.scValToNative<venueGen.Delegate>(val, DELEGATE);
+        return d.key === key && ledger <= d.until_ledger ? [{ account: (scValToNative(at) as [string, bigint])[1], until: d.until_ledger }] : [];
+      }),
+    };
+  }
+
   /** The accounts among `ids` that exist: their terms and their state as written on chain. */
   async accounts(ids: readonly bigint[]): Promise<Read<StoredAccount>> {
     const { ledger, found } = await this.entries(ids.flatMap((id) => [entryKey(this.venue, "Info", id), entryKey(this.venue, "State", id)]));
@@ -121,22 +150,78 @@ export class LedgerReader {
     return { ledger, found: whole };
   }
 
-  private async entries(keys: xdr.LedgerKey[]): Promise<Read<{ contract: string; key: xdr.ScVal; val: xdr.ScVal }>> {
-    const requests = Array.from({ length: Math.ceil(keys.length / KEYS_PER_REQUEST) }, (_, i) =>
-      keys.slice(i * KEYS_PER_REQUEST, (i + 1) * KEYS_PER_REQUEST),
-    );
-    const found: { contract: string; key: xdr.ScVal; val: xdr.ScVal }[] = [];
-    let ledger = Infinity;
-    for (let i = 0; i < requests.length; i += AT_ONCE) {
-      for (const res of await Promise.all(requests.slice(i, i + AT_ONCE).map((r) => this.server.getLedgerEntries(...r)))) {
-        ledger = Math.min(ledger, res.latestLedger);
-        for (const { val } of res.entries) {
-          if (val.type !== "contractData") continue;
-          const { contract, key, val: value } = val.contractData;
-          found.push({ contract: Address.fromScAddress(contract).toString(), key, val: value });
-        }
+  /**
+   * A challenge of `program` and the venue account it runs on, with the
+   * newest tick of the archive that prices it: one request, so it can be asked
+   * often. Nothing if either is not there.
+   */
+  async standing(program: string, challenge: bigint, account: bigint, oracle: string): Promise<Standing | undefined> {
+    const { ledger, found } = await this.entries([
+      entryKey(program, "Challenge", challenge),
+      entryKey(this.venue, "State", account),
+      entryKey(this.venue, "Delegate", account),
+      instanceKey(oracle),
+    ]);
+    const of = (contract: string, name: string) => found.find((f) => f.contract === contract && f.key.type === "scvVec" && (scValToNative(f.key) as unknown[])[0] === name);
+    const [c, s, d] = [of(program, "Challenge"), of(this.venue, "State"), of(this.venue, "Delegate")];
+    if (!c || !s) return undefined;
+    const delegate = d && this.client.spec.scValToNative<venueGen.Delegate>(d.val, DELEGATE);
+    const head = instanceStore(found.filter((f) => f.contract === oracle))?.get("Head");
+    return {
+      ledger,
+      version: [c, s, d].map((e) => e?.modified ?? 0).join(),
+      written: Math.max(c.modified ?? 0, s.modified ?? 0),
+      challenge: challengeFrom(scValToNative(c.val) as object),
+      state: this.client.spec.scValToNative<venueGen.AccountState>(s.val, STATE),
+      delegate: delegate && ledger <= delegate.until_ledger ? delegate : undefined,
+      head: typeof head === "bigint" ? head : undefined,
+    };
+  }
+
+  private entries(keys: xdr.LedgerKey[]) {
+    return readEntries(this.server, keys);
+  }
+}
+
+/** What a contract keeps under one key. */
+export interface StoredEntry {
+  contract: string;
+  key: xdr.ScVal;
+  val: xdr.ScVal;
+  /** The ledger it was last written at. */
+  modified?: number;
+}
+
+/** The ledger key of what a contract keeps with itself. */
+export const instanceKey = (contract: string): xdr.LedgerKey =>
+  xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(contract).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+
+/** What a contract keeps with itself, by name; the parts of a longer key are put together with spaces. None if it is not among `found`. */
+export function instanceStore(found: readonly StoredEntry[]): Map<string, unknown> | undefined {
+  const val = found.map((f) => f.val).find((v) => v.type === "scvContractInstance");
+  return val && new Map((val.instance.storage ?? []).map((e) => [(scValToNative(e.key) as unknown[]).flat().join(" "), scValToNative(e.val)]));
+}
+
+/** The entries there are under `keys`, as few requests as it takes. */
+export async function readEntries(server: Pick<rpc.Server, "getLedgerEntries">, keys: readonly xdr.LedgerKey[]): Promise<Read<StoredEntry>> {
+  const requests = Array.from({ length: Math.ceil(keys.length / KEYS_PER_REQUEST) }, (_, i) => keys.slice(i * KEYS_PER_REQUEST, (i + 1) * KEYS_PER_REQUEST));
+  const found: StoredEntry[] = [];
+  let ledger = Infinity;
+  for (let i = 0; i < requests.length; i += AT_ONCE) {
+    for (const res of await Promise.all(requests.slice(i, i + AT_ONCE).map((r) => server.getLedgerEntries(...r)))) {
+      ledger = Math.min(ledger, res.latestLedger);
+      for (const { val, lastModifiedLedgerSeq: modified } of res.entries) {
+        if (val.type !== "contractData") continue;
+        const { contract, key, val: value } = val.contractData;
+        found.push({ contract: Address.fromScAddress(contract).toString(), key, val: value, modified });
       }
     }
-    return { ledger, found };
   }
+  return { ledger, found };
 }

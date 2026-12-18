@@ -14,19 +14,26 @@ import {
   holdings,
   paymentAsset,
   quoteWithXlm,
+  txResult,
   txStatus,
   type Quote,
 } from "@orbitprop/sdk";
 import { errorText } from "@/lib/errors";
+import { dropPurchase, keepPurchase, keptPurchase, type Underway } from "@/lib/purchase";
 import { settle } from "@/lib/settle";
 import { short, tokens } from "@/lib/format";
+import { stopWaiting } from "@/lib/wallets";
 import { HeldText, useHoldings, useSession } from "./Session";
 import { TxLink } from "./ui";
 
 /** How often an XLM price on screen is asked again. */
 const QUOTE_MS = 20_000;
+/** How often the balance is read again while the fee is not in the wallet. */
+const BALANCE_MS = 10_000;
 /** Times the balance is read again after a swap, a second apart: one RPC node may lag another. */
 const BALANCE_READS = 10;
+
+const UNKNOWN = "Still waiting for the network to say what became of what you signed. This can take three minutes; do not pay again…";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -40,6 +47,8 @@ interface Done {
   challenge: bigint;
   swap?: string;
   join?: string;
+  /** Signed before this page was loaded, perhaps for another plan. */
+  earlier?: boolean;
 }
 
 /** One form per address: prices, balances and receipts of one wallet say nothing about another. */
@@ -50,7 +59,7 @@ export function Checkout(props: Props) {
 }
 
 function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean; setAgreed: (on: boolean) => void }) {
-  const { network, deployment, connection, ready, openWallet } = useSession();
+  const { network, deployment, connection, ready, openWallet, reconnect } = useSession();
   const asset = paymentAsset(deployment);
   const held = useHoldings();
   const h = held.value;
@@ -60,6 +69,8 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
   const [quoteError, setQuoteError] = useState<string>();
   const [soldOut, setSoldOut] = useState(!available);
   const [busy, setBusy] = useState<string>();
+  /** The wallet is asked right now. */
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string>();
   const [swapped, setSwapped] = useState<string>();
   const [done, setDone] = useState<Done>();
@@ -91,6 +102,43 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     return () => clearInterval(t);
   }, [ask, amount, !!busy, !!done]);
 
+  // What is missing may be on its way, from a faucet or an exchange.
+  const lacking = !!h && !enough && !busy && !done;
+  const { reload } = held;
+  useEffect(() => {
+    if (!lacking) return;
+    const t = setInterval(() => document.visibilityState === "visible" && void reload(), BALANCE_MS);
+    return () => clearInterval(t);
+  }, [lacking, reload]);
+
+  /** What became of a transaction. The page moves to another RPC if this one does not answer. */
+  const at = useRef(network);
+  at.current = network;
+  const outcomeOf = (hash: string, expiresAt: number) =>
+    settle(() =>
+      txStatus(at.current, hash, expiresAt).catch((e: unknown) => {
+        reconnect();
+        throw e;
+      }),
+    );
+
+  // Signed before the page was reloaded or left: what became of it comes first, and nothing is sold meanwhile.
+  const address = connection?.signer.address;
+  const resumed = useRef(false);
+  useEffect(() => {
+    const kept = address && !resumed.current ? keptPurchase(localStorage, network, address) : undefined;
+    if (!kept) return;
+    resumed.current = true;
+    void run(async () => {
+      setBusy(UNKNOWN);
+      const outcome = await outcomeOf(kept.hash, kept.expiresAt);
+      if (outcome !== "SUCCESS") throw new Error("What you signed before this page was loaded did not go through, so nothing was bought. Try again.");
+      if (kept.step === "join") setDone({ challenge: await opened(kept.hash), join: kept.hash, earlier: true });
+      else if (kept.plan === plan.id) setSwapped(kept.hash);
+      await reload();
+    });
+  }, [address, network]);
+
   // Focus the result when it replaces the form.
   const result = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -120,6 +168,23 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     throw new OrbitError("prop_challenge", active ? "InsufficientLiquidity" : "ProductInactive");
   }
 
+  /** The wallet's signer for one step: the page says when it is asked, and keeps what it signed until its outcome is known. */
+  function watched(step: Underway["step"], says: { silent: string; asks: string; sent: string }, onHash?: (hash: string) => void) {
+    const { signer } = connection!;
+    return checkedSigner(signer, network.networkPassphrase, {
+      asks: () => {
+        setBusy(signer.silent ? says.silent : says.asks);
+        setAsking(!signer.silent);
+      },
+      signed: (hash, expiresAt) => {
+        keepPurchase(localStorage, network, signer.address, { plan: plan.id, step, hash, expiresAt });
+        setAsking(false);
+        setBusy(says.sent);
+        onHash?.(hash);
+      },
+    });
+  }
+
   /** Swap XLM for exactly the fee, unless the wallet holds it by now. */
   async function swap(): Promise<string | undefined> {
     const { signer } = connection!;
@@ -141,16 +206,16 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     }
     const why = cannotBuy(now, q);
     if (why) throw new OrbitError("payment", why === "unfunded" ? "Unfunded" : "NotEnoughXlm");
-    setBusy(signer.silent ? "Swapping…" : `Approve the swap in ${connection!.wallet.name}…`);
+    const by = watched("swap", { silent: "Swapping…", asks: `Approve the swap in ${connection!.wallet.name}…`, sent: "Swapping…" });
     let hash: string;
     try {
       // Never above the limit shown when the button was pressed.
-      hash = await buyWithXlm(network, checkedSigner(signer, network.networkPassphrase), q.maxCost > agreedCost ? { ...q, maxCost: agreedCost } : q);
+      hash = await buyWithXlm(network, by, q.maxCost > agreedCost ? { ...q, maxCost: agreedCost } : q);
     } catch (e) {
       if (!(e instanceof TxPendingError)) throw e;
       hash = e.hash;
-      setBusy("Still waiting for the network. This can take three minutes; do not pay again…");
-      const outcome = await settle(() => txStatus(network, e.hash, e.expiresAt));
+      setBusy(UNKNOWN);
+      const outcome = await outcomeOf(e.hash, e.expiresAt);
       if (outcome !== "SUCCESS") throw new OrbitError("payment", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
     }
     setSwapped(hash);
@@ -162,31 +227,31 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
   }
 
   async function join(swapHash?: string) {
-    const { signer, wallet } = connection!;
-    setBusy(signer.silent ? "Buying the challenge…" : `Approve the purchase in ${wallet.name}…`);
+    setBusy("Preparing the purchase…");
     let sent: string | undefined;
-    const watched = checkedSigner(signer, network.networkPassphrase, (hash) => {
-      sent = hash;
-      setBusy("Waiting for the network…");
-    });
-    const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, watched);
+    const by = watched(
+      "join",
+      { silent: "Buying the challenge…", asks: `Approve the purchase in ${connection!.wallet.name}…`, sent: "Waiting for the network…" },
+      (hash) => (sent = hash),
+    );
+    const program = new PropChallenge(network, deployment.contracts.prop_challenge.id, by);
     let challenge: bigint;
     try {
       challenge = await program.join(plan.id, { fee: plan.fee, token: deployment.contracts.prop_challenge.token });
     } catch (e) {
       if (!(e instanceof TxPendingError)) throw joinError(e, code, plan.fee);
-      challenge = await settled(e, program, signer.address);
+      setBusy(UNKNOWN);
+      const outcome = await outcomeOf(e.hash, e.expiresAt);
+      if (outcome !== "SUCCESS") throw new OrbitError("prop_challenge", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
+      challenge = await opened(e.hash);
     }
     setDone({ challenge, swap: swapHash ?? swapped, join: sent });
   }
 
-  /** The outcome of a purchase the RPC lost track of. */
-  async function settled(e: TxPendingError, program: PropChallenge, trader: string): Promise<bigint> {
-    setBusy("Still waiting for the network. This can take three minutes; do not pay again…");
-    const outcome = await settle(() => txStatus(network, e.hash, e.expiresAt));
-    if (outcome !== "SUCCESS") throw new OrbitError("prop_challenge", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
-    const id = (await program.challengesOf(trader)).at(-1);
-    if (id === undefined) throw new Error("The purchase landed. Open your dashboard to find the challenge.");
+  /** The challenge that a purchase opened, as its own transaction says: a list read from a node that is behind would still end with an older one. */
+  async function opened(hash: string): Promise<bigint> {
+    const id = await txResult(at.current, hash).catch(() => undefined);
+    if (typeof id !== "bigint") throw new Error("The purchase landed. Open your dashboard to find the challenge.");
     return id;
   }
 
@@ -198,6 +263,9 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
       setError(errorText(e, true));
       void held.reload();
     } finally {
+      // What was signed has landed, or never will.
+      if (address) dropPurchase(localStorage, network, address);
+      setAsking(false);
       setBusy(undefined);
     }
   }
@@ -206,10 +274,12 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     return (
       <div className="done">
         <h2 ref={result} tabIndex={-1}>
-          Your {plan.name} challenge is open.
+          {done.earlier ? "The challenge you had bought is open." : `Your ${plan.name} challenge is open.`}
         </h2>
         <p className="lead">
-          {tokens(plan.cap)} {code} is now set aside for you in the contract. It is the most this challenge can pay you.
+          {done.earlier
+            ? "You signed for it before this page was loaded, and it went through. You paid its fee once."
+            : `${tokens(plan.cap)} ${code} is now set aside for you in the contract. It is the most this challenge can pay you.`}
         </p>
         <div className="row">
           <Link className="btn" href={`/account/${done.challenge}`}>
@@ -218,6 +288,11 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
           <Link className="link" href="/dashboard">
             All your challenges
           </Link>
+          {done.earlier && (
+            <button type="button" className="link" onClick={() => setDone(undefined)}>
+              Buy another one
+            </button>
+          )}
         </div>
         <dl className="receipt">
           <div>
@@ -245,7 +320,8 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     );
   }
 
-  if (soldOut && !swapped) {
+  // Not over a purchase that is being followed: it may be the one that took the last place.
+  if (soldOut && !swapped && !busy) {
     return (
       <div className="done">
         <h2>Sold out for now.</h2>
@@ -273,7 +349,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
           <>
             <p>
               {connection.wallet.name}, <span className="mono">{short(connection.signer.address)}</span>{" "}
-              <button type="button" className="link inline" onClick={openWallet}>
+              <button type="button" className="link inline" onClick={openWallet} disabled={!!busy}>
                 Change
               </button>
             </p>
@@ -322,8 +398,11 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
               <p className="note">
                 {asset.issuer ? (
                   <>
-                    You need {tokens(missing)} more. Paying with XLM is the quick way. <a href="https://faucet.circle.com">Circle’s faucet</a> gives 20{" "}
-                    {code} every two hours.
+                    You need {tokens(missing)} more. Paying with XLM is the quick way.{" "}
+                    <a href="https://faucet.circle.com" target="_blank" rel="noreferrer">
+                      Circle’s faucet
+                    </a>{" "}
+                    gives 20 {code} every two hours{h.trusted ? "." : `, but only to a wallet that has added ${code} to its assets. Paying with XLM adds it.`}
                   </>
                 ) : (
                   <>You need {tokens(missing)} more.</>
@@ -349,7 +428,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
           </>
         )}
         {needsFees && (
-          <p className="note bad">Keep at least {tokens(XLM_FOR_FEES)} XLM in the wallet: buying opens an account on chain, which costs about 2 XLM, and every order has a network fee.</p>
+          <p className="note bad">Keep at least {tokens(XLM_FOR_FEES)} XLM in the wallet: buying opens an account on chain, which costs about 3 XLM, and every order has a network fee.</p>
         )}
       </Step>
 
@@ -357,7 +436,15 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
         <label className="check">
           <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <span>
-            I have read the <Link href="/terms">terms</Link> and the <Link href="/risk">risk notice</Link>. I know that trading is simulated, the
+            I have read the{" "}
+            <Link href="/terms" target="_blank">
+              terms
+            </Link>{" "}
+            and the{" "}
+            <Link href="/risk" target="_blank">
+              risk notice
+            </Link>
+            . I know that trading is simulated, the
             fee is not refunded and test assets have no value.
           </span>
         </label>
@@ -385,7 +472,16 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
           <p className="small soft">Two signatures: the swap, then the purchase.</p>
         )}
         <div aria-live="assertive">
-          {busy && <p className="note">{busy}</p>}
+          {busy && (
+            <p className="note">
+              {busy}{" "}
+              {asking && (
+                <button type="button" className="link inline" onClick={stopWaiting}>
+                  Stop waiting
+                </button>
+              )}
+            </p>
+          )}
           {error && <p className="note bad">{error}</p>}
         </div>
       </Step>

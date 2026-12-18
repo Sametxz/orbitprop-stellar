@@ -1,6 +1,6 @@
 import "server-only";
 import { defaultNetworkName, loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
-import { pickRpc, type Deployment, type Network } from "@orbitprop/sdk";
+import { pickRpc, type Deployment, type Kept, type Network } from "@orbitprop/sdk";
 
 export interface AppConfig {
   network: Network;
@@ -14,7 +14,17 @@ export interface AppConfig {
  */
 export function appConfig(): AppConfig {
   const network = loadNetwork(defaultNetworkName());
-  return { network, deployment: loadDeployment(network) };
+  // Goes to the browser, where a function cannot; there lib/kept.ts reads the events.
+  const { kept: _, ...deployment } = loadDeployment(network);
+  return { network, deployment };
+}
+
+let events: ((account: bigint) => Promise<Kept | undefined>) | undefined;
+
+/** What was kept of an account's events. The file is read once per server instance. */
+export async function keptEvents(account: bigint): Promise<Kept | undefined> {
+  events ??= loadDeployment(loadNetwork(defaultNetworkName())).kept;
+  return events?.(account);
 }
 
 /** Milliseconds a chosen RPC is reused (per server instance) before the server asks again. */
@@ -24,7 +34,8 @@ let picked: { at: number; name: string; network: Promise<Network> } | undefined;
 /**
  * {@link appConfig} with the RPC the page should use (see pickRpc), asked at
  * most once a minute; requests arriving meanwhile share one answer. The
- * browser keeps the RPC it was given until the page is loaded again.
+ * browser starts with the RPC it is given here, and looks for another itself
+ * when that one stops answering (components/app/Session.tsx).
  */
 export async function liveConfig(): Promise<AppConfig> {
   const config = appConfig();

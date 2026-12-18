@@ -95,6 +95,43 @@ h1 {
 .note.bad {
   border-color: var(--floor);
 }
+.warnings {
+  padding: 0;
+  list-style: none;
+}
+/* Over the foot of the window, where it moves nothing, and only while something does not work. */
+.site-notice {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 8;
+  padding-block: 12px;
+  background: var(--polar);
+  border-top: 3px solid var(--rust);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.site-notice .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.site-notice p {
+  margin: 0;
+  max-width: 92ch;
+}
+.health::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.health.bad::before {
+  background: var(--floor);
+}
 .on-light .note.bad {
   border-color: var(--rust);
 }
@@ -368,7 +405,7 @@ h1 {
 dialog .wallets li {
   padding: 0;
 }
-.wallets button {
+.wallets button:not(.link) {
   display: block;
   width: 100%;
   padding: 12px 0;
@@ -378,7 +415,7 @@ dialog .wallets li {
   cursor: pointer;
   line-height: 1.35;
 }
-.wallets button:disabled {
+.wallets button[aria-disabled] {
   cursor: default;
 }
 .wallets b {
@@ -393,7 +430,7 @@ dialog .wallets li {
   font-weight: 400;
   color: var(--soft);
 }
-.wallets button:hover:not(:disabled) b {
+.wallets button:hover:not([aria-disabled]) b {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -539,6 +576,10 @@ dialog .wallets li {
   grid-template-columns: repeat(5, minmax(0, auto));
   justify-content: space-between;
 }
+.challenges .sum {
+  display: flex;
+  flex-direction: column;
+}
 .challenges .go {
   display: flex;
   flex-direction: column;
@@ -614,58 +655,7 @@ dialog .wallets li {
 .down {
   color: var(--down);
 }
-/*
- * The desk is a tool: on a wide screen it is one screen high, with the chart,
- * the order form and the positions side by side, and each part scrolls by
- * itself. What is below it (notes, contracts, links) follows on scrolling.
- */
-body:has(.desk-head) {
-  --gutter: 24px;
-  --max: 2000px;
-  --nav: 56px;
-}
-.desk-page {
-  display: flex;
-  flex-direction: column;
-  height: max(100svh, 660px);
-}
-.desk-page > .desk {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  background: var(--night);
-}
-.desk > .wrap {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.head.desk-head {
-  padding: calc(var(--nav) + 2px) 0 12px;
-}
-.desk-head .wrap {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px 48px;
-  align-items: center;
-}
-.head.desk-head h1 {
-  font-size: 28px;
-}
-.desk-head .title p {
-  margin-top: 0;
-  line-height: 1.3;
-}
-.desk-head .t3 {
-  margin-right: 4px;
-  font-size: 18px;
-}
-.desk-head .title a {
-  text-underline-offset: 3px;
-}
-.desk-head .title a[href^="#"] {
-  margin-left: 8px;
-}
+/* Figures set closer, as in a challenge's row on the dashboard. */
 .figures.tight {
   gap: 14px 28px;
 }
@@ -678,103 +668,8 @@ body:has(.desk-head) {
 .figure.down b {
   color: var(--down);
 }
-.strip {
-  display: grid;
-  /* As wide as their labels need: figures that change must not move the others. */
-  grid-template-columns: minmax(0, 4fr) minmax(0, 4fr) minmax(0, 5fr) repeat(3, minmax(0, 6fr));
-  gap: 0 24px;
-}
-.cell {
-  position: relative;
-  min-width: 0;
-  padding-bottom: 8px;
-  line-height: 1.25;
-}
-.cell dt,
-.cell dd > span {
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--soft);
-}
-.cell dd {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 8px;
-}
-.cell b {
-  font-family: var(--cond);
-  font-size: 23px;
-  font-weight: 700;
-  font-stretch: 80%;
-  line-height: 1.15;
-}
-.cell.up b {
-  color: var(--up);
-}
-.cell.down b {
-  color: var(--down);
-}
-.cell.near b {
-  color: var(--floor);
-}
-.cell .gauge {
-  position: absolute;
-  inset: auto 0 0;
-  height: 3px;
-  background: var(--line);
-}
-.cell .gauge i {
-  display: block;
-  height: 100%;
-  background: var(--floor);
-}
-.cell .gauge.good i {
-  background: var(--sulphur);
-}
-.views {
-  display: none;
-}
-.desk-bars > * {
-  border-bottom: 1px solid var(--line);
-}
-.stage-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 28px;
-  padding: 8px 0;
-}
-.stage-note h2 {
-  font-size: 24px;
-}
-.stage-note .btn {
-  min-height: 40px;
-  padding: 0 18px;
-  font-size: 16px;
-}
-.desk .note {
-  margin: 8px 0;
-  padding-bottom: 2px;
-  border-bottom: 0;
-}
-.desk-bars .note {
-  max-width: none;
-}
-.desk-foot {
-  padding: 24px 0 40px;
-}
-.desk-foot .fine {
-  margin: 0;
-  max-width: 120ch;
-}
-.desk-foot + * {
-  border-top: 0;
-}
 
-/* The message sits over the bar at the top, beside the wallet button: never over the chart. */
+/* Messages (Toasts in components/app/Status.tsx): their own look; the terminal places them (books.css). */
 .toasts {
   position: fixed;
   z-index: 40;
@@ -828,9 +723,6 @@ body:has(.desk-head) {
   text-align: center;
   color: var(--up);
 }
-.mark.rejected {
-  color: var(--down);
-}
 .spin {
   border: 2px solid var(--line);
   border-top-color: currentColor;
@@ -858,210 +750,6 @@ body:has(.desk-head) {
 .status .spin {
   margin-top: 2px;
 }
-.status.rejected {
-  color: var(--floor);
-}
-
-.terminal {
-  display: grid;
-  flex: 1;
-  min-height: 0;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  grid-template-rows: auto minmax(0, 1fr) clamp(196px, 29svh, 340px);
-  grid-template-areas: "quote side" "market side" "books side";
-}
-.terminal.alone {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "quote" "market" "books";
-}
-.terminal > .quote {
-  grid-area: quote;
-}
-.terminal > .market {
-  grid-area: market;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.terminal > .side {
-  grid-area: side;
-  min-height: 0;
-  padding: 12px 4px 0 20px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-  border-left: 1px solid var(--line);
-}
-.terminal:not(.alone) > .quote,
-.terminal:not(.alone) > .market,
-.terminal:not(.alone) > .books {
-  padding-right: 20px;
-}
-.quote {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 32px;
-  padding: 4px 0;
-}
-.quote .seg {
-  border-bottom: 0;
-  gap: 22px;
-}
-.quote .seg span {
-  font-size: 20px;
-}
-.quote .last {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  line-height: 1.2;
-  font-size: 14px;
-}
-.quote .last b {
-  font-family: var(--cond);
-  font-size: 28px;
-  font-weight: 700;
-  font-stretch: 80%;
-}
-.range {
-  display: flex;
-  gap: 4px 28px;
-  margin-left: auto;
-}
-.range dt {
-  font-size: 13px;
-  line-height: 1.3;
-  color: var(--soft);
-}
-.range dd {
-  font-size: 16px;
-  line-height: 1.3;
-  font-weight: 600;
-  font-stretch: 88%;
-}
-.tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 20px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.tools fieldset {
-  padding-right: 20px;
-  border-right: 1px solid var(--line);
-}
-.tools .next {
-  margin-left: auto;
-  font-size: 14px;
-}
-.tools .next b {
-  color: var(--text);
-  font-weight: 600;
-}
-.picks {
-  display: flex;
-  gap: 2px;
-}
-.picks label {
-  position: relative;
-  cursor: pointer;
-}
-.picks input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.picks span {
-  display: grid;
-  place-items: center;
-  min-width: 40px;
-  height: 36px;
-  padding: 0 8px;
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--soft);
-}
-.picks label:hover span {
-  color: var(--text);
-}
-.picks input:checked + span {
-  color: var(--sulphur);
-  font-weight: 600;
-}
-.picks input:focus-visible + span {
-  outline: 3px solid var(--focus);
-  outline-offset: -4px;
-}
-.chart-frame {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-}
-.price-chart {
-  position: absolute;
-  inset: 0;
-  font-family: var(--sans);
-}
-.price-chart.grab canvas {
-  cursor: ns-resize;
-}
-.legend {
-  position: absolute;
-  z-index: 3;
-  top: 8px;
-  left: 0;
-  right: 90px;
-  pointer-events: none;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--soft);
-}
-.legend p {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
-}
-.legend p.up,
-.legend p.down {
-  color: var(--soft);
-}
-.legend b {
-  font-weight: 600;
-  color: var(--text);
-}
-.legend i {
-  font-style: normal;
-  font-weight: 500;
-}
-.legend .up i {
-  color: var(--up);
-}
-.legend .down i {
-  color: var(--down);
-}
-.latest {
-  position: absolute;
-  z-index: 3;
-  right: 96px;
-  bottom: 40px;
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--ink);
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.latest:hover {
-  border-color: var(--text);
-}
 .unfilled {
   margin-top: 32px;
 }
@@ -1069,313 +757,13 @@ body:has(.desk-head) {
   padding: 8px 0;
   max-width: 90ch;
 }
-.sides {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin-bottom: 10px;
-}
-.sides > div,
-.sides label {
-  position: relative;
-}
-.sides input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.sides span {
-  display: grid;
-  place-items: center;
-  min-height: 44px;
-  border: 1px solid var(--line);
-  font-family: var(--semi);
-  font-size: 18px;
-  font-weight: 600;
-  font-stretch: 85%;
-  color: var(--soft);
-}
-.sides label:nth-of-type(1) span {
-  border-radius: var(--r) 0 0 var(--r);
-}
-.sides label:nth-of-type(2) span {
-  border-left: 0;
-  border-radius: 0 var(--r) var(--r) 0;
-}
-.sides input:checked + span {
-  color: var(--ink);
-}
-.sides .buy input:checked + span {
-  background: var(--up);
-  border-color: var(--up);
-}
-.sides .sell input:checked + span {
-  background: var(--down);
-  border-color: var(--down);
-}
-.sides input:focus-visible + span {
-  outline: 3px solid var(--focus);
-  outline-offset: 3px;
-}
-.ticket .seg span {
-  font-size: 17px;
-  line-height: 36px;
-}
-.ticket .with {
-  margin-top: 9px;
-}
-.ticket .field {
-  font-size: 14px;
-}
-.ticket .field input {
-  height: 42px;
-  margin-top: 2px;
-}
-.with {
-  position: relative;
-}
-.with > .place,
-.with > .units {
-  position: absolute;
-  right: 1px;
-  bottom: 1px;
-  display: grid;
-  place-items: center;
-  height: 40px;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  font-size: 14px;
-  color: var(--soft);
-}
-.with > .place {
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.with > .place:hover {
-  color: var(--text);
-}
-.with > .units {
-  pointer-events: none;
-}
-.hint {
-  margin-top: 8px;
-}
 .field input[aria-invalid] {
   border-color: var(--floor);
 }
 .on-light .field input[aria-invalid] {
   border-color: var(--rust);
 }
-.problem {
-  margin-top: 8px;
-  font-size: 15px;
-  line-height: 1.4;
-  color: var(--floor);
-}
-.problem:empty {
-  margin: 0;
-}
-.pair-fields .problem:empty,
-.brackets .problem:empty {
-  display: none;
-}
-.brackets .problem {
-  flex-basis: 100%;
-  margin: 0;
-}
-.unset {
-  margin-bottom: 24px;
-  padding-left: 14px;
-  border-left: 3px solid var(--floor);
-}
-.unset .btn {
-  margin-top: 10px;
-}
-.ticket .btn {
-  width: 100%;
-  min-height: 46px;
-  margin-top: 10px;
-}
-/* The form passes under its button, which stays in reach. */
-.send {
-  position: sticky;
-  z-index: 2;
-  bottom: 0;
-  margin-top: 4px;
-  padding-bottom: 10px;
-  background: var(--night);
-}
-.send .btn {
-  margin-top: 6px;
-}
-.send .btn + * {
-  margin-top: 6px;
-}
-.unsaved {
-  align-self: start;
-  color: var(--sulphur);
-}
-.btn.buy {
-  background: var(--up);
-}
-.btn.buy:hover:not([aria-disabled]) {
-  background: #74d0b2;
-}
-.btn.sell {
-  background: var(--down);
-}
-.btn.sell:hover:not([aria-disabled]) {
-  background: #f58a76;
-}
-.quick {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-}
-.quick p {
-  grid-column: 1 / -1;
-  margin-top: -2px;
-  font-size: 13px;
-  line-height: 1.35;
-}
-.quick button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.quick button {
-  min-height: 34px;
-  border: 0;
-  background: none;
-  color: var(--soft);
-  font-size: 15px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.quick button:hover {
-  color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.pair-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-.estimate {
-  margin-top: 10px;
-  font-size: 14px;
-  line-height: 1.4;
-}
-.estimate dd {
-  text-align: right;
-}
-.estimate dd span {
-  font-weight: 400;
-  color: var(--soft);
-}
-.estimate div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 2px 0;
-}
-.estimate dt {
-  color: var(--soft);
-}
-.estimate dd {
-  font-weight: 600;
-}
-.access {
-  padding: 6px 0 20px;
-  border-top: 1px solid var(--line);
-}
-.access .link + .small,
-.access .link + .link,
-.access .link + .agent-form {
-  margin-top: 16px;
-}
-.access > .link {
-  display: block;
-}
-.agent-form .field {
-  margin-top: 16px;
-}
-.agent-form .btn {
-  width: 100%;
-  margin-top: 18px;
-}
-.agent-form h3 + p {
-  margin-top: 8px;
-}
-.secret {
-  margin-top: 12px;
-  padding-left: 14px;
-  border-left: 3px solid var(--line);
-}
-.secret code {
-  display: block;
-  margin-top: 8px;
-  font-size: 15px;
-}
-.books {
-  container: books / inline-size;
-  grid-area: books;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-top: 1px solid var(--line);
-}
-.books-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-}
-.books-acts {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  font-size: 14px;
-}
-.alerts {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  color: var(--soft);
-  cursor: pointer;
-}
-.alerts input {
-  accent-color: var(--sulphur);
-}
-.close-all {
-  min-height: 36px;
-  font-size: 14px;
-}
-.book-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-}
-/* The table scrolls with its panel, under a head that stays. */
-.book-body .scroll {
-  overflow: visible;
-}
-.book-body thead th {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  background: var(--night);
-}
-.books .seg span {
-  font-size: 17px;
-  line-height: 36px;
-}
+/* The verify page's table of fills. */
 .book {
   font-size: 15px;
 }
@@ -1388,12 +776,6 @@ body:has(.desk-head) {
   font-size: 13px;
 }
 /* What can be done with a row stays in reach when the table is wider than its panel. */
-.list.book td.acts {
-  position: sticky;
-  right: 0;
-  background: var(--night);
-  white-space: nowrap;
-}
 .list.book td > span,
 .list.book tbody th > span {
   display: block;
@@ -1409,29 +791,9 @@ body:has(.desk-head) {
   opacity: 1;
   text-decoration: none;
 }
-.to-chart {
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-weight: 700;
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: var(--line);
-  text-underline-offset: 5px;
-}
-.to-chart:hover {
-  text-decoration-color: currentColor;
-}
 .book th,
 .book td {
   white-space: nowrap;
-}
-.book .acts {
-  text-align: right;
-}
-.book .acts .link {
-  margin-left: 18px;
 }
 .book tr.edit {
   border-top: 0;
@@ -1445,100 +807,6 @@ body:has(.desk-head) {
   font-weight: 400;
   white-space: normal;
 }
-.brackets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 12px 16px;
-  font-stretch: 100%;
-  font-weight: 400;
-}
-.brackets .field {
-  width: 200px;
-}
-.brackets .with > .place {
-  height: 46px;
-}
-.nothing {
-  padding: 8px 0 4px;
-}
-/* The totals of the trades take one line, and leave the rest to the trades. */
-.totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 24px;
-  padding: 6px 0 8px;
-  font-size: 14px;
-  line-height: 1.4;
-}
-.totals .figure,
-.totals dd {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.totals dt,
-.totals span {
-  font-size: inherit;
-  font-weight: 400;
-}
-.totals b {
-  font: inherit;
-  font-weight: 600;
-  letter-spacing: 0;
-}
-.equity {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 130px;
-  margin: 0;
-  padding: 10px 0 8px;
-}
-.equity .plot {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  margin: 4px 104px 8px 0;
-}
-.equity svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.equity path {
-  fill: none;
-  stroke: var(--text);
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
-}
-.equity path.balance {
-  stroke: var(--soft);
-  stroke-width: 1;
-}
-.equity path.base {
-  stroke: var(--line);
-  stroke-width: 1;
-}
-.equity path.floor {
-  stroke: var(--floor);
-  stroke-width: 1;
-}
-.equity path.goal {
-  stroke: var(--sulphur);
-  stroke-width: 1;
-}
-.mark-y {
-  position: absolute;
-  left: calc(100% + 10px);
-  transform: translateY(-50%);
-  font-size: 13px;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--soft);
-}
 .key {
   margin-right: 10px;
 }
@@ -1549,13 +817,6 @@ body:has(.desk-head) {
   margin-right: 6px;
   border-top: 2px solid var(--text);
   vertical-align: 4px;
-}
-.balance-key::before {
-  border-top: 1px solid var(--soft);
-}
-.fine {
-  margin-top: 36px;
-  max-width: 90ch;
 }
 
 @media (max-width: 1099px) {
@@ -1572,109 +833,8 @@ body:has(.desk-head) {
     grid-column: 2;
   }
 }
-@media (max-width: 1279px) {
-  .desk-head .wrap {
-    gap: 8px 28px;
-  }
-  .strip {
-    gap: 0 16px;
-  }
-  .terminal {
-    grid-template-columns: minmax(0, 1fr) 300px;
-  }
-}
-@media (min-width: 1000px) {
-  .unsaved.shown-below {
-    display: none;
-  }
-}
-@media (min-width: 1000px) and (max-width: 1279px) {
-  .terminal:not(.alone) .range {
-    display: none;
-  }
-}
 /* One part at a time, chosen under the figures, which stay in view. */
 @media (max-width: 999px) {
-  .desk-page {
-    height: auto;
-    min-height: 100svh;
-  }
-  .desk-head .wrap {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .desk-head .title {
-    display: flex;
-    align-items: baseline;
-    gap: 0 14px;
-    height: 34px;
-  }
-  .head.desk-head {
-    position: sticky;
-    /* Over the chart's labels, under the menu. */
-    z-index: 4;
-    /* The bar with the links and the title scroll away. */
-    top: calc(-1 * (var(--nav) + 44px));
-    padding-bottom: 0;
-  }
-  .views {
-    display: block;
-  }
-  .views .seg {
-    gap: 0;
-  }
-  .views label {
-    flex: 1;
-    text-align: center;
-  }
-  .desk > .wrap,
-  .desk-page > .desk {
-    min-height: auto;
-  }
-  .terminal,
-  .terminal.alone {
-    display: flex;
-    flex-direction: column;
-  }
-  .terminal > .side {
-    overflow: visible;
-    padding: 8px 0 24px;
-    border-left: 0;
-  }
-  .terminal:not(.alone) > .quote,
-  .terminal:not(.alone) > .market,
-  .terminal:not(.alone) > .books {
-    padding-right: 0;
-  }
-  .chart-frame {
-    flex: none;
-    height: clamp(300px, calc(100svh - 400px), 760px);
-  }
-  .books {
-    border-top: 0;
-    padding-bottom: 20px;
-  }
-  .book-body {
-    overflow: auto hidden;
-  }
-  .equity {
-    height: 300px;
-  }
-  .quick button,
-  .quote .seg span {
-    min-height: 44px;
-  }
-  [data-view="trade"] .last span {
-    display: none;
-  }
-  [data-view="trade"] .quote {
-    flex-wrap: nowrap;
-    justify-content: space-between;
-  }
-  [data-view="chart"] :is(.side, .books),
-  [data-view="trade"] :is(.market, .books, .range),
-  [data-view="positions"] :is(.market, .side, .quote) {
-    display: none;
-  }
   .toasts {
     right: var(--gutter);
   }
@@ -1682,82 +842,8 @@ body:has(.desk-head) {
   .toast.tucked {
     display: none;
   }
-  .views .spin {
-    width: 13px;
-    height: 13px;
-    margin-left: 4px;
-  }
 }
-/* Too low a window to give a part of it away for good. */
-@media (max-width: 999px) and (max-height: 599px) {
-  .head.desk-head {
-    position: static;
-  }
-}
-/* A panel too narrow for the table: each position in three rows, its figures side by side. */
-@container books (max-width: 939px) {
-  .alerts span span {
-    display: none;
-  }
-  .cards thead {
-    display: none;
-  }
-  .cards,
-  .cards tbody {
-    display: block;
-  }
-  .cards tr {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-auto-flow: row dense;
-    gap: 0 28px;
-    padding: 6px 0;
-  }
-  .list.cards :is(th, td) {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: baseline;
-    gap: 0 8px;
-    padding: 2px 0;
-    text-align: right;
-  }
-  .list.cards :is(th, .acts) {
-    grid-row: 1;
-    justify-content: flex-start;
-    text-align: left;
-  }
-  .list.cards th > span,
-  .list.cards td[data-l] > span {
-    display: inline;
-  }
-  .list.cards .acts {
-    grid-column: 3;
-    position: static;
-    justify-content: flex-end;
-    gap: 0 18px;
-  }
-  .list.cards .acts .link {
-    min-height: 28px;
-    margin: 0;
-  }
-  .list.cards .edit td {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-    text-align: left;
-  }
-  .list.cards td[data-l="Profit"] {
-    grid-row: 1;
-    grid-column: 2;
-  }
-  .list.cards td[data-l]::before {
-    content: attr(data-l);
-    margin-right: auto;
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--soft);
-  }
-}
+/* A phone: figures in pairs. */
 @media (max-width: 699px) {
   .figures {
     grid-template-columns: 1fr 1fr;
@@ -1766,98 +852,10 @@ body:has(.desk-head) {
   .figures b {
     font-size: 28px;
   }
-  body:has(.desk-head) {
-    --gutter: 16px;
-  }
-  .strip {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px 14px;
-  }
-  .cell b {
-    font-size: 20px;
-  }
-  .cell dt {
-    font-size: 12px;
-  }
-  /* What the notes say is on the rules page; the chart matters more here. */
-  .cell dd > span {
-    display: none;
-  }
-  .head.desk-head h1 {
-    font-size: 24px;
-  }
-  /* Read out, but not shown: the line has room for the plan's name only. The contracts follow on scrolling. */
-  .desk-head h1 span {
-    position: absolute;
-    clip-path: inset(50%);
-  }
-  .desk-head .title a[href^="#"] {
-    display: none;
-  }
-  .books-acts {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0 14px;
-  }
-  .books-head {
-    flex-direction: column;
-    gap: 0;
-  }
-  /* A position on a phone: its figures in pairs, then what can be done. */
-  .cards tr {
-    grid-template-columns: 1fr 1fr;
-    gap: 0 20px;
-    padding: 8px 0;
-  }
-  .list.cards :is(th, td) {
-    padding: 4px 0;
-  }
-  .list.cards :is(th, .acts, td[data-l="Profit"]) {
-    grid-row: auto;
-    grid-column: 1 / -1;
-  }
-  .list.cards .acts {
-    justify-content: flex-start;
-  }
-  .list.cards .acts {
-    gap: 0 28px;
-  }
-  .list.cards .acts .link {
-    min-height: 44px;
-  }
-  .list.cards td[data-l]:not([data-l="Profit"]) > span {
-    flex-basis: 100%;
-  }
+  /* A challenge on a phone: its figures in pairs, then what can be done. */
   .challenges .figures {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     justify-content: initial;
-  }
-  .range {
-    margin-left: 0;
-  }
-  .tools {
-    gap: 0 6px;
-  }
-  .tools fieldset {
-    padding-right: 6px;
-  }
-  .picks {
-    gap: 0;
-  }
-  .picks span {
-    min-width: 34px;
-    padding: 0 6px;
-  }
-  .tools .next {
-    flex-basis: 100%;
-    margin: 0;
-    padding: 4px 0 8px;
-  }
-  .quote .seg {
-    gap: 18px;
-  }
-  .equity .plot {
-    margin-right: 84px;
   }
 }
 /* ---------- pages of text ---------- */
@@ -2045,5 +1043,37 @@ details p + p {
   }
   .attempts th[scope="row"] {
     min-width: 260px;
+  }
+}
+
+/* Tables that fit a phone: few columns and many rows, or one thing under the other. */
+@media (max-width: 599px) {
+  .turned {
+    font-size: 15px;
+  }
+  .turned th,
+  .turned td {
+    padding-right: 10px;
+  }
+  .attempts thead {
+    display: none;
+  }
+  .attempts,
+  .attempts tbody,
+  .attempts tr,
+  .attempts th,
+  .attempts td {
+    display: block;
+    width: auto;
+  }
+  .attempts tbody tr {
+    padding: 16px 0;
+  }
+  .attempts tbody :is(th, td) {
+    padding: 0 0 6px;
+  }
+  .attempts th[scope="row"] {
+    width: auto;
+    min-width: 0;
   }
 }

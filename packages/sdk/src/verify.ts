@@ -7,15 +7,19 @@ import { contract, nativeToScVal, rpc } from "@stellar/stellar-sdk";
 import * as demoGen from "@orbitprop/contracts/demo-oracle";
 import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
 import * as programGen from "@orbitprop/contracts/prop-challenge";
-import { CancelReason, Side, type AccountInfo, type AccountState, type OrderReq } from "@orbitprop/contracts/venue";
+import { CancelReason, Side, Status, type AccountInfo, type AccountState, type OrderReq } from "@orbitprop/contracts/venue";
 import { checkStored, readBook, type Dropped } from "./book.js";
 import { EventReader, isLastPage, ledgerOf, type OrbitEvent } from "./events.js";
+import { checkKept, eventsOf, type KeptTx } from "./kept.js";
 import { challengePrograms, clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
 import { assetContract, paymentAsset } from "./payment.js";
 import { positionPnl } from "./pnl.js";
 import { LedgerReader } from "./ledger.js";
+import { lastMark, markAt, rangeReader, type LastMark, type Marks, type MarksReader } from "./marks.js";
+import { PriceReader } from "./prices.js";
 import { afterFill, checkEnding, checkMargin, expiryTick, replayLimits, type Ending, type Figures } from "./replay.js";
 import { readPlain } from "./tx.js";
+import { formatUnits } from "./units.js";
 import { Venue } from "./venue.js";
 
 type Asset = demoGen.Asset;
@@ -38,16 +42,6 @@ export interface Fill {
 export interface PlacedOrder {
   req: OrderReq;
   activeFrom: bigint;
-}
-
-/**
- * Oracle prices of one market: `marks[i]` is the price at tick
- * `from + i * resolution` (undefined: none, or not usable by the engine).
- */
-export interface Marks {
-  from: bigint;
-  resolution: bigint;
-  marks: Array<bigint | undefined>;
 }
 
 /** The price that reached a stop entry or stop loss, and its tick: the order fills at the next price. */
@@ -90,17 +84,8 @@ export function fillFee(notional: bigint, feePpm: number): bigint {
   return (n + 999_999n) / 1_000_000n;
 }
 
-/** Largest oracle price the engine uses; larger ones count as missing. */
-export const MAX_PRICE = 10n ** 21n;
-
 /** After this many seconds without a price a position can be closed at the last one. */
 export const STALE_SECS = 86_400n;
-
-/** What a position is valued at: the last price its market had, and the tick it is from. */
-export interface LastMark {
-  price: bigint;
-  at: bigint;
-}
 
 /** An order that opens a position. */
 export const isEntry = (req: OrderReq): req is Extract<OrderReq, { tag: "Open" | "Limit" | "Stop" }> => req.tag === "Open" || req.tag === "Limit" || req.tag === "Stop";
@@ -134,23 +119,6 @@ export function engineStep(req: OrderReq | "end", side: Side, t: bigint, last: L
   const buys = (side === Side.Long) === isEntry(req);
   if (stop != null && (buys ? price >= stop : price <= stop)) return { does: "reach", price };
   if (limit != null && (buys ? price <= limit : price >= limit)) return { does: "fill", price: limit };
-  return undefined;
-}
-
-export const markAt = (m: Marks, t: bigint): bigint | undefined => {
-  if (t < m.from || (t - m.from) % m.resolution !== 0n) return undefined;
-  return m.marks[Number((t - m.from) / m.resolution)];
-};
-
-/** The last price at or before tick `t`; undefined if `t` was not read, or no price up to it was. */
-export function lastMark(m: Marks, t: bigint): LastMark | undefined {
-  if (t < m.from || (t - m.from) % m.resolution !== 0n) return undefined;
-  const at = Number((t - m.from) / m.resolution);
-  if (at >= m.marks.length) return undefined;
-  for (let i = at; i >= 0; i--) {
-    const price = m.marks[i];
-    if (price !== undefined) return { price, at: m.from + BigInt(i) * m.resolution };
-  }
   return undefined;
 }
 
@@ -334,12 +302,19 @@ export interface AccountAudit {
   balance: bigint;
   /** How the account ended, if it has. */
   ending?: Ending;
+  /**
+   * A later price has ended the account, and no transaction has written that yet: all else here is of the account as
+   * it is stored. Recording a challenge's result does not write it to the venue. Set by {@link verifyAccount}.
+   */
+  unwritten?: Status;
   /** Every tick since the opening was judged by the loss limits, with the same result as on chain. */
   limitsReplayed: boolean;
   /** Rules broken. Empty means no fill broke a rule that could be checked. */
   problems: string[];
   /** Checks that could not be made (missing events or prices). */
   unverified: string[];
+  /** Transactions older than the RPC keeps that were read from our copy, and how many of them the ledger has the same hash of. */
+  kept?: { transactions: number; matched: number };
 }
 
 export function fillOf(e: OrbitEvent): Fill | undefined {
@@ -370,13 +345,17 @@ export function reachedOf(e: OrbitEvent): (Reached & { order: number }) | undefi
  * Every venue event of `account` the RPC still holds, oldest first, using a
  * topic filter (the account is each venue event's second topic). Returns
  * the cursor to continue from, and the ledger up to which none is missing.
+ *
+ * Those the RPC has forgotten come from what was kept (`deployment.kept`), if
+ * that reaches up to where the RPC begins: `kept` are their transactions,
+ * which {@link checkKept} holds against the ledger.
  */
 export async function accountEvents(
   network: Network,
   deployment: Deployment,
   account: bigint,
   after?: string,
-): Promise<{ events: OrbitEvent[]; cursor?: string; ledger: number; oldestLedger: number }> {
+): Promise<{ events: OrbitEvent[]; cursor?: string; ledger: number; oldestLedger: number; kept: KeptTx[] }> {
   const reader = new EventReader(network, deployment);
   const filters: rpc.Api.EventFilter[] = [
     {
@@ -385,8 +364,10 @@ export async function accountEvents(
       topics: [["*", nativeToScVal(account, { type: "u64" }).toXDR("base64")]],
     },
   ];
-  let start = Math.max(deployment.startLedger ?? 1, 1);
-  const events: OrbitEvent[] = [];
+  const first = Math.max(deployment.startLedger ?? 1, 1);
+  let start = first;
+  let events: OrbitEvent[] = [];
+  const mine = (e: OrbitEvent) => e.source === "venue" && e.event.data.account === account;
   let cursor = after;
   let oldestLedger = 0;
   for (let guard = 0; guard < 1_000; guard++) {
@@ -401,53 +382,25 @@ export async function accountEvents(
       continue;
     }
     oldestLedger = page.oldestLedger;
-    events.push(...page.events.filter((e) => e.source === "venue" && e.event.data.account === account));
+    events.push(...page.events.filter(mine));
     const stuck = page.raw === 0 && page.cursor === cursor;
     cursor = page.cursor;
     if (stuck || isLastPage(page)) break;
   }
-  return { events, cursor, ledger: cursor ? ledgerOf(cursor) : 0, oldestLedger };
-}
-
-/** Prices of one market over a tick range, from the account's oracle; each with the timestamp it answers for. */
-export type RangeReader = (asset: Asset, from: bigint, n: number) => Promise<Array<{ price: bigint; timestamp: bigint } | undefined>>;
-
-export function rangeReader(network: Network, deployment: Deployment, oracle: string): RangeReader | undefined {
-  const opts = { ...clientOptions(network), contractId: oracle };
-  const archives = [...reflectorAdapters(deployment), ...(deployment.contracts.reflector_adapter?.earlier ?? []).map((e) => e.id)];
-  if (archives.includes(oracle)) {
-    const c = new adapterGen.Client(opts);
-    return async (asset, from, n) =>
-      (await readPlain(c.prices_range({ asset: asset as adapterGen.Asset, from, n }))).map((p) => p ?? undefined);
-  }
-  if (oracle === deployment.contracts.demo_oracle?.id) {
-    const c = new demoGen.Client(opts);
-    return async (asset, from, n) => {
-      const r = (await c.prices_range({ asset, from, n })).result;
-      return r.isErr() ? [] : r.unwrap().map((p) => p ?? undefined);
-    };
-  }
-  return undefined;
-}
-
-/** Most ticks of each market read before the account's cursor. */
-export const MAX_SCAN_TICKS = 2_048;
-
-/** Prices `from..=to` of one asset, keeping only those the engine would use. */
-export async function readMarks(read: RangeReader, asset: Asset, from: bigint, to: bigint, res: bigint): Promise<Marks> {
-  const marks: Array<bigint | undefined> = [];
-  let t = from;
-  while (t <= to) {
-    const want = Number((to - t) / res + 1n);
-    const got = await read(asset, t, Math.min(want, 32));
-    if (got.length === 0) break;
-    for (const p of got) {
-      marks.push(p && p.timestamp === t && p.price >= 1n && p.price <= MAX_PRICE ? p.price : undefined);
-      t += res;
+  let kept: KeptTx[] = [];
+  if (!after && start > first && deployment.kept && !events.some((e) => e.event.name === "AccountOpened")) {
+    const old = await deployment.kept(account).catch(() => undefined);
+    // With ledgers between the two that nobody has, what is missing would look like a broken rule.
+    if (old && old.to + 1 >= start) {
+      kept = old.transactions.filter((t) => t.ledger < start);
+      events = [...kept.flatMap((t) => eventsOf(reader, t).filter(mine)), ...events];
     }
   }
-  return { from, resolution: res, marks };
+  return { events, cursor, ledger: cursor ? ledgerOf(cursor) : 0, oldestLedger, kept };
 }
+
+/** Most ticks of each market read before the account's cursor: 455 days of real prices, 15 of Sprint's. */
+export const MAX_SCAN_TICKS = 131_072;
 
 /** What is public about an account as of one ledger, for {@link auditAccount}. */
 export interface AccountRecord {
@@ -466,7 +419,7 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
   const { ledger, info, state } = await accountAt(network, deployment.contracts.venue.id, account);
   // The events up to that very ledger, so that both tell of the same point. The
   // node that answers may be a little behind the one that gave the state.
-  let { events, cursor, ledger: upTo } = await accountEvents(network, deployment, account);
+  let { events, cursor, ledger: upTo, kept } = await accountEvents(network, deployment, account);
   for (let i = 0; upTo < ledger; i++) {
     if (i === 15) throw new Error("The RPC does not have the account's latest events yet. Try again in a minute.");
     await new Promise((r) => setTimeout(r, 1_000));
@@ -477,7 +430,18 @@ export async function verifyAccount(network: Network, deployment: Deployment, ac
   events = events.filter((e) => e.meta.ledger <= ledger);
 
   const ours = challengePrograms(deployment).includes(info.manager);
-  return auditAccount({ account, info, stored: state, events, ours }, rangeReader(network, deployment, info.oracle));
+  const prices = new PriceReader(network, deployment);
+  const read: MarksReader = async (asset, from, to, res) => (await prices.prices(info.oracle, [asset], from, to, res))[0]!;
+  const audit = await auditAccount({ account, info, stored: state, events, ours }, rangeReader(network, deployment, info.oracle) && read);
+  if (kept.length > 0) {
+    const { matched, wrong, unread } = await checkKept(network, kept);
+    audit.kept = { transactions: kept.length, matched };
+    audit.problems.push(...wrong.map((h) => `transaction ${h}: the events kept of it are not those the ledger has a hash of`));
+    if (unread > 0) audit.unverified.push(`${unread} of the ${kept.length} transactions that the RPC no longer keeps were not held against the ledger`);
+  }
+  if (state.status !== Status.Active) return audit;
+  const { status } = await new Venue(network, deployment.contracts.venue.id).summary(account);
+  return status === Status.Active ? audit : { ...audit, unwritten: status };
 }
 
 /** An account's terms and its state as stored on chain, and the ledger they are of. */
@@ -506,7 +470,7 @@ async function accountAt(network: Network, venueId: string, account: bigint): Pr
  * `read` reads the prices; without it they are not checked. What could not be
  * judged is listed: the RPC keeps a week of events.
  */
-export async function auditAccount(record: AccountRecord, read: RangeReader | undefined): Promise<AccountAudit> {
+export async function auditAccount(record: AccountRecord, read: MarksReader | undefined): Promise<AccountAudit> {
   const { account, info, stored, events, ours } = record;
   const res = info.resolution;
   const book = readBook(events, info);
@@ -532,7 +496,7 @@ export async function auditAccount(record: AccountRecord, read: RangeReader | un
       const asset = info.markets[m]?.asset;
       if (!asset) continue;
       try {
-        marks.set(m, await readMarks(read, asset, from, stored.cursor, res));
+        marks.set(m, await read(asset, from, stored.cursor, res));
       } catch {
         unverified.push(`prices of market ${m} could not be read`);
       }
@@ -711,6 +675,8 @@ export async function verifyContracts(network: Network, deployment: Deployment):
 export interface LinkCheck {
   what: string;
   ok: boolean;
+  /** Only read: there is nothing to hold it against. */
+  read?: true;
   detail: string;
 }
 
@@ -731,21 +697,22 @@ export async function verifyLinks(network: Network, deployment: Deployment): Pro
   const program = new programGen.Client({ ...opts, contractId: c.prop_challenge.id });
   const out: LinkCheck[] = [];
   const venue = await readPlain(program.venue());
-  out.push({ what: "prop_challenge runs on the venue", ok: venue === c.venue.id, detail: venue });
+  out.push({ what: "The challenge program trades on the venue listed here", ok: venue === c.venue.id, detail: venue });
   const token = await readPlain(program.token());
-  out.push({ what: "prop_challenge pays in the token", ok: token === c.prop_challenge.token, detail: token });
+  out.push({ what: "It takes fees and pays rewards in the token listed here", ok: token === c.prop_challenge.token, detail: token });
   // A token contract's id follows from the asset's code and issuer, so this
   // needs no trust in the deployment file beyond the name it shows.
   const pay = paymentAsset(deployment);
   out.push({
-    what: `the token is ${pay.code}${pay.issuer ? ` issued by ${pay.issuer}` : ""}`,
+    what: `That token is ${pay.code}${pay.issuer ? ` of the issuer ${pay.issuer}` : ""}`,
     ok: token === assetContract(network, pay),
     detail: assetContract(network, pay),
   });
   const known = new Set([c.demo_oracle?.id, c.reflector_adapter?.id].filter(Boolean));
   for (const p of await readPlain(program.products())) {
+    const name = p.product.name.slice(0, 1).toUpperCase() + p.product.name.slice(1);
     out.push({
-      what: `product ${p.product.name} is priced by a listed oracle`,
+      what: `${name} takes its prices from a price contract listed here`,
       ok: known.has(p.product.oracle),
       detail: p.product.oracle,
     });
@@ -753,27 +720,28 @@ export async function verifyLinks(network: Network, deployment: Deployment): Pro
     if (p.product.oracle === c.demo_oracle?.id) {
       const cap = lifetimeCap(p.product);
       out.push({
-        what: `product ${p.product.name} (public demo prices) pays out less than its fee`,
+        what: `${name}’s maximum reward is below its fee, as its prices are public`,
         ok: cap < p.product.fee,
-        detail: `cap ${cap}, fee ${p.product.fee} (token units)`,
+        detail: `at most ${formatUnits(cap)}, fee ${formatUnits(p.product.fee)}`,
       });
     }
   }
   if (c.reflector_adapter) {
     const a = new adapterGen.Client({ ...opts, contractId: c.reflector_adapter.id });
     const source = await readPlain(a.source());
-    out.push({ what: "reflector_adapter archives the listed Reflector feed", ok: source === c.reflector_adapter.source, detail: source });
+    out.push({ what: "The price adapter archives the Reflector feed listed here", ok: source === c.reflector_adapter.source, detail: source });
     const head = await readPlain(a.last_timestamp());
-    out.push({ what: "reflector_adapter archive head", ok: true, detail: new Date(Number(head) * 1000).toISOString() });
+    out.push({ what: "The newest price in its archive", ok: true, read: true, detail: new Date(Number(head) * 1000).toISOString() });
   }
   if (c.demo_oracle) {
     const d = new demoGen.Client({ ...opts, contractId: c.demo_oracle.id });
     const admin = await readPlain(d.admin());
-    out.push({ what: "demo_oracle is sealed (no admin left)", ok: admin == null, detail: admin ?? "sealed" });
+    out.push({ what: "The demo prices are sealed: no admin is left", ok: admin == null, detail: admin ?? "sealed" });
     const hash = await readPlain(d.series_hash());
     out.push({
-      what: "demo_oracle series hash",
+      what: "The hash of the demo prices",
       ok: true,
+      read: true,
       detail: [...hash].map((b) => b.toString(16).padStart(2, "0")).join(""),
     });
   }

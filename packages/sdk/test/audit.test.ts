@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Error as VenueError } from "@orbitprop/contracts/venue";
-import { CancelReason, Side, Status, auditAccount, type AccountRecord, type IntentReq, type OrbitEvent, type OrderReq, type RangeReader } from "../src/index.js";
+import { CancelReason, Side, Status, auditAccount, usable, type AccountRecord, type IntentReq, type MarksReader, type OrbitEvent, type OrderReq } from "../src/index.js";
 
 // Accounts as the Rust engine ran them (crates/orbit-core/examples/accounts.rs):
 // the check must find nothing wrong with them, and must find what is changed.
@@ -94,13 +94,13 @@ function recordOf(r: Run): AccountRecord {
   };
 }
 
-const reader = (r: Run): RangeReader => async (asset, from, n) => {
+const reader = (r: Run): MarksReader => async (asset, from, to, resolution) => {
   const series = r.prices[Number(asset.values[0])]!;
-  return Array.from({ length: n }, (_, i) => {
-    const timestamp = from + BigInt(i * r.resolution);
-    const price = series[(Number(timestamp) - r.first) / r.resolution];
-    return price === null || price === undefined ? undefined : { price: BigInt(price), timestamp };
+  const marks = Array.from({ length: Number((to - from) / resolution) + 1 }, (_, i) => {
+    const price = series[(Number(from) - r.first) / r.resolution + i];
+    return price === null || price === undefined ? undefined : usable(BigInt(price));
   });
+  return { from, resolution, marks };
 };
 
 const audit = (r: Run, shown: Run = r) => auditAccount(recordOf(shown), reader(r));
@@ -163,11 +163,22 @@ async function eachEvent(change: (e: OrbitEvent, events: OrbitEvent[], i: number
   assert.ok(n > 1_000, `only ${n}`);
 }
 
+/** An order ended as it would have without its cancel: before that counted, or by later brackets that acted as early. */
+function idleCancel(events: readonly OrbitEvent[], order: number, from: bigint): boolean {
+  if (!events.some(({ event: e }) => e.name === "OrderCancelled" && e.data.order === order && e.data.reason === CancelReason.User)) return true;
+  const req = (id: number | undefined) => events.find(({ event: e }) => e.name === "OrderPlaced" && e.data.order === id)?.event as Named<"OrderPlaced"> | undefined;
+  const mine = req(order)?.data.req;
+  if (mine?.tag !== "Brackets") return false;
+  return events.some(({ event: e }) => {
+    if (e.name !== "OrderPlaced" || e.data.order! <= order || e.data.active_from! > from) return false;
+    return e.data.req?.tag === "Brackets" && e.data.req.values[0].position === mine.values[0].position;
+  });
+}
+
 test("an event that is left out is noticed, whichever it is", () =>
   eachEvent(({ event }, events, i) => {
     if (i === 0) return [];
-    // A cancel that came too late to change anything.
-    if (event.name === "CancelAccepted" && !events.some((x) => x.event.name === "OrderCancelled" && x.event.data.order === event.data.order && x.event.data.reason === CancelReason.User)) return [];
+    if (event.name === "CancelAccepted" && idleCancel(events, event.data.order!, event.data.cancel_from!)) return [];
     // Without it, a request that waited but was taken before the next tick looks like one made just then, which is as good.
     if (event.name === "IntentQueued") {
       const { active_from: from = 0n } = event.data;
@@ -178,11 +189,14 @@ test("an event that is left out is noticed, whichever it is", () =>
   }));
 
 test("whatever the venue writes, it is noticed if it is off by one", () =>
-  eachEvent((e) => {
+  eachEvent((e, events) => {
     const data = e.event.data as Record<string, unknown>;
+    // A cancel without consequence may as well have been for another order without one.
+    const same = (order: number) => e.event.name === "CancelAccepted" && idleCancel(events, order, e.event.data.cancel_from!);
+    const either = e.event.name === "CancelAccepted" && same(e.event.data.order!) && same(e.event.data.order! + 1);
     // What was asked for is the trader's own; only whoever signed it knows better.
     return Object.entries(data)
-      .filter(([k, v]) => k !== "account" && k !== "req" && v !== undefined)
+      .filter(([k, v]) => k !== "account" && k !== "req" && v !== undefined && !(k === "order" && either))
       .map(([k, v]) => () => (data[k] = typeof v === "bigint" ? v + 1n : typeof v === "boolean" ? !v : (v as number) + 1));
   }));
 
@@ -313,7 +327,7 @@ test("an entry without the margin for it, or cancelled though it had that, is no
 });
 
 test("an order that outlives its cancel, newer brackets or its position is noticed", async () => {
-  for (const [reason, re] of [[CancelReason.User, /stood on although (its trader|later brackets) had ended it/], [CancelReason.PositionGone, /had to go with its position at tick \d+, but did not/]] as const) {
+  for (const [reason, re] of [[CancelReason.User, /stood on although (its trader|later brackets) had ended it/], [CancelReason.PositionGone, /had to go with its position at tick \d+, but did not|stood on although its position was gone at tick/]] as const) {
     await noticedIn((s) => {
       const gone = all(s, "OrderCancelled").find(({ i, data, at }) => data.reason === reason && data.tick <= at && s.events[i + 1]);
       if (!gone) return false;

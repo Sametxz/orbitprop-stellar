@@ -10,7 +10,9 @@
     "lint": "tsc -p tsconfig.json --noEmit",
     "test": "node --test \"test/*.test.ts\"",
     "e2e": "node test/e2e/journey.ts",
-    "e2e:testnet": "node test/e2e/journey.ts testnet"
+    "e2e:testnet": "node test/e2e/journey.ts testnet",
+    "e2e:wallets": "node test/e2e/wallet-journey.ts",
+    "e2e:wallets:testnet": "node test/e2e/wallet-journey.ts testnet"
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "2.8.0",
