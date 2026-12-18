@@ -6,9 +6,10 @@ import { clock, day } from "./format.ts";
 import type { Next } from "./next.ts";
 import { along, span, type Standing } from "./standing.ts";
 
-/** What the reward cell says. "Ready to claim" only when a claim can be sent now. */
+/** What the reward cell says. "Ready to claim" only when a claim can be sent now; what was paid when nothing is owed. */
 export function rewardOf(next: Next | undefined): { label: string; amount: bigint; ready: boolean } | undefined {
   if (next?.kind !== "funded") return undefined;
+  if (next.owed === 0n && next.paid > 0n) return { label: "Paid so far", amount: next.paid, ready: false };
   return next.ready ? { label: "Ready to claim", amount: next.owed, ready: true } : { label: "Earned so far", amount: next.owed, ready: false };
 }
 

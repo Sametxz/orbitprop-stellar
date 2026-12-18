@@ -112,15 +112,17 @@ export function Step({ next, compact }: { next: Next; compact?: boolean }) {
       </div>
     );
   }
-  // Funded, with something owed. An amount is "ready" only when the claim can be sent now.
-  const who = a.mine ? "Your reward" : "The trader’s reward";
+  // Funded, with payouts open. An amount is "ready" only when the claim can be sent now. With nothing owed, what
+  // was paid is the headline: a zero would look like a challenge that never paid.
+  const paid = next.owed === 0n && next.paid > 0n;
+  const who = paid ? (a.mine ? "Paid to you" : "Paid to the trader") : a.mine ? "Your reward" : "The trader’s reward";
   return (
     <div className={compact ? "tb-note tb-reward compact" : "tb-note tb-reward"}>
       {next.expired && <p className="floor">{next.expired}</p>}
       <p className="tb-two">
         <b>{who}</b>
         <span className="tb-big">
-          {tokens(next.owed)} <span className="dim">{asset}</span>
+          {tokens(paid ? next.paid : next.owed)} <span className="dim">{asset}</span>
         </span>
       </p>
       <p className="soft tb-more">

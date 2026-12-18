@@ -10,9 +10,10 @@ export type Next =
   | { kind: "ended"; text: string; record: boolean }
   /**
    * Funded. `text` says what a claim waits for, or how it is worked out. While payouts are closed, `opens` is the
-   * balance at which they open (nothing is owed before), and `also` what a claim waits for besides.
+   * balance at which they open (nothing is owed before), and `also` what a claim waits for besides. `paid` is what
+   * the challenge has paid so far.
    */
-  | { kind: "funded"; owed: bigint; ready: boolean; text?: string; expired?: string; opens?: bigint; also?: string }
+  | { kind: "funded"; owed: bigint; paid: bigint; ready: boolean; text?: string; expired?: string; opens?: bigint; also?: string }
   /** The stage is passed, and its owner can go on. */
   | { kind: "passed"; title: string; go: string }
   /** The target is reached, and something still has to happen first. */
@@ -64,7 +65,7 @@ export function nextOf({ product, challenge: c, evaluation, view, s, history, mi
               ? `${who} can claim once ${list(waits)}.`
               : "The account is catching up with the latest prices.";
     const expired = view.state.status === Status.Expired ? `${unused(product)}, so the account ended. ${mine ? "Your" : "The trader’s"} last reward can still be claimed.` : undefined;
-    return { kind: "funded", owed, ready, text, expired, ...(opens === undefined ? {} : { opens, also }) };
+    return { kind: "funded", owed, paid: c.paid, ready, text, expired, ...(opens === undefined ? {} : { opens, also }) };
   }
   if (!mine) return undefined;
   if (actions.includes("progress")) {

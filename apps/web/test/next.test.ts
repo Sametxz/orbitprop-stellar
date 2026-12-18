@@ -48,7 +48,7 @@ test("a funded account says what its first reward waits for", () => {
   assert.match(text(told(Stage.Funded, { balance: 11_000, floor: 10_000 })) as string, /^You earn 80% of simulated profit above a balance of 10,200, up to the 800 test USDC/);
   assert.match(text(told(Stage.Funded, { balance: 11_000, floor: 10_000, mine: false })) as string, /^The trader earns/);
   const ready = told(Stage.Funded, { balance: 11_000, floor: 10_000, actions: ["claim"], owed: k(640) });
-  assert.deepEqual(ready, { kind: "funded", owed: k(640), ready: true, text: undefined, expired: undefined });
+  assert.deepEqual(ready, { kind: "funded", owed: k(640), paid: 0n, ready: true, text: undefined, expired: undefined });
   assert.match(text(told(Stage.Funded, { balance: 11_000, floor: 10_000, challenge: { reserved: 0n } })) as string, /received the most/);
   const unused = told(Stage.Funded, { balance: 11_000, floor: 10_000, status: Status.Expired, actions: ["claim"], owed: k(640) });
   assert.match((unused as { expired: string }).expired, /^No order was placed or cancelled for 30 days.*Your last reward can still be claimed/);
@@ -57,7 +57,7 @@ test("a funded account says what its first reward waits for", () => {
 test("nothing is owed while the max-loss floor stands below the start, whatever a claim would pay later", () => {
   // The contract's "claimable" counts the profit above the buffer; its claim pays it only once the floor has locked.
   const early = told(Stage.Funded, { balance: 10_460, floor: 9_460, owed: k(208) });
-  assert.deepEqual(early, { kind: "funded", owed: 0n, ready: false, text: "Nothing is owed until payouts open at a balance of 11,000.", expired: undefined, opens: k(11_000), also: undefined });
+  assert.deepEqual(early, { kind: "funded", owed: 0n, paid: 0n, ready: false, text: "Nothing is owed until payouts open at a balance of 11,000.", expired: undefined, opens: k(11_000), also: undefined });
   const busy = told(Stage.Funded, { balance: 10_460, floor: 9_460, open: true }) as { opens: bigint; also: string };
   assert.equal(busy.opens, k(11_000));
   assert.equal(busy.also, "A claim also waits until every position and order is closed.");

@@ -15,8 +15,13 @@ const T = 1_766_000_000n; // 17 Dec 2025, 19:33:20 UTC
 test("an amount is called ready to claim only when the claim can be sent now", () => {
   assert.equal(rewardOf(undefined), undefined);
   assert.equal(rewardOf({ kind: "passed", title: "", go: "" }), undefined);
-  assert.deepEqual(rewardOf({ kind: "funded", owed: k(2), ready: false, text: "You can claim once it is 24 Dec 2025, 19:33 UTC." }), { label: "Earned so far", amount: k(2), ready: false });
-  assert.deepEqual(rewardOf({ kind: "funded", owed: k(640), ready: true }), { label: "Ready to claim", amount: k(640), ready: true });
+  assert.deepEqual(rewardOf({ kind: "funded", owed: k(2), paid: k(8), ready: false, text: "You can claim once it is 24 Dec 2025, 19:33 UTC." }), { label: "Earned so far", amount: k(2), ready: false });
+  assert.deepEqual(rewardOf({ kind: "funded", owed: k(640), paid: 0n, ready: true }), { label: "Ready to claim", amount: k(640), ready: true });
+});
+
+test("a challenge that has paid all it owes shows what it paid, not a zero", () => {
+  assert.deepEqual(rewardOf({ kind: "funded", owed: 0n, paid: k(8), ready: false }), { label: "Paid so far", amount: k(8), ready: false });
+  assert.deepEqual(rewardOf({ kind: "funded", owed: 0n, paid: 0n, ready: false }), { label: "Earned so far", amount: 0n, ready: false });
 });
 
 test("the ruler puts the floors, the equity and the target in their order", () => {

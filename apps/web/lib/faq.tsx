@@ -108,6 +108,10 @@ export function questions(links: { venue?: string; prices?: string; code: string
       a: "Because all of it is set aside when you buy. A firm that promises more than it holds can fail to pay; here the cap is what the contract already has for you.",
     },
     {
+      q: "Could somebody get paid by luck?",
+      a: "Yes, and on today’s plans it would even pay on average. We modelled traders with no skill, on prices that move at random: trading patiently without leverage, about 16 in 100 reach the whole reward, so a 10K challenge with a fee of 99 pays back about 126. Your own reward is safe either way, because it is set aside when you buy; the loss would be the seller’s. That is fine for test money. With real money, fees would have to be higher or rewards lower until luck no longer pays. The script is scripts/odds.mjs in our repository.",
+    },
+    {
       q: "Can I get my fee back?",
       a: "No. The fee pays for the evaluation, whatever its result. It is test money with no value.",
     },

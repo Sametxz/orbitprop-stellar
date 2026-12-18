@@ -92,6 +92,11 @@ export default async function PlansPage() {
             </tbody>
           </table>
         )}
+        {sizes.length > 0 && xlm.size > 0 && (
+          <p className="soft after">
+            XLM amounts are what the fee costs now on the test network’s own exchange. Its rate is not the market’s.
+          </p>
+        )}
         {sprint && (
           <div className="aside-plan">
             <h2 className="t3">Sprint, a demo</h2>

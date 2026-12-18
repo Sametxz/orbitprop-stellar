@@ -439,7 +439,7 @@ async function journey() {
         timeout: 400_000,
       });
       await claim.click();
-      await page.getByText("paid so far").waitFor();
+      await page.getByText("Paid so far", { exact: true }).first().waitFor();
       while ((await program.challenge(id)).paid === 0n) await sleep(1_000);
       assert.equal((await program.challenge(id)).paid, 8n * 10_000_000n, "the maximum reward is paid");
       const { prop_challenge, venue: other } = deployment.contracts;

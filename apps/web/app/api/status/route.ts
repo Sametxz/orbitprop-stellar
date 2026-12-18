@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * What /status shows, for programs: the site's own pages, the terminal, and
- * .github/workflows/watch.yml. With `?strict`, "bad" is an HTTP 503 too, for
+ * whoever watches from outside. With `?strict`, "bad" is an HTTP 503 too, for
  * whoever looks at nothing else.
  */
 export async function GET(request: Request) {

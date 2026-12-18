@@ -39,6 +39,15 @@ export default function RiskPage() {
             the whole daily limit on the 10K to 100K plans.
           </p>
         </Part>
+        <Part title="The law">
+          <p>
+            This is a demo with test money, open to look at from anywhere. Regulators in{" "}
+            <a href="https://www.fsma.be/en/warnings/fsma-warns-consumers-against-shadow-investment-game">Belgium</a> and{" "}
+            <a href="https://www.consob.it/web/consob-and-its-activities/w/press-release-of-28-july-2024">Italy</a> have warned about paid trading
+            challenges, and countries treat them differently. A version with real money would first need legal advice in each country it serves, and age
+            and country checks. There is none today.
+          </p>
+        </Part>
         <Part title="The technology">
           <ul>
             <li>The contracts have not been audited by an outside firm, and a bug could lose a reserve or an account.</li>

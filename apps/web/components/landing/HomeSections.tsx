@@ -60,7 +60,7 @@ const ROWS: [question: string, propr: string, hypernova: string, ours: string][]
     "Who can hold back a payout?",
     "The firm. Its terms call payouts discretionary, and it makes none before an identity check.",
     "The firm. Payouts are automatic after an identity check, but a risk or compliance check can hold one.",
-    "Nobody. You sign the claim and the contract pays.",
+    "Nobody at OrbitProp. You sign the claim and the contract pays.",
   ],
   [
     "What is there to pay me with?",
@@ -122,11 +122,20 @@ export function Versus() {
             contracts.
           </p>
         </div>
+        <div className="grid ahead-of-us">
+          <h3 className="t3">Others on a chain</h3>
+          <p>
+            Two open-source projects on test networks also let a contract judge the trader:{" "}
+            <a href="https://github.com/NO7r34L/PropFund.eth">PropFund</a> on Base and <a href="https://github.com/Abhist17/mandate">Mandate</a> on
+            Monad. PropFund fills an evaluation trade at the latest price already on chain; an order here waits for a price made after it. Mandate
+            sells no challenge: it hands out other people’s capital under risk terms that anyone can enforce.
+          </p>
+        </div>
         <p className="small soft">
           Read on {READ_ON} on their own pages: Propr’s <a href="https://www.propr.xyz/rules">rules</a> and{" "}
           <a href="https://www.propr.xyz/funded-terms">funded terms</a>, Hypernova’s{" "}
           <a href="https://hypernova.xyz/docs/smart-contract">smart contract</a> and <a href="https://hypernova.xyz/docs/payouts">payouts</a> pages.
-          Both can change; check them there.
+          PropFund’s and Mandate’s code and README were read on 18 December 2026. All of them can change; check them there.
         </p>
       </div>
     </section>

@@ -85,6 +85,10 @@ export default async function HowItWorksPage() {
               would show there, but it would still count.
             </li>
             <li>
+              <b>The payment token.</b> Rewards are paid in Circle’s test USDC. Circle could freeze any address that holds it, the vault too, and
+              payouts would then wait.
+            </li>
+            <li>
               <b>The code.</b> It is tested but has not been audited by an outside firm. Its hashes are on the <Link href="/verify">verify page</Link>.
             </li>
             <li>
