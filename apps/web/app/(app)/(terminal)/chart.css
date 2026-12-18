@@ -276,6 +276,14 @@
   flex-wrap: wrap;
   gap: 0 10px;
 }
+/* The line of figures keeps one colour; only the change in it is green or red. */
+.term .legend p:is(.up, .down) {
+  color: var(--soft);
+}
+.term .legend i {
+  font-style: normal;
+  font-weight: 500;
+}
 .term .legend b {
   color: var(--text);
 }
