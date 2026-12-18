@@ -1,11 +1,12 @@
 // The main journey in a real browser: connect a guest key, buy Sprint with
-// XLM, check that the desk fits one screen, open a position and see it fill
-// within 20 seconds, close it and see at once that it is under way, find the
-// trade in the history, replay the account on /verify. Cancel a limit order
-// that waits, and close two positions with one button. Then pass phase 1 and
-// go on with phase 2's new account. It knows what to buy because the demo
-// series is public (see scripts/showcase.mjs). ORBIT_E2E_FULL=1 also passes
-// phase 2 and claims a payout (about 10 minutes more).
+// XLM, check that the trading terminal fits one screen, open a position and
+// see it fill within 20 seconds, close it and see at once that it is under
+// way, find the trade among the closed ones, replay the account on /verify.
+// Cancel a limit order that waits, and close two positions with one button.
+// Then pass phase 1 and go on with phase 2's new account. It knows what to buy
+// because the demo series is public (see scripts/showcase.mjs).
+// ORBIT_E2E_FULL=1 also passes phase 2 and claims a payout (about 10 minutes
+// more).
 //
 // Run, with a built app, and Chrome, or Edge on Windows (ORBIT_E2E_BROWSER
 // picks another channel):
@@ -16,7 +17,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { chromium, type Page } from "playwright-core";
+import { chromium, type Locator, type Page } from "playwright-core";
 import { PropChallenge, Stage, Venue, replacedPrograms, rpcServer } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { ASSETS, RESOLUTION, pingPong, syntheticSeries } from "../../../../scripts/lib/series.mjs";
@@ -77,6 +78,49 @@ async function written(account: bigint) {
   throw new Error(`nothing wrote the last fills of account ${account}`);
 }
 
+// ---------- the trading terminal, as its reader finds its parts
+
+/** The order form. */
+const form = (page: Page) => page.locator("#t-ticket");
+/** The order form's button, "Buy BTC"; it says the size once one is typed: "Buy BTC, 1,000 USD". */
+const orderButton = (page: Page, what: string) => form(page).getByRole("button", { name: new RegExp(`^${what}\\b`) });
+/** The size, in USD. */
+const sizeField = (page: Page) => form(page).locator("#t-size");
+const pickSide = (page: Page, name: "Long" | "Short") => form(page).getByRole("group", { name: "Direction" }).getByRole("button", { name, exact: true }).click();
+const pickKind = (page: Page, name: "Market" | "Limit") => form(page).getByRole("group", { name: "Order type" }).getByRole("button", { name, exact: true }).click();
+/** Shows a market on the chart, and puts it in the order form. */
+const pickMarket = (page: Page, symbol: string) =>
+  page
+    .getByRole("region", { name: "Markets" })
+    .getByRole("button", { name: new RegExp(`^${symbol}\\b`) })
+    .click();
+const chartPanel = (page: Page) => page.getByRole("region", { name: "Chart" });
+/** The tables under the chart. */
+const tables = (page: Page) => page.getByRole("region", { name: "Positions, orders and records" });
+/** A table under the chart: Positions, Orders, Trades, Log or Equity. Its tab also says how many rows it has. */
+const openTable = (page: Page, name: string) =>
+  tables(page)
+    .getByRole("tab", { name: new RegExp(`^${name}`) })
+    .click();
+/** The positions table without a row: "No position yet." while the challenge is evaluated, "No open position." once funded. */
+const flat = (page: Page) => tables(page).getByText(/^No (open position|position yet)\.$/);
+/** A figure of the top bar, by its name. */
+const figure = (page: Page, name: string) =>
+  page
+    .getByRole("banner")
+    .locator("dl > div")
+    .filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }) })
+    .getByRole("definition");
+/** The account's button in the top bar, "Sprint Phase 1 #12", which opens its menu. */
+const accountButton = (page: Page, challenge: bigint, stage = "") =>
+  page.getByRole("banner").getByRole("button", { name: new RegExp(`${stage ? `\\b${stage} ` : ""}#${challenge}\\b`) });
+/** What is under way or just ended, at the bottom right: one message at a time, each with a Dismiss button. */
+const messages = (page: Page) => page.getByRole("region", { name: "Messages" });
+
+type Box = { x: number; y: number; width: number; height: number };
+/** Two boxes on the screen do not overlap. */
+const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+
 /** Trade on the page until the challenge's account is at `target`. */
 async function tradeTo(page: Page, challenge: bigint, target: number) {
   for (let i = 0; i < 6; i++) {
@@ -96,17 +140,17 @@ async function tradeTo(page: Page, challenge: bigint, target: number) {
     });
     assert.ok(w, "the series offers a trade");
     const { symbol } = w.market;
-    await page.getByRole("radio", { name: symbol, exact: true }).check();
-    await page.getByRole("radio", { name: w.side === "long" ? "Long" : "Short", exact: true }).check();
-    await page.getByLabel("Size, USD").fill(String(SIZE));
+    await pickMarket(page, symbol);
+    await pickSide(page, w.side === "long" ? "Long" : "Short");
+    await sizeField(page).fill(String(SIZE));
     await beforeTick(w.entry);
-    await page.getByRole("button", { name: `${w.side === "long" ? "Buy" : "Sell"} ${symbol}`, exact: true }).click();
-    await page.getByRole("radio", { name: /^Positions/ }).check();
-    const close = page.getByRole("button", { name: "Close", exact: true });
+    await orderButton(page, `${w.side === "long" ? "Buy" : "Sell"} ${symbol}`).click();
+    await openTable(page, "Positions");
+    const close = page.getByRole("button", { name: `Close ${symbol} ${w.side}`, exact: true });
     await close.waitFor();
     await beforeTick(w.exit);
     await close.click();
-    await page.getByText("No open position").waitFor();
+    await flat(page).waitFor();
     log(`${w.side} ${symbol} for ${(w.exit - w.entry) * RESOLUTION} s`);
   }
   throw new Error(`the balance did not reach ${target}`);
@@ -116,45 +160,48 @@ async function tradeTo(page: Page, challenge: bigint, target: number) {
 async function moveOn(page: Page, challenge: bigint, button: string, stage: Stage, title: string) {
   const before = await program.challenge(challenge);
   await page.getByRole("button", { name: button, exact: true }).click();
-  await page.locator(".desk-head").getByText(title, { exact: true }).waitFor();
+  await accountButton(page, challenge, title).waitFor();
   const after = await program.challenge(challenge);
   assert.equal(after.stage, stage);
   assert.notEqual(after.account, before.account);
   const now = await venue.summary(after.account);
   assert.equal(now.balance, 1_000n * 10_000_000n, "the new account is back at the start");
-  await page.locator(".strip .cell", { hasText: "Balance" }).getByText("1,000", { exact: true }).waitFor();
-  await page.locator(`a[href="/verify?account=${after.account}"]`).waitFor();
-  await page.locator(`a[href="/verify?account=${before.account}"]`).waitFor();
+  await figure(page, "Balance").filter({ hasText: /^1,000\.00$/ }).waitFor();
+  // Under the terminal: the new account to verify, and the one the stage before ran on.
+  const verify = (account: bigint) => page.locator(`[href="/verify?account=${account}"]`);
+  await page.getByRole("link", { name: "Verify this account yourself" }).and(verify(after.account)).waitFor();
+  await page.getByRole("link", { name: /^the one .* ran on$/ }).and(verify(before.account)).waitFor();
   log(`${title.toLowerCase()} runs on a new account, ${after.account}`);
 }
 
 /** Candles of every length, and a stop loss put on the chart and dragged there. */
 async function chart(page: Page) {
-  const box = page.locator(".price-chart");
-  await page.locator(".legend").getByText("BTC 1m").waitFor();
+  const panel = chartPanel(page);
+  // The chart says what it draws: "BTC price in 1m candles, last 101,372.35".
+  const drawn = (frame: string) => panel.getByRole("img", { name: new RegExp(`^BTC price in ${frame} candles`) });
+  await drawn("1m").waitFor();
   for (const frame of ["30s", "5m", "15m", "1m"]) {
-    await page.getByRole("radio", { name: frame, exact: true }).check();
-    await page.locator(".legend").getByText(`BTC ${frame}`).waitFor();
+    await panel.getByRole("group", { name: "Candle length" }).getByRole("button", { name: frame, exact: true }).click();
+    await drawn(frame).waitFor();
   }
-  await page.getByRole("radio", { name: "Line", exact: true }).check();
-  await page.getByRole("checkbox", { name: "EMA" }).check();
-  await page.locator(".legend").getByText("EMA 20").waitFor();
-  await page.getByRole("radio", { name: "Candles", exact: true }).check();
+  await panel.getByRole("button", { name: "Line", exact: true }).click();
+  await panel.getByRole("button", { name: /^Indicators/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: /^Averages, 20 and 50 candles/ }).click();
+  await panel.getByText("Average 20").waitFor();
+  await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "Candles", exact: true }).click();
 
-  await page.getByRole("button", { name: "Place a stop loss on the chart" }).click();
-  const field = page.locator(".ticket").getByLabel("Stop loss", { exact: true });
+  await form(page).getByRole("button", { name: "Put a stop loss on the chart" }).click();
+  const field = form(page).locator("#t-sl");
   const placed = Number(await field.inputValue());
-  await page.waitForTimeout(500);
-  // The pointer turns into a handle on the line.
-  const { x, y, height } = (await box.boundingBox())!;
-  let line: number | undefined;
-  for (let at = 20; at < height - 40 && line === undefined; at += 4) {
-    await page.mouse.move(x + 150, y + at);
-    if (await box.evaluate((e) => e.classList.contains("grab"))) line = y + at;
-  }
-  assert.ok(line, "the stop loss has a line on the chart");
+  // Its line ends in a tag at the price axis, and the pointer turns into a handle on the tag.
+  const tag = panel.getByRole("slider", { name: /^New stop loss/ });
+  await tag.hover();
+  assert.equal(await tag.evaluate((e) => getComputedStyle(e).cursor), "ns-resize", "the stop loss has a line on the chart, with a handle");
+  const { x, y, width, height } = (await tag.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
-  await page.mouse.move(x + 150, line - 40, { steps: 5 });
+  await page.mouse.move(x + width / 2, y + height / 2 - 40, { steps: 5 });
   await page.mouse.up();
   const moved = Number(await field.inputValue());
   assert.ok(moved > placed, `dragging it up raises the stop loss: ${placed} to ${moved}`);
@@ -165,56 +212,74 @@ async function chart(page: Page) {
 /** The chart, the order form and the positions on one screen, the messages off the chart, the contracts on the page. */
 async function layout(page: Page) {
   const size = page.viewportSize()!;
-  const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
+  const box = async (part: Locator) => (await part.boundingBox())!;
+  const price = chartPanel(page).getByRole("img", { name: /^BTC price in / });
+  const button = form(page).getByRole("button", { name: /^(Buy|Sell) / });
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.locator(".legend").waitFor();
-  for (const part of [".strip", ".price-chart", ".ticket button[type=submit]", ".books"]) {
+  await price.waitFor();
+  const parts: Array<[string, Locator]> = [
+    ["the top bar with the account's figures", page.getByRole("banner")],
+    ["the chart", chartPanel(page)],
+    ["the order button", button],
+    ["the tables", tables(page)],
+  ];
+  for (const [name, part] of parts) {
     const b = await box(part);
-    assert.ok(b.y >= 0 && b.y + b.height <= size.height + 1, `${part} is on the first screen: ${b.y} + ${b.height} of ${size.height}`);
+    assert.ok(b.y >= 0 && b.y + b.height <= size.height + 1, `${name} is on the first screen: ${b.y} + ${b.height} of ${size.height}`);
   }
   await page.getByRole("heading", { name: /^Contracts on/ }).waitFor();
-  await page.locator(".desk-head").getByRole("link", { name: "Contracts" }).click();
+  // The status bar's link to them, under the terminal.
+  await page.getByRole("link", { name: "Contracts", exact: true }).click();
   await page.waitForFunction(() => scrollY > 0);
   await page.evaluate(() => window.scrollTo(0, 0));
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("radio", { name: "Trade", exact: true }).check();
-  const buy = await box(".ticket button[type=submit]");
-  assert.ok(buy.y + buy.height <= 844, "on a phone the order button is in view without scrolling");
+  const views = page.getByRole("navigation", { name: "Part of the terminal" });
+  await views.getByRole("button", { name: "Trade", exact: true }).click();
+  const buy = await box(button);
+  // The order form scrolls inside its view: the button must not be under its edge either.
+  const seen = await button.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  });
+  assert.ok(buy.y + buy.height <= 844 && seen, "on a phone the order button is in view without scrolling");
   const wide = await page.evaluate(() =>
     document.documentElement.scrollWidth <= innerWidth ? [] : [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > innerWidth).map((e) => `${e.tagName}.${e.className}`),
   );
   assert.deepEqual(wide, [], "nothing is wider than a phone");
-  await page.getByRole("radio", { name: "Chart", exact: true }).check();
-  await page.locator(".price-chart").waitFor();
-  assert.equal(await page.locator(".ticket").isVisible(), false);
+  await views.getByRole("button", { name: "Chart", exact: true }).click();
+  await price.waitFor();
+  assert.equal(await form(page).isVisible(), false);
   await page.setViewportSize(size);
-  log("the desk fits one screen, and a phone shows one part of it at a time");
+  log("the terminal fits one screen, and a phone shows one part of it at a time");
 }
 
 /** A limit order far from the market rests, and goes when it is cancelled. */
 async function rest(page: Page) {
-  await page.getByRole("radio", { name: "Limit", exact: true }).check();
-  await page.getByLabel("Limit price", { exact: true }).fill("1000");
-  await page.getByLabel("Size, USD").fill("100");
-  await page.getByRole("button", { name: "Buy BTC at limit", exact: true }).click();
-  await page.locator(".ticket .status").getByText("Placed. It waits for its price.").waitFor();
-  await page.getByRole("radio", { name: /^Orders/ }).check();
+  await pickKind(page, "Limit");
+  await form(page).locator("#t-trigger").fill("1000");
+  await sizeField(page).fill("100");
+  await form(page).getByRole("button", { name: /^Buy BTC, .* at limit$/ }).click();
+  await form(page).getByText("Placed. It waits for its price.").waitFor();
+  await openTable(page, "Orders");
   await page.getByRole("button", { name: /^Cancel order/ }).click();
-  await page.locator(".toasts").getByText(/Cancelled\./).waitFor();
-  await page.getByText("No waiting order").waitFor();
-  await page.getByRole("radio", { name: "Market", exact: true }).check();
+  await messages(page).getByText(/Cancelled\./).waitFor();
+  await tables(page).getByText("No order waits.").waitFor();
+  await pickKind(page, "Market");
   log("a limit order waited, and was cancelled");
 }
 
 /** With a position open, an order typed next to it brings the price at which the challenge ends nearer. */
 async function together(page: Page) {
-  const shown = page.locator(".estimate div", { hasText: "Max loss hit at" }).locator("dd");
+  const shown = form(page)
+    .locator("dl > div")
+    .filter({ has: page.getByText("Max loss hit at", { exact: true }) })
+    .locator("dd");
   const now = async () => Number((await shown.innerText()).split(/\s/)[0]!.replaceAll(",", ""));
   const alone = await now();
-  await page.getByLabel("Size, USD").fill("3000");
+  await sizeField(page).fill("3000");
   const both = await now();
-  await page.getByLabel("Size, USD").fill("");
+  await sizeField(page).fill("");
   // 20 of 1,000 may be lost: 2 % of the price on the long held alone, 0.5 % on both.
   assert.ok(both > alone * 1.01, `the challenge ends at ${both} with the new order, and at ${alone} without`);
   log(`3,000 more would bring the end from ${alone} to ${both}`);
@@ -222,18 +287,20 @@ async function together(page: Page) {
 
 /** Two positions, closed with one button. */
 async function closeAll(page: Page) {
-  await page.getByRole("radio", { name: /^Positions/ }).check();
+  await openTable(page, "Positions");
   for (const symbol of ["BTC", "ETH"]) {
-    await page.getByRole("radio", { name: symbol, exact: true }).check();
-    await page.getByLabel("Size, USD").fill("100");
-    await page.getByRole("button", { name: `Buy ${symbol}`, exact: true }).click();
+    await pickMarket(page, symbol);
+    await sizeField(page).fill("100");
+    await orderButton(page, `Buy ${symbol}`).click();
     await page.getByRole("row", { name: new RegExp(`^${symbol} long`) }).waitFor();
   }
-  await page.getByRole("button", { name: "Close all 2" }).click();
+  await page.getByRole("button", { name: "Close all 2", exact: true }).click();
+  // It asks in its place first.
+  await page.getByRole("group", { name: "Close 2 positions at the next price?" }).getByRole("button", { name: "Close all", exact: true }).click();
   // It goes on while the reader looks at something else.
-  await page.getByRole("radio", { name: /^Orders/ }).check();
-  await page.getByRole("radio", { name: /^Positions/ }).check();
-  await page.getByText("No open position").waitFor();
+  await openTable(page, "Orders");
+  await openTable(page, "Positions");
+  await flat(page).waitFor();
   log("one button closed two positions");
 }
 
@@ -274,68 +341,78 @@ async function journey() {
     await page.getByRole("link", { name: "Open the trading account" }).click();
     await page.waitForURL("**/account/*");
     const account = new URL(page.url()).pathname;
+    const id = BigInt(account.split("/").pop()!);
     log(`bought Sprint with XLM: ${account}`);
 
-    const toasts = page.locator(".toasts");
+    const toasts = messages(page);
+    const message = toasts.getByRole("button", { name: "Dismiss", exact: true });
     await layout(page);
     await chart(page);
-    await page.getByLabel("Size, USD").fill("1000");
-    const status = page.locator(".ticket .status");
+    await sizeField(page).fill("1000");
     // With the keyboard, which must stay on the button while it cannot be pressed again.
-    await page.getByRole("button", { name: "Buy BTC", exact: true }).press("Enter");
+    await orderButton(page, "Buy BTC").press("Enter");
     const placed = Date.now();
-    await status.getByText("Submitting…").waitFor({ timeout: 1_000 });
-    assert.ok(await page.evaluate(() => document.activeElement?.matches(".ticket [type=submit][aria-disabled]")), "the order button keeps the focus");
-    // A fill can be there as soon as the order has landed.
-    await status.getByText(/Waiting for the \d\d:\d\d:\d\d price|Filled at/).waitFor({ timeout: 20_000 });
-    const toast = (await toasts.locator(".toast").first().boundingBox())!;
-    const top = (await page.locator(".market").boundingBox())!.y;
-    assert.ok(toast.y + toast.height <= top, "the message does not cover the chart");
-    await status.getByText(/Filled at [\d,.]+/).waitFor({ timeout: 20_000 });
+    // The button itself says that the order is on its way.
+    await form(page).getByRole("button", { name: "Submitting…", exact: true }).waitFor({ timeout: 1_000 });
+    assert.ok(await page.evaluate(() => document.activeElement?.matches('#t-ticket button[aria-disabled="true"]')), "the order button keeps the focus");
+    // What came of it is said under the button. A fill can be there as soon as the order has landed.
+    await form(page).getByText(/Waiting for the \d\d:\d\d:\d\d price|Filled at/).waitFor({ timeout: 20_000 });
+    // The region holds the one message shown, and is as large as it.
+    await message.waitFor();
+    const toast = (await toasts.boundingBox())!;
+    assert.ok(apart(toast, (await chartPanel(page).boundingBox())!), "the message does not cover the chart");
+    assert.ok(apart(toast, (await form(page).boundingBox())!), "the message does not cover the order form");
+    await form(page).getByText(/Filled at [\d,.]+/).waitFor({ timeout: 20_000 });
     const took = (Date.now() - placed) / 1000;
     assert.ok(took < 20, `the order filled ${took} s after the click`);
-    const close = page.getByRole("button", { name: "Close", exact: true });
+    const close = page.getByRole("button", { name: "Close BTC long", exact: true });
     await close.waitFor({ timeout: 1_000 });
     log(`a market order opened a BTC long ${took.toFixed(1)} s after the click`);
     await together(page);
 
-    await page.getByRole("button", { name: "Set exits", exact: true }).click();
-    await page.getByRole("button", { name: "Place a stop loss on the chart" }).last().click();
-    const exit = page.locator(".brackets").getByLabel("Stop loss", { exact: true });
+    // The row's Exits button opens both exits in the row, with prices to start from.
+    await page.getByRole("button", { name: "Exits of BTC long", exact: true }).click();
+    const exit = page.getByLabel("Stop loss of BTC long, not saved", { exact: true });
     assert.ok(Number(await exit.inputValue()) > 0);
     await exit.fill("1"); // far away: it must not close the position here
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("cell", { name: "1.000", exact: true }).waitFor({ timeout: 30_000 });
+    await page.getByLabel("Take profit of BTC long, not saved", { exact: true }).fill(""); // a stop loss alone
+    await page.getByRole("row", { name: /^BTC long/ }).getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Change the stop loss of BTC long, 1.000", exact: true }).waitFor({ timeout: 30_000 });
     log("the position has a stop loss");
 
     await close.click();
     const closing = Date.now();
-    const pending = page.locator(".acts button[aria-busy=true]");
+    const pending = page.getByRole("row", { name: /^BTC long/ }).locator("button[aria-busy=true]");
     await pending.waitFor({ timeout: 500 });
     assert.ok(await pending.isDisabled(), "the button cannot be pressed twice");
-    await page.getByText("No open position").waitFor({ timeout: 30_000 });
+    await flat(page).waitFor({ timeout: 30_000 });
     log(`the position closed ${((Date.now() - closing) / 1000).toFixed(1)} s after the click, and showed at once that it would`);
 
-    await page.getByRole("radio", { name: "History" }).check();
+    await openTable(page, "Trades");
     const trade = page.getByRole("row", { name: /BTC long/ });
     await trade.waitFor({ timeout: 10_000 });
     // No keeper runs on the local network, so nothing has written the fill yet.
     if (NETWORK === "local") await trade.getByText("being written on chain").waitFor({ timeout: 1_000 });
-    log("the trade is in the history, whether or not it is written on chain yet");
-    await page.getByRole("radio", { name: "Equity" }).check();
+    log("the trade is among the closed ones, whether or not it is written on chain yet");
+    await openTable(page, "Equity");
     await page.getByRole("img", { name: /^Equity from/ }).waitFor();
     log("the equity curve is drawn");
-    await toasts.locator(".toast").first().waitFor({ state: "detached", timeout: 15_000 });
+    await message.waitFor({ state: "detached", timeout: 15_000 });
 
-    await page.getByRole("button", { name: "Let an AI agent trade this account" }).click();
-    await page.getByRole("button", { name: "Make a new key for it" }).click();
-    await page.getByRole("button", { name: "Give it access" }).click();
-    await page.getByRole("button", { name: "I have saved its key" }).click();
-    await page.getByRole("button", { name: "Remove its access" }).click();
+    // Who may trade the account is in the menu under its name, in the top bar.
+    await accountButton(page, id).click();
+    await page.getByRole("button", { name: /^Agent access/ }).click();
+    const access = page.getByRole("dialog", { name: "Who may trade this account" });
+    // With no agent yet, its form is open at once.
+    await access.getByRole("button", { name: "Make a new key for it" }).click();
+    await access.getByRole("button", { name: "Give it access" }).click();
+    await access.getByRole("button", { name: "I have saved its key" }).click();
+    await access.getByRole("button", { name: "Remove its access" }).click();
     await toasts.getByText("Only you can trade this account now.").waitFor();
-    await page.getByRole("button", { name: "Let an AI agent trade this account" }).waitFor();
+    await access.getByRole("button", { name: "Let an AI agent trade this account" }).waitFor();
+    await access.getByRole("button", { name: "Close", exact: true }).click();
+    await access.waitFor({ state: "hidden" });
     log("an agent's key got access and lost it again");
-    const id = BigInt(account.split("/").pop()!);
     await written((await program.challenge(id)).account);
     log("the fills are written on chain");
 

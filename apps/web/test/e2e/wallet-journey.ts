@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { Keypair, PropChallenge, Venue, ensureFunded, keypairSigner, type Deployment, type Network, type Signer } from "@orbitprop/sdk";
 import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
 import { PUBLIC, PlayedWallet, TESTNET, blockPopups, playAlbedo, playVarial, type Net } from "./played-wallets.ts";
@@ -25,24 +25,43 @@ import { PUBLIC, PlayedWallet, TESTNET, blockPopups, playAlbedo, playVarial, typ
 const t0 = Date.now();
 const log = (text: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${text}`);
 
-/** Everything this journey knows of the trading page's look. A new look changes it here and nowhere else. */
+/** Everything this journey knows of the trading terminal's look. A new look changes it here and nowhere else. */
 const desk = (page: Page) => {
-  const ticket = page.locator(".ticket");
+  const ticket = page.locator("#t-ticket");
+  // Who may trade the account: a dialog opened from the menu under its name, in the top bar.
+  const access = page.getByRole("dialog", { name: "Who may trade this account" });
   return {
-    size: page.getByLabel("Size, USD"),
-    stopLoss: ticket.getByRole("button", { name: "Place a stop loss on the chart" }),
-    takeProfit: ticket.getByRole("button", { name: "Place a take profit on the chart" }),
+    size: ticket.locator("#t-size"),
+    stopLoss: ticket.getByRole("button", { name: "Put a stop loss on the chart" }),
+    takeProfit: ticket.getByRole("button", { name: "Put a take profit on the chart" }),
     twice: ticket.getByText("your wallet asks twice"),
-    buy: page.getByRole("button", { name: "Buy BTC", exact: true }),
-    status: ticket.locator(".status"),
+    /** "Buy BTC", or "Buy BTC, 100 USD" once a size is typed. */
+    buy: ticket.getByRole("button", { name: /^Buy BTC\b/ }),
+    /** What became of the last order is said in the form, under its button. */
+    status: ticket,
     long: page.getByRole("row", { name: /^BTC long/ }),
-    turnOn: page.getByRole("button", { name: "Turn on one-click trading" }),
-    turnOff: page.getByRole("button", { name: "Turn it off" }),
-    wallet: page.locator(".connect"),
+    /** Opens who may trade the account at its one-click trading. */
+    access: async () => {
+      // The account's button, "Sprint Phase 1 #12", opens the menu.
+      await page.getByRole("banner").getByRole("button", { name: / #\d+\b/ }).click();
+      await page.getByRole("button", { name: /^One-click trading/ }).click();
+      await access.waitFor();
+    },
+    shut: async () => {
+      await access.getByRole("button", { name: "Close", exact: true }).click();
+      await access.waitFor({ state: "hidden" });
+    },
+    turnOn: access.getByRole("button", { name: "Turn on one-click trading" }),
+    turnOff: access.getByRole("button", { name: "Turn it off" }),
+    /** In the bar at the top: "Connect wallet", or the short address. */
+    wallet: page.getByRole("button", { name: /^(Connect wallet|G[A-Z2-7]{3}…[A-Z2-7]{4})$/ }),
     /** No order is being sent. */
-    sent: () => page.waitForFunction(() => !document.querySelector(".ticket [type=submit][aria-busy]")),
-    /** Another request is taken. */
-    ready: () => page.waitForFunction(() => document.querySelector(".access button.link")?.getAttribute("aria-disabled") === null),
+    sent: () => page.waitForFunction(() => !document.querySelector('#t-ticket button[aria-busy="true"]')),
+    /** Another request is taken: none is on its way, and the button can be pressed. */
+    ready: async (button: Locator) => {
+      await page.locator(".term:not([data-locked])").waitFor();
+      await button.and(page.locator(":not([aria-disabled])")).waitFor();
+    },
   };
 };
 
@@ -137,7 +156,7 @@ export async function walletJourney(ctx: BrowserContext, { site, network, deploy
   // ---------- what goes wrong ----------
   varial.network = PUBLIC;
   await d.size.fill("100");
-  await d.ready();
+  await d.ready(d.buy);
   await d.buy.click();
   await d.status.getByText(/You declined in Varial|Varial is on PUBLIC/).waitFor();
   varial.network = net;
@@ -145,20 +164,24 @@ export async function walletJourney(ctx: BrowserContext, { site, network, deploy
   log("on another network nothing was sent");
 
   // ---------- one-click trading ----------
-  await d.ready();
+  await d.access();
+  await d.ready(d.turnOn);
   await d.turnOn.click();
   await d.turnOff.waitFor();
   assert.deepEqual(asked(), ["sign"], "one signature turns it on");
-  await d.ready();
+  await d.shut();
   await d.size.fill("100");
+  await d.ready(d.buy);
   await d.buy.click();
   await d.status.getByText(/Filled at [\d,.]+/).waitFor();
   assert.deepEqual(asked(), [], "nobody was asked about this order");
   await page.reload();
+  await d.access();
   await d.turnOff.click();
   await d.turnOn.waitFor();
   assert.deepEqual(asked(), ["sign"]);
   assert.ok(await page.evaluate(() => Object.keys(localStorage).every((k) => !k.startsWith("orbit:session:"))), "its key is gone from the browser");
+  await d.shut();
   log("one-click trading went on, sent an order without a question, and went off");
 
   // ---------- a wallet with a window of its own ----------
@@ -176,7 +199,7 @@ export async function walletJourney(ctx: BrowserContext, { site, network, deploy
     albedo.replies = ["close"];
     await d.buy.click();
     await d.status.getByText("You declined in Albedo. Nothing was sent.").waitFor();
-    await d.ready();
+    await d.ready(d.buy);
     await d.buy.click();
     await d.status.getByText(/Filled at [\d,.]+/).waitFor();
     assert.equal(albedo.signatures(), 2);
