@@ -38,7 +38,7 @@ export function inksOf(el: HTMLElement): Inks {
     band: ink("band"),
     rsi: ink("rsi"),
     drawing: ink("drawing"),
-    level: { entry: ink("entry"), order: ink("order"), stop: ink("stop"), profit: ink("profit"), floor: ink("floor"), draft: ink("draft") },
+    level: { entry: ink("entry"), order: ink("order"), stop: ink("stop"), profit: ink("profit"), floor: ink("floor"), draft: ink("draft"), alert: ink("alert") },
     font: css.fontFamily,
   };
 }

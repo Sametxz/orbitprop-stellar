@@ -22,10 +22,21 @@ export interface TagOf {
   value: number;
   /** What the figures mean. */
   tip?: string;
+  /** A price alert of the reader's: a small bell with how far it is, instead of a name and figures. */
+  bell?: boolean;
+  /** Cancelled, though it may still fill: drawn faint. */
+  faint?: boolean;
   /** Can be dragged, by its name too, and moved with the arrow keys. */
   can: boolean;
   remove?: { label: string; run: () => void };
 }
+
+/** A price alert's sign: a bell. */
+export const BELL = (
+  <svg width="12" height="12" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <path d="M4.5 13V8.2a4.5 4.5 0 019 0V13l1.5 1.5h-12zM7.3 16.2a1.9 1.9 0 003.4 0" />
+  </svg>
+);
 
 const X = (
   <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
@@ -96,10 +107,10 @@ export function Tags(props: {
         </div>
       )}
       {tags.map((t) => (
-        <div key={t.id} className={`tag ${t.kind}${t.can ? " can" : ""}`} ref={keep(t.id)}>
+        <div key={t.id} className={`tag ${t.kind}${t.can ? " can" : ""}${t.faint ? " faint" : ""}`} ref={keep(t.id)}>
           <span className="box">
             <span
-              className="hold"
+              className={t.bell ? "hold bell" : "hold"}
               title={t.tip}
               {...(t.can
                 ? {
@@ -117,9 +128,18 @@ export function Tags(props: {
                   }
                 : {})}
             >
-              <span className="name">{phone ? t.short : t.name}</span>
-              {!phone && <span className={`away ${t.awayTone ?? ""}`}>{t.away}</span>}
-              <span className={`usd ${t.usdTone ?? ""}`}>{t.usd ?? (phone ? t.away : "")}</span>
+              {t.bell ? (
+                <>
+                  <span className="name">{BELL}</span>
+                  <span className="away">{t.away}</span>
+                </>
+              ) : (
+                <>
+                  <span className="name">{phone ? t.short : t.name}</span>
+                  {!phone && <span className={`away ${t.awayTone ?? ""}`}>{t.away}</span>}
+                  <span className={`usd ${t.usdTone ?? ""}`}>{t.usd ?? (phone ? t.away : "")}</span>
+                </>
+              )}
             </span>
             {t.remove ? (
               <button type="button" className="x" aria-label={t.remove.label} title={t.remove.label} onClick={t.remove.run}>

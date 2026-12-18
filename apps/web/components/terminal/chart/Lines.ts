@@ -13,6 +13,10 @@ export interface ChartLine {
   movable: boolean;
   /** Unix seconds from which it is drawn: when its position opened or its order was placed. None: from the left edge. */
   from?: number;
+  /** The reader's own, not the account's (a price alert): finer and fainter. */
+  quiet?: boolean;
+  /** Cancelled, though it may still fill: faint. */
+  faint?: boolean;
 }
 
 /** Where a tag stands: its top, from the top of the pane. */
@@ -53,6 +57,8 @@ const MID = 10;
 const AXIS_GAP = 6;
 /** How near a line the pointer takes it. */
 const REACH = 6;
+/** A line that can be dragged is drawn, and can be taken, along at least this much left of its tag, even if it began later. */
+const GRAB = 120;
 
 /** Space a tag takes in height, with its gap: the axis keeps as much free for each line that waits at its edge. */
 export const ROW = TAG + GAP;
@@ -241,7 +247,7 @@ export class Lines implements ISeriesPrimitive<Time> {
     const box = this.folded ? 0 : (this.widths.get(l.id) ?? 0);
     const end = box ? width - AXIS_GAP - box : width;
     const from = l.from === undefined ? 0 : (this.xOf(l.from) ?? 0);
-    return [Math.max(0, Math.min(from, end - 20)), end];
+    return [Math.max(0, Math.min(from, end - (l.movable ? GRAB : 20))), end];
   }
 
   private xOf(at: number): number | null {
@@ -277,10 +283,10 @@ export class Lines implements ISeriesPrimitive<Time> {
       const mid = crisp(r.top + MID, thick);
       const [x0, x1] = this.reach(l, width);
       const bent = !this.folded && Math.abs(mid - y) > 1.5 * v;
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = l.faint ? 0.35 : l.quiet ? 0.7 : 0.85;
       ctx.strokeStyle = l.color;
       ctx.lineWidth = thick;
-      ctx.setLineDash(l.dashed ? [5 * h, 4 * h] : []);
+      ctx.setLineDash(l.quiet ? [2 * h, 3 * h] : l.dashed ? [5 * h, 4 * h] : []);
       ctx.beginPath();
       ctx.moveTo(x0 * h, y);
       ctx.lineTo((bent ? x1 - 12 : x1) * h, y);

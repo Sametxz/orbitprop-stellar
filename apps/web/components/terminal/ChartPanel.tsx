@@ -7,7 +7,8 @@ import { candles, frameName, frames, span } from "@/lib/candles";
 import { readDrawings, type Drawing, type Tool } from "@/lib/drawings";
 import { assetLabel, clock, price, signedPercent } from "@/lib/format";
 import { CHART_KEY, takesKeys, type Act } from "@/lib/keys";
-import { fillOf, windowName, windowOf } from "@/lib/market";
+import { fillOf, nextFinal, windowName, windowOf } from "@/lib/market";
+import { AlertToasts, AlertsMenu, usePriceAlerts, type PriceAlerts } from "./chart/Alerts";
 import { AtPrice } from "./chart/AtPrice";
 import { PriceChart, type ChartKind, type Pick, type Studies } from "./chart/PriceChart";
 import { useLevels } from "./chart/useLevels";
@@ -76,9 +77,10 @@ const STUDIES: ReadonlyArray<{ key: keyof Studies; name: string; inks: string[] 
 ];
 
 /**
- * The chart panel: its bar (market, last price, candle length, indicators,
- * the day's range, when the next fill comes, full screen), the drawing tools,
- * and the chart with the account's lines and their tags.
+ * The chart panel: its bar (market, last price and its time, candle length,
+ * indicators, price alerts, the day's range, when the next fill comes, full
+ * screen), the drawing tools, and the chart with the account's lines, the
+ * reader's alerts and their tags.
  */
 export function ChartPanel() {
   const t = useTerm();
@@ -107,6 +109,7 @@ export function ChartPanel() {
   const { ticks } = seriesOf(prices, market);
   const list = useMemo(() => candles(ticks, size), [ticks, size]);
   const { levels, ground } = useLevels();
+  const alerts = usePriceAlerts(t, names);
 
   const [pick, setPick] = useState<Pick>();
   const stage = useRef<HTMLDivElement>(null);
@@ -126,10 +129,12 @@ export function ChartPanel() {
       } else return;
       e.preventDefault();
     };
-    // Escape puts the tool away, and only that: the full screen stays for the next one. A menu open
-    // over it closes first (ui.tsx), and a field keeps its own Escape.
+    // Escape puts the tool away, and only that: the full screen stays for the next one. Whatever is
+    // open over the chart takes it first (a menu, the account's menu, the menu at a price, the sheet of
+    // keys, a dialog), and a field keeps its own Escape.
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || !held.current || document.querySelector(".term .t-pop")) return;
+      if (e.key !== "Escape" || e.defaultPrevented || !held.current) return;
+      if (document.querySelector(".term .t-pop, .term .tb-float, .term .t-atprice, .term .t-keys, dialog[open]")) return;
       if (takesKeys(document.activeElement as HTMLElement | null)) return;
       setTool(undefined);
       e.preventDefault();
@@ -144,7 +149,7 @@ export function ChartPanel() {
 
   return (
     <section className="t-chart panel" aria-label="Chart" data-keys="">
-      <Bar names={names} size={size} sizes={all.all} setSize={setSize} look={look} setLook={setLook} />
+      <Bar names={names} size={size} sizes={all.all} setSize={setSize} look={look} setLook={setLook} alerts={alerts} />
       <div className="t-rail" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical">
         {TOOLS.map((x) => (
           <button key={x.name} type="button" aria-pressed={tool === x.tool} aria-label={x.name} title={`${x.name} (${x.key})`} onClick={() => setTool(x.tool)}>
@@ -164,51 +169,71 @@ export function ChartPanel() {
           studies={look.studies}
           list={list}
           decimals={decimals}
-          levels={levels}
+          levels={[...levels, ...alerts.levels]}
           fills={t.fills}
           older={prices.older}
           next={<Left />}
-          nextTip="Until the price that an order sent now fills at is known"
+          nextTip="Until the next price is known"
           ground={ground}
           phone={desk.phone}
           tool={tool}
           onTool={setTool}
           drawings={drawn}
           onDraw={setDrawn}
-          onPick={t.may && t.last !== undefined ? setPick : undefined}
+          onPick={t.last !== undefined ? setPick : undefined}
+          pickLabel={t.may ? "Order or alert at this price" : "Alert at this price"}
         />
-        {pick && <AtPrice at={pick} onClose={closePick} onLine={() => setDrawn([...drawn, { id: `${Date.now().toString(36)}l`, kind: "level", price: Number(pick.price) / 10 ** decimals }])} />}
+        {pick && (
+          <AtPrice
+            at={pick}
+            onClose={closePick}
+            onLine={() => setDrawn([...drawn, { id: `${Date.now().toString(36)}l`, kind: "level", price: Number(pick.price) / 10 ** decimals }])}
+            onAlert={alerts.can(pick.price) ? () => alerts.add(pick.price) : undefined}
+          />
+        )}
       </div>
+      <AlertToasts told={alerts.told} dismiss={alerts.dismiss} />
     </section>
   );
 }
 
-/** When the price that an order sent now fills at is known (lib/market fillOf). */
+/**
+ * When the next price is known (lib/market nextFinal), and for one who may
+ * trade, when the price that an order sent now fills at is known (fillOf).
+ */
 function useNext() {
   const t = useTerm();
   const now = useClock(t.a);
   const { resolution, finality_lag: lag } = t.setup.info;
-  const n = fillOf(now, resolution, lag);
-  return { tick: n.tick, left: Math.max(0, Math.ceil(n.known - now)) };
+  const left = (known: number) => Math.max(0, Math.ceil(known - now));
+  const next = nextFinal(now, resolution, lag);
+  const fill = fillOf(now, resolution, lag);
+  return { may: t.may, price: { tick: next.tick, left: left(next.known) }, fill: { tick: fill.tick, left: left(fill.known) } };
 }
 
-/** The time left, under the last price on the axis. */
+/** Under the last price on the axis: the time until the next one. */
 function Left() {
-  return <>{minutes(useNext().left)}</>;
+  return <>{minutes(useNext().price.left)}</>;
 }
 
+/** In the bar: for one who may trade, when an order sent now fills; for a visitor, when the next price comes. */
 function Next() {
   const n = useNext();
-  const at = clock(n.tick).replace(" UTC", "");
-  return (
-    <span className="pair" title={`An order sent now fills at the ${at} price, known in ${minutes(n.left)}, not at the one on screen`}>
+  const at = (tick: number) => clock(tick).replace(" UTC", "");
+  return n.may ? (
+    <span className="pair" title={`An order sent now fills at the ${at(n.fill.tick)} price, known in ${minutes(n.fill.left)}: not at the one on screen`}>
+      <span className="dim">Next fill</span>
+      <b>{minutes(n.fill.left)}</b>
+    </span>
+  ) : (
+    <span className="pair" title={`The ${at(n.price.tick)} price is known in ${minutes(n.price.left)}`}>
       <span className="dim">Next price</span>
-      <b>{minutes(n.left)}</b>
+      <b>{minutes(n.price.left)}</b>
     </span>
   );
 }
 
-function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: number) => void; look: Look; setLook: (f: (l: Look) => Look) => void }) {
+function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: number) => void; look: Look; setLook: (f: (l: Look) => Look) => void; alerts: PriceAlerts }) {
   const t = useTerm();
   const desk = useDesk();
   const { setup, prices, market } = t;
@@ -224,6 +249,7 @@ function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: n
   );
   const q = quotes[market];
   const recent = q?.recent;
+  const newest = seriesOf(prices, market).ticks.at(-1);
   const over = recent && windowName(recent, want);
   const px = (v: bigint) => price(v, decimals);
   const on = p.look.studies;
@@ -267,6 +293,9 @@ function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: n
           }
         </Menu>
         <span className="lastp">{t.last === undefined ? "–" : px(t.last)}</span>
+        <span className="lastt" title={newest ? `Time of the last price: ${clock(newest.tick)}` : undefined}>
+          {newest ? clock(newest.tick).replace(" UTC", "") : "reading prices"}
+        </span>
         {recent && (
           <span className={`chg ${toneOf(recent.change)}`} title={`Change over ${over}`}>
             {signedPercent(recent.change)}
@@ -310,13 +339,12 @@ function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: n
                 key={s.key}
                 type="button"
                 className="item"
-                role="menuitemcheckbox"
-                aria-checked={on[s.key]}
+                aria-pressed={on[s.key]}
                 onClick={() => p.setLook((l) => ({ ...l, studies: { ...l.studies, [s.key]: !l.studies[s.key] } }))}
               >
                 <span className="box">{I.check}</span>
                 <span className="grow">{s.name}</span>
-                <span style={{ display: "flex" }}>
+                <span className="sws">
                   {s.inks.map((ink) => (
                     <span key={ink} className="sw" style={{ background: ink }} />
                   ))}
@@ -325,6 +353,7 @@ function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: n
             ))
           }
         </Menu>
+        <AlertsMenu alerts={p.alerts} name={p.names[market] ?? ""} decimals={decimals} last={t.last} />
       </div>
       {!desk.phone && (
         <>
@@ -348,7 +377,7 @@ function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: n
               className="tool ic"
               aria-pressed={desk.full}
               aria-label={desk.full ? "Leave full screen" : "Full screen"}
-              title={desk.full ? "Leave full screen (Esc)" : "Full screen: the chart alone"}
+              title={desk.full ? "Leave full screen (F or Esc)" : "Full screen: the chart alone (F)"}
               onClick={() => desk.setFull(!desk.full)}
             >
               {I.full}

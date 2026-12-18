@@ -6,6 +6,7 @@ import { price, signedPercent } from "@/lib/format";
 import { useDesk } from "../desk";
 import { useTerm } from "../useTerminal";
 import type { Pick } from "./PriceChart";
+import { BELL } from "./Tags";
 
 /** The order form's size field: what the trader types next. */
 const focusSize = () => {
@@ -15,26 +16,30 @@ const focusSize = () => {
 };
 
 /**
- * What can be done at a price picked on the chart: an order or an exit there
- * (lib/at-price.ts), or a line of one's own. A choice fills the order form, or
- * moves an exit that the positions table then saves; nothing is sent from here.
+ * What can be done at a price picked on the chart: for one who may trade, an
+ * order or an exit there (lib/at-price.ts); for anybody, a price alert or a
+ * line of one's own. A choice fills the order form, or moves an exit that the
+ * positions table then saves; nothing is sent from here.
  */
-export function AtPrice({ at, onClose, onLine }: { at: Pick; onClose: (back: boolean) => void; onLine: () => void }) {
+export function AtPrice({ at, onClose, onLine, onAlert }: { at: Pick; onClose: (back: boolean) => void; onLine: () => void; onAlert?: () => void }) {
   const t = useTerm();
   const desk = useDesk();
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: at.x, top: at.y + 4 });
   const { decimals, info } = t.setup;
-  const choices = choicesAt({
-    at: at.price,
-    last: t.last,
-    market: t.market,
-    decimals,
-    feePpm: info.limits.fee_ppm,
-    positions: t.live.view.state.positions,
-    draft: t.draft,
-    edit: t.edit,
-  });
+  // Orders and exits only for one who may trade; a visitor has no form to fill.
+  const choices = !t.may
+    ? []
+    : choicesAt({
+        at: at.price,
+        last: t.last,
+        market: t.market,
+        decimals,
+        feePpm: info.limits.fee_ppm,
+        positions: t.live.view.state.positions,
+        draft: t.draft,
+        edit: t.edit,
+      });
 
   // Inside the window, under the point or above it.
   useLayoutEffect(() => {
@@ -99,6 +104,19 @@ export function AtPrice({ at, onClose, onLine }: { at: Pick; onClose: (back: boo
         </button>
       ))}
       {choices.length > 0 && <hr />}
+      {onAlert && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onAlert();
+            onClose(true);
+          }}
+        >
+          <span>Alert at {price(at.price, decimals)}</span>
+          <span className="ic">{BELL}</span>
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"

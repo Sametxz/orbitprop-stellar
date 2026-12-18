@@ -1,5 +1,9 @@
-import { positionPnl, Side } from "@orbitprop/sdk";
-import { signed, signedPercent, tokens } from "@/lib/format";
+import { positionPnl, Side, U64_MAX, type OrderData } from "@orbitprop/sdk";
+import { endingOf } from "@/lib/ending";
+import { isFor } from "@/lib/flow";
+import { clock, signed, signedPercent, tokens } from "@/lib/format";
+import type { Level } from "@/lib/levels";
+import { useDesk } from "../desk";
 import { toneOf } from "../ui";
 import { useTerm } from "../useTerminal";
 import type { ChartLevel } from "./PriceChart";
@@ -15,10 +19,13 @@ const LIMITS = [
  * being typed says what it comes to; a cross takes back what is not on chain
  * yet, and cancels a waiting order while a cancel can still stop it. The
  * challenge's end is two lines, the daily limit and the max loss, and the
- * nearer one is where the hatched ground begins.
+ * nearer one is where the hatched ground begins. An order whose cancel has
+ * landed is drawn faint while a price may still fill it (lib/ending.ts), and
+ * goes once none can.
  */
 export function useLevels(): { levels: ChartLevel[]; ground?: { price: bigint; from?: number } } {
   const t = useTerm();
+  const { phone } = useDesk();
   const { levels, order, change, edit, setEdit, acts, a, live, may, last, limits, market } = t;
   const { c } = order;
   const state = live.view.state;
@@ -33,6 +40,38 @@ export function useLevels(): { levels: ChartLevel[]; ground?: { price: bigint; f
     return o ? Number(o.active_from) : undefined;
   };
   const away = (p: bigint) => (last === undefined || last === 0n ? undefined : signedPercent((Number(p) / Number(last) - 1) * 100));
+  const { resolution, finality_lag: lag } = t.setup.info;
+  const now = BigInt(Math.floor(a.now()));
+  /** A cancel of the order that has landed: on chain, or as its transaction says, with the price it counts from if known. */
+  const cancelOf = (o: OrderData): { from?: bigint } | undefined => {
+    if (o.cancel_from !== U64_MAX) return { from: o.cancel_from };
+    const f = a.flows.find((x) => x.phase === "waiting" && isFor(x, { kind: "cancel", order: o.id }));
+    return f && { from: f.from };
+  };
+  /** The line of an order being cancelled: faint while a price may still fill it, none once no price can. */
+  const ending = (o: OrderData, from: bigint | undefined, l: Level): ChartLevel | undefined => {
+    const base = l.title.replace(", reached", "");
+    const name = l.note ? `${base} ${l.note}` : base;
+    const end = from === undefined ? undefined : endingOf({ ...o, cancel_from: from }, { resolution, lag, now, cursor: state.cursor });
+    if (end?.is === "gone") return undefined;
+    const line = { ...l, onMove: undefined, from: Number(o.active_from) };
+    if (end?.is === "fills")
+      return { ...line, tag: { kind: "order", name, short: base, away: "reached", tip: `The cancel came after the ${hms(end.at)} price had begun: the order fills at that price all the same` } };
+    return {
+      ...line,
+      faint: true,
+      tag: {
+        kind: "order",
+        name: `${base}, cancelled`,
+        short: "Cancelled",
+        // A phone's tag is narrow: the time alone, without its seconds when they are none.
+        usd: end && (phone ? hms(end.until).replace(/:00$/, "") : `to ${hms(end.until)}`),
+        tip: end
+          ? `${name}, cancelled: it can still fill at a price up to the ${hms(end.until)} one, and is gone from the ${hms(end.from)} one on`
+          : `${name}, cancelled: it can still fill at the price whose time has begun`,
+      },
+    };
+  };
   const here = state.positions.filter((p) => p.market === market);
   const starts = here.map((p) => opened(p.id)).filter((x): x is number => x !== undefined);
   const since = starts.length ? Math.min(...starts) : undefined;
@@ -41,7 +80,6 @@ export function useLevels(): { levels: ChartLevel[]; ground?: { price: bigint; f
   for (const l of levels) {
     const [kind, of] = l.id.split(":");
     const id = Number(of);
-    if (l.id === "end") continue;
     if (kind === "in") {
       const p = here.find((x) => x.id === id);
       const worth = p ? positionPnl(p.side, p.notional, p.entry, p.mark) : 0n;
@@ -65,6 +103,9 @@ export function useLevels(): { levels: ChartLevel[]; ground?: { price: bigint; f
     if (kind === "stopLoss" || kind === "takeProfit") {
       const stop = kind === "stopLoss";
       const held = here.some((x) => x.id === id);
+      // The exits of an order being cancelled go with it.
+      const parent = held ? undefined : state.orders.find((x) => x.id === id);
+      if (parent && cancelOf(parent)) continue;
       const unsaved = held && edit?.position === id && edit[kind] !== undefined;
       const word = stop ? "Stop" : "Profit";
       out.push({
@@ -92,6 +133,12 @@ export function useLevels(): { levels: ChartLevel[]; ground?: { price: bigint; f
     }
     if (kind === "order") {
       const o = state.orders.find((x) => x.id === id);
+      const gone = o && cancelOf(o);
+      if (o && gone) {
+        const e = ending(o, gone.from, l);
+        if (e) out.push(e);
+        continue;
+      }
       // A cancel counts from the price after its ledger on: once its price is being made, it fills whatever is sent.
       const cancels = may && !a.locked && o && !acts.isEnding(o) && !acts.isSet(o) ? o : undefined;
       const base = l.title.replace(", reached", "");
@@ -134,6 +181,15 @@ export function useLevels(): { levels: ChartLevel[]; ground?: { price: bigint; f
     }
     out.push(l);
   }
+  // Waiting orders whose cancel is on chain: lib/levels.ts leaves them out.
+  for (const o of state.orders) {
+    if (o.cancel_from === U64_MAX || (o.req.tag !== "Limit" && o.req.tag !== "Stop")) continue;
+    const r = o.req.values[0];
+    if (r.market !== market) continue;
+    const title = `${r.side === Side.Long ? "Buy" : "Sell"} ${o.req.tag.toLowerCase()}${o.triggered ? ", reached" : ""}`;
+    const e = ending(o, o.cancel_from, { id: `order:${o.id}`, price: r.price, title, note: tokens(r.notional), ink: "order", dashed: true });
+    if (e) out.push(e);
+  }
 
   // Where the challenge ends: with the order being written when it has a size, else with what is open now.
   const hypothetical = order.sized;
@@ -168,6 +224,7 @@ export function useLevels(): { levels: ChartLevel[]; ground?: { price: bigint; f
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const hms = (unix: bigint | number) => clock(unix).slice(0, 8);
 
 /** The newest candle's time: what is being written starts there. */
 const list = (t: ReturnType<typeof useTerm>): number | undefined => {

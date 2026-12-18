@@ -13,15 +13,12 @@ const entry = (id: number, tag: "Limit" | "Stop" | "Open", side: Side, price: bi
 const exits = (id: number, position: number, stop: bigint | null, take: bigint | null, more = {}) =>
   ({ id, active_from: 0n, cancel_from: U64_MAX, triggered: false, req: { tag: "Brackets", values: [{ position, stop_loss: stop, take_profit: take }] }, ...more }) as never;
 
-const lines = (o: { positions?: never[]; orders?: never[]; market?: number; draft?: Partial<Draft>; edit?: Edit; setEdit?: (e: Edit) => void; change?: (p: Partial<Draft>) => void; floor?: bigint }) =>
+const lines = (o: { positions?: never[]; orders?: never[]; market?: number; draft?: Partial<Draft>; edit?: Edit; setEdit?: (e: Edit) => void; change?: (p: Partial<Draft>) => void }) =>
   levelsOf({
     state: { positions: o.positions ?? [], orders: o.orders ?? [] },
-    equity: 10_500n * T,
-    marks: new Map([[0, 105n * P]]),
     decimals: 14,
     feePpm: 450,
     market: o.market ?? 0,
-    floor: o.floor ?? 9_500n * T,
     draft: o.draft && { ...EMPTY, ...o.draft },
     edit: o.edit,
     change: o.change ?? (() => undefined),
@@ -29,15 +26,15 @@ const lines = (o: { positions?: never[]; orders?: never[]; market?: number; draf
   });
 const told = (l: ReturnType<typeof lines>) => l.map((x) => `${x.id} ${x.title} ${Number(x.price / (P / 100n)) / 100}${x.note ? ` (${x.note})` : ""}`);
 
-test("a position shows its entry with its profit, its exits, and where it ends the challenge", () => {
-  // 100 units: 10 below the price now, they have lost the 1,000 above the floor.
+test("a position shows its entry with its profit, and its exits", () => {
   assert.deepEqual(told(lines({ positions: [long], orders: [exits(2, 1, 96n * P, 120n * P)] })), [
     "in:1 Long 10,000 100 (+500.00)",
     // 100 units, and 4.50 for each of the two fills.
     "stopLoss:1 Stop loss 96 (-409.00)",
     "takeProfit:1 Take profit 120 (+1,991.00)",
-    "end Challenge ends 95",
   ]);
+  // Where the challenge would end is no line of these: the chart draws the loss limits of the order form.
+  assert.equal(lines({ positions: [long], orders: [exits(2, 1, 96n * P, 120n * P)] }).some((l) => l.ink === "floor"), false);
   assert.deepEqual(lines({ positions: [long], market: 1 }), [], "another market's chart has none of it");
 });
 

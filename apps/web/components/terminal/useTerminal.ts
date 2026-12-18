@@ -137,12 +137,9 @@ export function useBase({ id, product, a, prices, alerts }: Pick<Base, "id" | "p
       live && setup && s
         ? levelsOf({
             state: live.view.state,
-            equity: live.view.equity,
-            marks: live.marks,
             decimals: setup.decimals,
             feePpm: setup.info.limits.fee_ppm,
             market,
-            floor: s.floor,
             draft: may ? draft : undefined,
             edit,
             change,

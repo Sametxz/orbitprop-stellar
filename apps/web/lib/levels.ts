@@ -1,14 +1,14 @@
 // The lines and arrows on the chart: positions, waiting orders, their exits,
-// where the challenge ends, what is being typed, and past fills.
+// what is being typed, and past fills. Where the challenge would end is drawn
+// from the order form's loss limits (useOrder), with the order being typed.
 
 import { Side, U64_MAX, positionPnl, type AccountHistory, type AccountState } from "@orbitprop/sdk";
 import { exitsOf, type Edit } from "./exits.ts";
 import { signed, tokens, typed } from "./format.ts";
-import { feeOf, floorPrice, readNumber, type Draft } from "./order.ts";
-import { inReach } from "./risk.ts";
+import { feeOf, readNumber, type Draft } from "./order.ts";
 
-/** What a line stands for; the chart has a colour for each. */
-export type Ink = "entry" | "order" | "stop" | "profit" | "floor" | "draft";
+/** What a line stands for; the chart has a colour for each. An alert is the reader's own, kept in the browser (lib/price-alerts.ts). */
+export type Ink = "entry" | "order" | "stop" | "profit" | "floor" | "draft" | "alert";
 
 /** A price with a name. */
 export interface Level {
@@ -40,14 +40,9 @@ const EXITS = [
 /** The lines of one market. */
 export function levelsOf(o: {
   state: Pick<AccountState, "positions" | "orders">;
-  equity: bigint;
-  /** The last price of each market with a position. */
-  marks: ReadonlyMap<number, bigint>;
   decimals: number;
   feePpm: number;
   market: number;
-  /** The equity below which the challenge ends. */
-  floor: bigint;
   /** The order form, when the reader may trade. */
   draft?: Draft;
   edit?: Edit;
@@ -55,7 +50,7 @@ export function levelsOf(o: {
   /** Set when the exits of a position can be dragged. */
   setEdit?: (e: Edit) => void;
 }): Level[] {
-  const { state, equity, decimals, market, draft, edit, change, setEdit } = o;
+  const { state, decimals, market, draft, edit, change, setEdit } = o;
   const out: Level[] = [];
   const read = (text: string) => readNumber(text, decimals).value;
   const write = (v: bigint) => typed(v, decimals);
@@ -100,10 +95,6 @@ export function levelsOf(o: {
       dashed: true,
     });
   }
-  const mark = o.marks.get(market);
-  const end = inReach(floorPrice(market, state.positions, mark, equity, o.floor), mark);
-  if (end !== undefined) out.push({ id: "end", price: end, title: "Challenge ends", ink: "floor", dashed: false });
-
   if (draft) {
     const buy = draft.side === Side.Long;
     const add = (key: "trigger" | "stopLoss" | "takeProfit", title: string, ink: Ink) => {

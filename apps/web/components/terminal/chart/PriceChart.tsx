@@ -34,6 +34,8 @@ export interface ChartLevel extends Level {
   tag?: Omit<TagOf, "id" | "price" | "value" | "can" | "remove">;
   /** Unix seconds from which its line is drawn: when its position opened, or its order was placed. */
   from?: number;
+  /** Cancelled, though it may still fill: its line and its tag are faint. */
+  faint?: boolean;
 }
 
 /** A price somebody points at, and where that is in the window. */
@@ -60,7 +62,7 @@ const SLACK = 4;
 /** Between the tags and the price axis. */
 const GAP = 6;
 
-const KIND: Record<Ink, string> = { entry: "", order: "order", stop: "stop", profit: "profit", floor: "limit", draft: "draft" };
+const KIND: Record<Ink, string> = { entry: "", order: "order", stop: "stop", profit: "profit", floor: "limit", draft: "draft", alert: "alert" };
 
 /** A number of the chart as a price. */
 const show = (v: number) => price(BigInt(Math.round(v * 1e6)), 6);
@@ -116,6 +118,8 @@ export interface PriceChartProps {
   onDraw: (next: Drawing[]) => void;
   /** Offers what can be done at a price: from the + at the price axis and the right button. */
   onPick?: (at: Pick) => void;
+  /** What the + says it offers. */
+  pickLabel?: string;
 }
 
 /**
@@ -422,6 +426,8 @@ export function PriceChart(props: PriceChartProps) {
         dashed: l.dashed,
         movable: !!l.onMove,
         from: (l as ChartLevel).from,
+        quiet: l.ink === "alert",
+        faint: (l as ChartLevel).faint,
       })),
     );
     // Has the axis measured again, also when a level only went away.
@@ -470,6 +476,8 @@ export function PriceChart(props: PriceChartProps) {
     price: price(l.price, decimals, digits),
     value: Number(l.price) / scale,
     tip: l.tag?.tip,
+    bell: l.ink === "alert",
+    faint: l.faint,
     can: !!l.onMove,
     remove: l.onRemove && { label: l.removeLabel ?? `Remove the ${l.title.toLowerCase()}`, run: l.onRemove },
   }));
@@ -515,7 +523,7 @@ export function PriceChart(props: PriceChartProps) {
       )}
       <p className="cross" ref={cross} hidden />
       {props.onPick && (
-        <button type="button" className="aim" hidden ref={hand.aim} aria-label="Order at this price" title="Order at this price" onClick={hand.pick}>
+        <button type="button" className="aim" hidden ref={hand.aim} aria-label={props.pickLabel ?? "Order at this price"} title={props.pickLabel ?? "Order at this price"} onClick={hand.pick}>
           <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
             <path d="M9 4v10M4 9h10" />
           </svg>
@@ -734,8 +742,9 @@ function useHand(box: RefObject<HTMLDivElement | null>, frame: RefObject<HTMLDiv
         c.lines.setOver(hit?.id);
         const grip = p.on && !tool && !hit ? c.sketch.at(p.x, p.y, false) : undefined;
         el.dataset.over = tool ? "" : hit ? "level" : grip ? "drawing" : "";
-        // The + follows the pointer along the axis, to the left of the tags.
-        aimed.current = p.on && !tool ? { y: p.y } : undefined;
+        // The + follows the pointer along the axis, to the left of the tags; over a line that can be
+        // dragged it steps aside, so that the line is taken there and not the +.
+        aimed.current = p.on && !tool && !hit ? { y: p.y } : undefined;
         if (aim.current) {
           aim.current.hidden = !aimed.current;
           const width = c.api.paneSize().width;

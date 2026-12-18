@@ -22,6 +22,8 @@
   --chart-profit: #5cc0a0;
   --chart-floor: #e08a63;
   --chart-draft: #ebe08a;
+  /* The reader's price alerts: quiet, as the names of the axis. */
+  --chart-alert: #879799;
   display: grid;
   grid-template: 38px minmax(0, 1fr) / 40px minmax(0, 1fr);
 }
@@ -34,7 +36,9 @@
   min-width: 0;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
-  overflow: hidden;
+  /* Cut what does not fit at the side, but let its menus drop over the chart. */
+  overflow-x: clip;
+  overflow-y: visible;
 }
 .term .t-cbar .line1,
 .term .t-cbar .line2,
@@ -69,6 +73,11 @@
   font: 560 18px/22px var(--sans);
   font-stretch: 92%;
 }
+.term .t-cbar .lastt {
+  margin: 2px 10px 0 -4px;
+  color: var(--label);
+  font-size: 11px;
+}
 .term .t-cbar .chg {
   font-size: 13px;
 }
@@ -88,7 +97,8 @@
 }
 .term .t-cbar .pick button,
 .term .t-cbar .tool,
-.term .t-cbar .ind > button {
+.term .t-cbar .ind > button,
+.term .t-cbar .bell > button {
   height: 26px;
   min-width: 32px;
   padding: 0 7px;
@@ -101,7 +111,18 @@
   place-items: center;
   padding: 0;
 }
-.term .t-cbar :is(.pick button, .tool, .ind > button):hover {
+.term .t-cbar .bell > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-left: 2px;
+}
+.term .t-cbar .bell i {
+  color: var(--soft);
+  font-style: normal;
+}
+.term .t-cbar :is(.pick button, .tool, .ind > button, .bell > button):hover {
   color: var(--text);
   background: var(--field);
 }
@@ -144,8 +165,11 @@
 .term .t-cbar .pair b {
   font-weight: 450;
 }
-.term .t-cbar :is(.mk, .ind) .t-pop {
+.term .t-cbar :is(.mk, .ind, .bell) .t-pop {
   min-width: 250px;
+}
+.term .t-cbar .bell .t-pop {
+  width: 280px;
 }
 
 /* Lists of the bar (Menu of ui.tsx): a market per row, a check per indicator. */
@@ -157,7 +181,7 @@
   flex: 1;
 }
 .term .t-chart .t-pop .item[aria-current="true"],
-.term .t-chart .t-pop .item[aria-checked="true"] {
+.term .t-chart .t-pop .item[aria-pressed="true"] {
   color: var(--text);
 }
 .term .t-chart .t-pop .item .w {
@@ -175,7 +199,7 @@
   border-radius: 2px;
   color: transparent;
 }
-.term .t-chart .t-pop [aria-checked="true"] .box {
+.term .t-chart .t-pop [aria-pressed="true"] .box {
   background: var(--sulphur);
   border-color: var(--sulphur);
   color: var(--ink);
@@ -184,8 +208,44 @@
   width: 12px;
   height: 2px;
 }
+.term .t-chart .t-pop .sws {
+  display: flex;
+}
 .term .t-chart .t-pop .sw + .sw {
   margin-left: -6px;
+}
+/* The price alerts of the market on screen: a row each, with its cross. */
+.term .t-chart .t-pop .title {
+  padding: 6px 12px 4px;
+  color: var(--label);
+}
+.term .t-chart .t-pop .arow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 0 6px 0 12px;
+  color: var(--text);
+}
+.term .t-chart .t-pop .arow .grow {
+  flex: 1;
+}
+.term .t-chart .t-pop .arow button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  min-height: 24px;
+  padding: 0;
+  color: var(--label);
+}
+.term .t-chart .t-pop .arow button:hover {
+  color: var(--text);
+}
+.term .t-chart .t-pop .say {
+  padding: 6px 12px;
+  color: var(--soft);
+  white-space: normal;
 }
 
 /* ---------- the tool rail */
@@ -407,6 +467,30 @@
   --c: var(--sulphur);
   --t: var(--sulphur-t);
 }
+/* An order whose cancel has landed, while a price may still fill it. */
+.term .tag.faint {
+  opacity: 0.55;
+}
+.term .tag.faint .hold {
+  grid-template-columns: minmax(0, 1fr) 0 auto;
+}
+.term .tag.alert {
+  --c: var(--soft);
+  --t: var(--text-t);
+}
+/* A price alert's tag: a small bell, and how far it is. */
+.term .tag .hold.bell {
+  grid-template-columns: 12px auto;
+  gap: 6px;
+  width: auto;
+  min-width: 0;
+  padding: 0 2px 0 7px;
+}
+.term .tag .hold.bell :is(.name, .away) {
+  display: grid;
+  place-items: center;
+  color: var(--label);
+}
 .term .tag .box {
   display: flex;
   align-items: center;
@@ -597,10 +681,22 @@
   border: 0;
   background: var(--line);
 }
+.term .t-atprice .ic {
+  display: grid;
+  place-items: center;
+  color: var(--label);
+}
 .term .t-atprice .say {
   padding: 0 12px 6px;
   color: var(--soft);
   white-space: normal;
+}
+
+/* ---------- what came of a price alert, in the frame's place for messages (Status.tsx Toasts) */
+.term .toast.alert .mark {
+  display: grid;
+  place-items: center;
+  color: var(--soft);
 }
 
 /* ---------- full screen: the chart alone over the window (frame.css places it) */
@@ -614,8 +710,9 @@
     display: none;
   }
 }
+/* The change is in the list of markets too: here it makes room for the last price's time. */
 @media (max-width: 1100px) and (min-width: 1000px) {
-  .term .t-cbar .pair .wordy {
+  .term .t-cbar .chg {
     display: none;
   }
 }
@@ -649,10 +746,30 @@
     padding: 0 8px;
     border-bottom: 1px solid var(--line);
   }
-  .term .t-cbar :is(.pick button, .tool, .ind > button) {
+  .term .t-cbar :is(.pick button, .tool, .ind > button, .bell > button) {
     height: 44px;
-    min-width: 40px;
+    min-width: 36px;
     background: none !important;
+  }
+  /* Room in the second row for the bell of the alerts. */
+  .term .t-cbar .line2 .sep {
+    margin: 0 3px;
+  }
+  .term .t-cbar .bell > button {
+    min-width: 40px;
+    margin-left: 0;
+  }
+  .term .t-cbar .bell .t-pop {
+    right: 0;
+    left: auto;
+    max-width: calc(100vw - 16px);
+  }
+  .term .t-cbar .lastt {
+    margin-right: 8px;
+  }
+  .term .t-chart .t-pop .arow button {
+    width: 44px;
+    min-height: 44px;
   }
   .term .t-cbar .pick button[aria-pressed="true"] {
     border-radius: 0;
@@ -676,6 +793,13 @@
   }
   .term .tag .hold.wide {
     min-width: 112px;
+  }
+  .term .tag .hold.bell {
+    width: auto;
+    padding: 0 2px 0 6px;
+  }
+  .term .tag.faint .hold {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .term .tag .cell,
   .term .cross {

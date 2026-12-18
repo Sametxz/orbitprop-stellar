@@ -33,6 +33,21 @@ export function alertAt(id: string, market: number, price: bigint, last: Print |
   return { id, market, price: String(price), above: price > last.price, since: Number(last.tick) };
 }
 
+/** `list` with `a` in it, unless an alert of its market waits at its price already; the oldest go when there are too many. */
+export function addAlert(list: readonly PriceAlert[], a: PriceAlert): PriceAlert[] {
+  if (list.some((x) => x.market === a.market && x.price === a.price)) return [...list];
+  return [...list, a].slice(-MOST_ALERTS);
+}
+
+/**
+ * `list` with alert `id` moved to `price`: it waits for that price from `last`,
+ * the newest price of its market, on the side it is on now. At the last price
+ * itself, or without one, it stays where it was.
+ */
+export function moveAlert(list: readonly PriceAlert[], id: string, price: bigint, last: Print | undefined): PriceAlert[] {
+  return list.map((a) => (a.id === id ? (alertAt(a.id, a.market, price, last) ?? a) : a));
+}
+
 /** The first price of `prints`, oldest first, that rings it. */
 export const rung = (a: PriceAlert, prints: readonly Print[]): Print | undefined => {
   const at = BigInt(a.price);
