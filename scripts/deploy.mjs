@@ -51,6 +51,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { adapterDeployArgs, adapterKey } from "./lib/adapter.mjs";
 import { recordedHashes, refuseRun } from "./lib/ci.mjs";
 import { moveFree } from "./lib/move.mjs";
 import { ASSETS, DECIMALS, RESOLUTION, syntheticSeries } from "./lib/series.mjs";
@@ -407,18 +408,17 @@ function archivedAssets(products) {
   return archived;
 }
 
-/** Deploy a reflector-adapter over `source` for `archived`. */
-function deployAdapter(source, archived) {
+/**
+ * Deploy a reflector-adapter over `source` for `archived`, with a new key:
+ * its constructor calls the feed, which must not get the deployer's
+ * authorisation (see lib/adapter.mjs).
+ */
+async function deployAdapter(source, archived) {
   console.log(`   wrap the price feed ${source} with reflector-adapter (${archived.join(", ")})`);
   const wasm = join(wasmDir, "reflector_adapter.wasm");
-  const id = stellar(
-    [
-      "contract", "deploy", "--wasm", wasm, "--source", DEPLOYER, "--",
-      "--source", source,
-      "--assets", JSON.stringify(archived.map((sym) => ({ Other: sym }))),
-    ],
-    { quiet: true },
-  );
+  const key = adapterKey(NETWORK);
+  await fundedKey(key);
+  const id = stellar(adapterDeployArgs({ wasm, key, feed: source, assets: archived }), { quiet: true });
   return { id, wasmSha256: sha256File(wasm), source, labels: "start", ...(build ? { build } : {}) };
 }
 
@@ -648,7 +648,7 @@ async function redeployProgram() {
     const has = adapter ? invoke(adapter.id, "assets", {}, { send: "no" }).map((a) => a.Other) : [];
     if (archived.some((sym) => !has.includes(sym))) {
       const old = adapter;
-      adapter = deployAdapter(feed(c.demo_oracle.id), archived);
+      adapter = await deployAdapter(feed(c.demo_oracle.id), archived);
       if (old) Object.assign(adapter, { replaces: [old.id, ...(old.replaces ?? [])] }, old.earlier && { earlier: old.earlier });
     }
   }
@@ -757,7 +757,7 @@ async function main() {
   const products = parseToml(readFileSync(join(root, "config", "products.toml"), "utf8"));
   for (const [key, p] of Object.entries(products)) checkProduct(key, p);
   const archived = archivedAssets(products);
-  const adapter = network.reflector && archived.length > 0 ? deployAdapter(feed(oracle), archived) : undefined;
+  const adapter = network.reflector && archived.length > 0 ? await deployAdapter(feed(oracle), archived) : undefined;
 
   console.log("4/6 deploy venue");
   const venueWasm = join(wasmDir, "venue.wasm");
