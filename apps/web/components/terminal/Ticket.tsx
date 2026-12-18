@@ -1,11 +1,13 @@
 "use client";
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { Side } from "@orbitprop/sdk";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Side, U64_MAX } from "@orbitprop/sdk";
 import { Button, Inline, Spinner, minutes, useClock } from "@/components/app/Status";
+import { entryOf } from "@/lib/flow";
 import { clock, money, price, signed, signedPercent, tokens, typed, units } from "@/lib/format";
 import { fillOf } from "@/lib/market";
 import type { Kind } from "@/lib/order";
+import { stillCounts } from "@/lib/rewrite";
 import { share } from "@/lib/risk";
 import { useDesk } from "./desk";
 import { toneOf } from "./ui";
@@ -19,6 +21,11 @@ const PARTS = [10, 25, 50, 100];
 const RISKS = ["0.25", "0.5", "1", "2"];
 
 const hms = (tick: bigint | number) => clock(tick).slice(0, 8);
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "a", "a and b", "a, b and c" */
+const listOf = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+/** "order", "limit", "stop" */
+const kindOf = (tag: string) => (tag === "Open" ? "order" : tag.toLowerCase());
 const focusOn = (id: string) => document.getElementById(id)?.focus();
 /** Keeps the keyboard in the form when what had it goes away. */
 const keepFocus = () => setTimeout(() => (document.activeElement === document.body || !document.activeElement) && focusOn("t-size"), 0);
@@ -51,6 +58,27 @@ export function Ticket() {
   };
   const send = () => void o.send();
 
+  // A waiting entry put back into the form from elsewhere comes with its kind and its price
+  // (the form's own kinds start without one): the keyboard goes to the price.
+  const kindWas = useRef(d.kind);
+  useEffect(() => {
+    if (d.kind !== kindWas.current && d.kind !== "market" && d.trigger !== "") focusOn("t-trigger");
+    kindWas.current = d.kind;
+  }, [d.kind, d.trigger]);
+
+  // Cancelled entries: each keeps its place among the positions until the price it is cancelled
+  // from is known, and one of the market on screen may still fill at the price whose time has begun.
+  const { orders, positions } = t.live.view.state;
+  const { resolution: res, finality_lag: lag } = info;
+  const leaving = orders.filter((x) => x.cancel_from !== U64_MAX && entryOf(x.req));
+  const now = Math.floor(useClock(a, leaving.length > 0));
+  const ghosts = leaving.flatMap((x) => {
+    const left = entryOf(x.req)!.market === t.market && stillCounts(x, { resolution: res, lag, now: BigInt(now) });
+    return left ? [{ id: x.id, kind: kindOf(x.req.tag), ...left }] : [];
+  });
+  const ghost = ghosts.reduce<(typeof ghosts)[number] | undefined>((x, y) => (x && x.known >= y.known ? x : y), undefined);
+  const freed = leaving.reduce<(typeof leaving)[number] | undefined>((x, y) => (x && x.cancel_from <= y.cancel_from ? x : y), undefined);
+
   // What is wrong with a field; one thing is said at a time, the first field first.
   const bad = {
     trigger: c.problems.trigger,
@@ -60,14 +88,41 @@ export function Ticket() {
   };
   const wrong = bad.trigger ?? bad.stopLoss ?? bad.takeProfit ?? bad.size;
   const max = info.limits.max_positions;
-  const room = t.limits.daily.left < t.limits.maxLoss.left ? t.limits.daily.left : t.limits.maxLoss.left;
+  // Both limits count down with every loss; the daily one starts again tomorrow, the other does not.
+  const { daily, maxLoss } = t.limits;
+  const room = daily.left < maxLoss.left ? daily.left : maxLoss.left;
   const exits = c.stopLoss !== undefined || c.takeProfit !== undefined;
   const against = o.against.reduce((sum, p) => sum + p.notional, 0n);
-  const said: Array<[boolean, string, "bad" | "calm"]> = [
+  const several = ghosts.length > 1;
+  const said: Array<[boolean, ReactNode, "bad" | "calm"]> = [
     [!!wrong, wrong ?? "", "bad"],
-    [o.full, o.waiting ? `Open positions and orders waiting to open one come to ${max}, the most this plan allows.` : `All ${max} positions are in use.`, "bad"],
+    [
+      o.full,
+      <>
+        {o.waiting ? `Open positions and orders waiting to open one come to ${max}, the most this plan allows.` : `All ${max} positions are in use.`}
+        {freed && (
+          <>
+            {" "}
+            {upper(kindOf(freed.req.tag))} #{freed.id} is cancelled but counts until the {hms(freed.cancel_from)} price is known
+            <Countdown at={freed.cancel_from + lag} now={now} comma />.
+          </>
+        )}
+      </>,
+      "bad",
+    ],
     [o.crowded, `The account holds too many orders for this one${exits ? " and its exits" : ""}: a place is kept to close each position. Cancel an order first.`, "bad"],
     [o.doomed, `This order would end the challenge as it fills: its fee of ${tokens(c.fee, 4)} USD takes the equity below ${o.ends.fatal === "daily" ? "today’s loss limit" : "the max-loss floor"}.`, "bad"],
+    // A cancel counts from the next price on: until the one that has begun is known, the old entry may still open.
+    [
+      !!ghost,
+      ghost && (
+        <>
+          {upper(listOf(ghosts.map((g) => `${g.kind} #${g.id}`)))} {several ? "are" : "is"} cancelled but can still fill {several ? "until" : "at"} the {hms(ghost.tick)} price, known
+          <Countdown at={ghost.known} now={now} />. Sent before then, this one could open beside {several ? "them" : "it"}.
+        </>
+      ),
+      "calm",
+    ],
     [o.beforeStop, `The challenge would end before this stop loss: only ${money(room)} USD is left above the loss floor.`, "bad"],
     [o.starves, "It takes margin that your waiting limits have set aside: they are cancelled when their price comes, unless enough is free again.", "bad"],
     [o.tight, `Above ${tokens(o.most, 0)} it may be cancelled: prices can move before it fills, and waiting orders need margin too.`, "bad"],
@@ -82,7 +137,12 @@ export function Ticket() {
   const lossAt = o.sized && c.risk !== undefined ? -(c.risk + fees) : undefined;
   const winAt = o.sized && c.gain !== undefined ? c.gain - fees : undefined;
   const losses = lossAt !== undefined && lossAt < 0n ? room / -lossAt : undefined;
-  const here = t.live.view.state.positions.some((p) => p.market === t.market);
+  const nearer =
+    daily.left <= maxLoss.left
+      ? `Counted to the daily limit, the nearer one: ${money(daily.left)} USD left today, against ${money(maxLoss.left)} USD to the max loss.`
+      : `Counted to the max loss, the nearer one: ${money(maxLoss.left)} USD left, against ${money(daily.left)} USD to today’s daily limit.`;
+  const lossesTitle = lossAt === undefined ? nearer : `${nearer} A loss like this one is ${money(-lossAt)} USD, with the fees of both fills.`;
+  const here = positions.some((p) => p.market === t.market);
   const end = (v: bigint | undefined) => {
     if (o.mark === undefined || (o.sized && o.at === undefined)) return <Dash />;
     if (!o.sized && !here) return <span className="dim">no position</span>;
@@ -158,7 +218,7 @@ export function Ticket() {
         <Field id="t-sl" name="Stop loss" value={d.stopLoss} placeholder="" bad={!!bad.stopLoss} onChange={(v) => t.change({ stopLoss: v })}>
           {d.stopLoss ? (
             <>
-              <Result v={lossAt} away={away(c.stopLoss, o.at)} from={from} start={start} />
+              <Result v={lossAt} away={away(c.stopLoss, o.at)} from={from} start={start} worse />
               <X what="stop loss" onClick={() => drop("stopLoss", "t-sl")} />
             </>
           ) : (
@@ -220,7 +280,7 @@ export function Ticket() {
         <span>{c.notional !== undefined && o.at ? `≈ ${units(c.notional, o.at, decimals)} ${o.name}` : ""}</span>
       </p>
       <dl className="t-lines">
-        <Line name="Losses like this left today">
+        <Line name="Losses like this before a limit" title={lossesTitle}>
           {losses === undefined ? <Dash /> : <span className={losses === 0n ? "floor" : undefined}>{losses > 99n ? "over 99" : String(losses)}</span>}
         </Line>
         <Line name="Daily limit hit at">{end(o.ends.daily)}</Line>
@@ -228,11 +288,17 @@ export function Ticket() {
         <Line name="Margin">
           {o.sized ? (
             <>
-              {money(c.margin)} <span className="dim">of {money(o.free)}</span>
+              {money(c.margin)} <span className="dim">of {money(o.free)} free</span>
             </>
           ) : (
             <span className="dim">{money(o.free)} free</span>
           )}
+        </Line>
+        <Line
+          name={o.sized ? "In use after it" : "In use"}
+          title={o.sized ? "Margin that the open positions and this order use once it has filled, of the equity" : "Margin that the open positions use, of the equity"}
+        >
+          {money(o.sized ? o.inUse + c.margin : o.inUse)} <span className="dim">of {money(t.live.view.equity)}</span>
         </Line>
         <Line name="Fee at each fill">
           {o.sized ? (
@@ -245,11 +311,11 @@ export function Ticket() {
         </Line>
       </dl>
       {exits && (
-        <p className="t-small">
-          {c.stopLoss !== undefined && "A stop loss fills at the price after the one that reaches it, which can be worse. "}
-          {a.separate
-            ? `Your wallet signs in its own window, so the ${names} take${both ? "" : "s"} a second click.`
-            : `The ${names} follow${both ? "" : "s"} in a second transaction${a.asks("open") ? ": your wallet asks twice" : ""}.`}
+        // Where nothing more is asked of the trader, a short window leaves it out.
+        <p className={a.separate || a.asks("open") ? "t-small" : "t-small t-quiet"}>
+          {both ? "The exits follow" : `The ${names} follows`}
+          {a.separate ? " with a second click: your wallet signs in its own window." : ` in a second transaction${a.asks("open") ? ": your wallet asks twice" : ""}.`}
+          {c.stopLoss !== undefined && ` ${both ? "A stop loss" : "It"} fills at the price after the one that reaches it.`}
         </p>
       )}
       <div className="t-go">
@@ -300,6 +366,29 @@ function Hint({ kind }: { kind: Kind }) {
       Fills at the <b>{hms(f.tick)}</b> price, known in <b>{minutes(Math.max(0, Math.ceil(f.known - now)))}</b>
       <span className="t-long">, not at the one on screen</span>.
     </p>
+  );
+}
+
+/** " in 3:12" to a time, read out once as the time itself; "due now" once it has come. */
+function Countdown({ at, now, comma }: { at: bigint; now: number; comma?: boolean }) {
+  const left = Number(at) - now;
+  const sep = comma ? ", " : " ";
+  return (
+    <>
+      <span aria-hidden="true">
+        {sep}
+        {left > 0 ? (
+          <>
+            in <b>{minutes(left)}</b>
+          </>
+        ) : (
+          "due now"
+        )}
+      </span>
+      <span className="sr">
+        {sep}at {clock(at)}
+      </span>
+    </>
   );
 }
 
@@ -364,8 +453,11 @@ const X = ({ what, onClick }: { what: string; onClick: () => void }) => (
   </button>
 );
 
-/** What an exit comes to with the fees of both fills; only how far it is while there is no size. */
-function Result({ v, away, from, start }: { v?: bigint; away: string; from: string; start: bigint }) {
+/**
+ * What an exit comes to with the fees of both fills, in USD and of the
+ * account (its starting balance); only how far it is while there is no size.
+ */
+function Result({ v, away, from, start, worse }: { v?: bigint; away: string; from: string; start: bigint; worse?: boolean }) {
   if (v === undefined) {
     return (
       <span className="dim" title={away ? `${away} from ${from}` : undefined}>
@@ -373,15 +465,18 @@ function Result({ v, away, from, start }: { v?: bigint; away: string; from: stri
       </span>
     );
   }
+  const part = signedPercent(share(v, start));
+  const later = worse ? " It fills at the price after the one that reaches it, which can be worse." : "";
   return (
-    <span className={toneOf(v)} title={`${away} from ${from}. With the fees of both fills: ${signedPercent(share(v, start))} of the starting balance.`}>
-      {signed(v)}
+    <span className="t-res" title={`${away} from ${from}. With the fees of both fills: ${signed(v)} USD, ${part} of the starting balance, ${tokens(start, 0)} USD.${later}`}>
+      <span className={toneOf(v)}>{signed(v)}</span>
+      <span className="dim">{part}</span>
     </span>
   );
 }
 
-const Line = ({ name, children }: { name: string; children: ReactNode }) => (
-  <div>
+const Line = ({ name, title, children }: { name: string; title?: string; children: ReactNode }) => (
+  <div title={title}>
     <dt>{name}</dt>
     <dd>{children}</dd>
   </div>

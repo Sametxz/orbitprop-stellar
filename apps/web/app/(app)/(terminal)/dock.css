@@ -66,7 +66,7 @@
 .term .t-ticket {
   display: grid;
   align-content: start;
-  gap: 6px;
+  gap: 5px;
   padding: 10px 12px 0;
   scrollbar-width: thin;
   scrollbar-color: var(--edge) transparent;
@@ -197,6 +197,16 @@
 }
 .term .t-x:hover {
   color: var(--text);
+}
+/* What an exit comes to: USD over the part of the account. */
+.term .t-res {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 14px;
+}
+.term .t-res .dim {
+  font-size: 11px;
 }
 .term .t-both {
   display: contents;
@@ -485,7 +495,7 @@
 /* ---------- a window under 801 high: the button stays in view */
 @media (max-height: 800px) and (min-width: 1000px) {
   .term .t-ticket {
-    gap: 5px;
+    gap: 4px;
     padding-top: 8px;
   }
   .term .t-sides {
@@ -504,11 +514,35 @@
   .term .t-go .status {
     min-height: 16px;
   }
-  .term .t-long {
+  .term .t-long,
+  .term .t-small.t-quiet {
     display: none;
   }
   .term .t-go {
-    padding-bottom: 8px;
+    gap: 4px;
+    padding-bottom: 6px;
+  }
+  .term .t-mrow {
+    height: 24px;
+  }
+}
+
+/* While the form goes on under its button, a line marks the edge (a timeline of its own scroll: none while nothing scrolls). */
+@supports (animation-timeline: scroll()) {
+  @media (min-width: 1000px) {
+    .term .t-go {
+      animation: t-under linear both;
+      animation-timeline: scroll(nearest block);
+    }
+  }
+}
+@keyframes t-under {
+  0%,
+  99% {
+    box-shadow: 0 -1px var(--line);
+  }
+  100% {
+    box-shadow: 0 0 transparent;
   }
 }
 
@@ -579,8 +613,16 @@
   .term .t-both .t-out > span {
     position: absolute;
     top: 7px;
-    right: 38px;
+    right: 32px;
     line-height: 16px;
+  }
+  /* USD beside the name, the part of the account beside the price. */
+  .term .t-both .t-res {
+    bottom: 9px;
+    justify-content: space-between;
+  }
+  .term .t-both .t-f:has(.t-res) input {
+    padding-right: 44px;
   }
   .term .t-both .t-put {
     height: 100%;
@@ -590,6 +632,7 @@
     line-height: 16px;
   }
   .term .t-both .t-x {
+    width: 30px;
     height: 100%;
   }
   .term .t-lines > div {
