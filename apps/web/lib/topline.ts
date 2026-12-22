@@ -65,10 +65,15 @@ export function endedOf(stage: Stage, h: Pick<AccountHistory, "halt" | "expired"
   return { label: `Failed ${at(h.halt.tick)}`, text: h.halt.breach === Breach.Daily ? "Below the daily limit" : "Below the max-loss floor" };
 }
 
-/** A loss limit as the bar shows it: how much of what it allows is gone, in money and in % of it. */
-export function lossMeter(a: Pick<Allowance, "left" | "of">): { used: bigint; of: bigint; fill: number } {
-  const used = a.of > a.left ? a.of - a.left : 0n;
-  return { used, of: a.of, fill: fillOf(used, a.of) };
+/**
+ * A loss limit as the bar shows it: how much is gone since where it counts
+ * from, of all there was between that and its floor. Once the max-loss floor
+ * stops at the start, that is more than the plan's trail.
+ */
+export function lossMeter(a: Pick<Allowance, "floor" | "from" | "left">): { used: bigint; of: bigint; fill: number } {
+  const of = a.from > a.floor ? a.from - a.floor : 0n;
+  const used = of > a.left ? of - a.left : 0n;
+  return { used, of, fill: fillOf(used, of) };
 }
 
 /** How far the balance has come towards the target: what it has gained since the start, of what the stage asks. */

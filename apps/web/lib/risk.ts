@@ -25,6 +25,8 @@ export const share = (part: bigint, whole: bigint): number => (whole === 0n ? 0 
 export interface Allowance {
   /** Equity below this ends it. */
   floor: bigint;
+  /** Where it counts from: the balance at 00:00 UTC, or the best balance while the floor trails it. */
+  from: bigint;
   /** What can still be lost, and how much could be when none of it was used. */
   left: bigint;
   of: bigint;
@@ -38,7 +40,7 @@ export const VERY_CLOSE = 90;
 
 /** The day's loss and the loss from the best balance, against what the plan allows. */
 export function allowances(product: Product, s: Standing, day: Pick<AccountState, "sod" | "hwm">): Record<"daily" | "maxLoss", Allowance> {
-  const at = (from: bigint, floor: bigint, of: bigint): Allowance => ({ floor, left: s.equity > floor ? s.equity - floor : 0n, of, used: used(from, s.equity, floor) });
+  const at = (from: bigint, floor: bigint, of: bigint): Allowance => ({ floor, from, left: s.equity > floor ? s.equity - floor : 0n, of, used: used(from, s.equity, floor) });
   return {
     daily: at(day.sod, s.daily, day.sod - s.daily),
     // This floor follows the best balance up, until it is at the starting balance.
@@ -123,8 +125,8 @@ export function endsBeforeStop(stopLoss: bigint, ...[order, at, ...rest]: Parame
  */
 export function targetPrice(market: number, held: readonly Held[], mark: bigint | undefined, equity: bigint, target: bigint, feePpm: number): bigint | undefined {
   const need = target - ifClosed(0n, held, feePpm);
-  const at = priceAt(market, held, mark, equity, need);
-  return at !== undefined && equity >= need ? mark : at;
+  if (mark === undefined || !held.some((p) => p.market === market)) return undefined;
+  return equity >= need ? mark : priceAt(market, held, mark, equity, need);
 }
 
 /** The floor that a falling equity meets first. */

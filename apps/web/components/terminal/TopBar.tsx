@@ -392,7 +392,7 @@ function Figures() {
           {open !== 0n && <small className="tb-pct"> {signedPercent(share(open, s.start))}</small>}
         </dd>
       </div>
-      <div className="tb-f2 tb-today">
+      <div className="tb-f2 tb-today" title="Equity since the 00:00 UTC balance, which the daily limit counts from: open profit included">
         <dt>Today</dt>
         <dd className={toneOf(today)}>
           {signed(today)}
@@ -502,12 +502,15 @@ function Rule(p: {
   title?: string;
   extra?: ReactNode;
   meter?: Meter;
+  /** What the button says to a screen reader, where its figures alone do not. */
+  spoken?: string;
   children: ReactNode;
 }) {
   return (
     <Drop
       className={`tb-rule${p.goal ? " goal" : ""}${p.wide ? " wide" : ""}${p.tone === "accent" ? " ready" : ""}`}
       title={p.title}
+      label={p.spoken}
       width={300}
       align={p.goal ? "end" : "start"}
       button={
@@ -570,22 +573,34 @@ function Rules() {
   /** A loss limit: what of it is gone, red once anything is, of what it allows. */
   const loss = (a: typeof daily) => {
     const m = lossMeter(a);
+    const meter: Meter = { fill: m.fill, tone: a.used >= CLOSE ? "near" : "loss" };
     return {
-      value: <span className={m.used > 0n ? "down" : "dim"}>{money(m.used)}</span>,
-      unit: <> / {money(m.of)}</>,
-      meter: { fill: m.fill, tone: a.used >= CLOSE ? "near" : "loss" } as Meter,
+      // Amber while some of it is used, red once it is close.
+      value: <span className={a.used >= CLOSE ? "down" : m.used > 0n ? "floor" : "dim"}>{money(m.used)}</span>,
+      unit: (
+        <>
+          {" "}
+          / {money(m.of)}
+          <small className="tb-left"> · {money(a.left)} left</small>
+        </>
+      ),
+      meter,
+      said: `${money(m.used)} used of ${money(m.of)}, ${money(a.left)} left`,
     };
   };
   // Measured as if everything were closed now, its fees paid: the target counts the balance with nothing open.
   const goal = targetMeter({ ...s, balance: t.closed });
+  const max = loss(maxLoss);
+  const day = loss(daily);
   return (
     <div className="tb-rules">
-      <Rule label="Max loss" {...loss(maxLoss)} title={`Equity below ${money(maxLoss.floor)} ends the challenge: ${money(maxLoss.left)} left. ${usedText(maxLoss.used)}.`}>
+      <Rule label="Max loss" {...max} spoken={`Max loss: ${max.said}`} title={`Equity below ${money(maxLoss.floor)} ends the challenge: ${money(maxLoss.left)} left. ${usedText(maxLoss.used)}.`}>
         <MaxFacts />
       </Rule>
       <Rule
         label="Daily limit"
-        {...loss(daily)}
+        {...day}
+        spoken={`Daily limit: ${day.said}, new at 00:00 UTC`}
         title={`Equity below ${money(daily.floor)} ends the challenge today: ${money(daily.left)} left. ${usedText(daily.used)} of ${percent(product.limits.daily_bps)}. A new limit counts from the 00:00 UTC price, once it is final.`}
         extra={
           <span className="tb-reset">
@@ -603,13 +618,15 @@ function Rules() {
           label={stage === Stage.Funded ? "Payouts open" : "Target"}
           value={
             goal ? (
-              <span className={toneOf(goal.gained)}>{signed(goal.gained)}</span>
+              // Passed, it is the accent's colour, as the rest of the cell.
+              <span className={next?.kind === "passed" ? undefined : toneOf(goal.gained)}>{signed(goal.gained)}</span>
             ) : (
               "Reached"
             )
           }
           unit={goal && <> / {money(goal.goal)}</>}
           meter={goal && { fill: goal.fill, tone: "goal" }}
+          spoken={goal && `${stage === Stage.Funded ? "Payouts open" : "Target"}: ${signed(goal.gained)} of ${money(goal.goal)} if closed now`}
           tone={next?.kind === "passed" ? "accent" : undefined}
           title={s.target === undefined ? undefined : `${stage === Stage.Funded ? "Payouts open" : "You pass"} at a balance of ${money(s.target)}${toGo > 0n ? `: ${money(toGo)} to go` : ""}. The bar counts the open positions as if they were closed now.`}
         >

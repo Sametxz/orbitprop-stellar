@@ -9,9 +9,11 @@ import { useTerm } from "./useTerminal";
 
 /**
  * Where the account stands, to scale: from where it ends to where it passes,
- * with the start between and the equity on it. Red below the nearer floor,
- * green from the start up. An account that has ended shows its result instead
- * of today's: the notes under it say what ended it.
+ * with the start marked between and the equity on it. Red below the nearer
+ * floor, green from the start up. The names stand at the two ends, where the
+ * marks may not be: the start is named beside the equity. An account that has
+ * ended shows its result instead of today's: the notes under it say what
+ * ended it.
  */
 export function Range() {
   const t = useTerm();
@@ -26,11 +28,13 @@ export function Range() {
     <section className="t-range panel" aria-label="Where the account stands">
       <div className="t-range-top">
         <div>
-          <span>{end === undefined ? "Equity" : "Final balance"}</span>
+          <span>
+            {end === undefined ? "Equity" : "Final balance"} <span className="from">from {money(s.start)}</span>
+          </span>
           <b>{money(end === undefined ? s.equity : s.balance)}</b>
         </div>
         {end === undefined ? (
-          <div className="end">
+          <div className="end" title="Equity since the 00:00 UTC balance, which the daily limit counts from: open profit included">
             <span>Today</span>
             <b className={toneOf(today)}>
               {signed(today)}
@@ -44,28 +48,28 @@ export function Range() {
           </div>
         )}
       </div>
-      <div className="t-range-bar" role="img" aria-label={said} title={said}>
+      <div className="t-range-bar" role="img" aria-label={said}>
         <i className="lost" style={{ width: `${r.floor}%` }} />
         <i className={up ? "gain" : "loss"} style={{ left: `${Math.min(r.now, r.start)}%`, width: `${Math.abs(r.now - r.start)}%` }} />
         <i className="tick floor" style={{ left: `${r.daily}%` }} />
         <i className="tick floor" style={{ left: `${r.maxLoss}%` }} />
         <i className="tick start" style={{ left: `${r.start}%` }} />
         {r.target !== undefined && <i className="tick goal" style={{ left: `${r.target}%` }} />}
-        <i className={`now ${toneOf(gain) || "flat"}`} style={{ left: `${r.now}%` }} />
+        {/* Its dot stays inside the bar at either end. */}
+        <i className={`now ${toneOf(gain)}`} style={{ left: `clamp(5px, ${r.now}%, calc(100% - 5px))` }} />
       </div>
-      <div className="t-range-names" aria-hidden="true">
-        <span>
-          <em>Ends below</em> {money(s.floor)}
-        </span>
-        <span className="mid">
-          <em>Start</em> {money(s.start)}
-        </span>
-        {s.target !== undefined && (
-          <span className="end">
-            <em>{live.evaluation.stage === Stage.Funded ? "Payouts" : "Target"}</em> {money(s.target)}
+      {end === undefined && (
+        <div className="t-range-names" aria-hidden="true">
+          <span>
+            <em>Ends below</em> {money(s.floor)}
           </span>
-        )}
-      </div>
+          {s.target !== undefined && (
+            <span className="end">
+              <em>{live.evaluation.stage === Stage.Funded ? "Payouts" : "Target"}</em> {money(s.target)}
+            </span>
+          )}
+        </div>
+      )}
     </section>
   );
 }

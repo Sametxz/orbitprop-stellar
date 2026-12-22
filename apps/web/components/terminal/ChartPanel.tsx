@@ -297,9 +297,10 @@ function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: n
           {newest ? clock(newest.tick).replace(" UTC", "") : "reading prices"}
         </span>
         {recent && (
-          <span className={`chg ${toneOf(recent.change)}`} title={`Change over ${over}`}>
+          <span className={`chg ${toneOf(recent.moved)}`} title={`Change over ${over}`}>
             {signedPercent(recent.change)}
-            <small> {recent.moved >= 0n ? "+" : "−"}{px(recent.moved >= 0n ? recent.moved : -recent.moved)}</small>
+            {/* The same move in price, signed as the percent is. */}
+            <small> {recent.moved > 0n ? "+" : recent.moved < 0n ? "-" : ""}{px(recent.moved < 0n ? -recent.moved : recent.moved)}</small>
           </span>
         )}
         {desk.phone && (

@@ -76,10 +76,12 @@ test("an ended account says when and why in a few words", () => {
 });
 
 test("a loss limit's bar counts what is gone of it, never below none or past all", () => {
-  assert.deepEqual(lossMeter({ left: 15n, of: 30n }), { used: 15n, of: 30n, fill: 50 });
-  // A day in profit has more than the whole limit left: none of it is used.
-  assert.deepEqual(lossMeter({ left: 45n, of: 30n }), { used: 0n, of: 30n, fill: 0 });
-  assert.deepEqual(lossMeter({ left: 0n, of: 30n }), { used: 30n, of: 30n, fill: 100 });
+  assert.deepEqual(lossMeter({ floor: 970n, from: 1_000n, left: 15n }), { used: 15n, of: 30n, fill: 50 });
+  assert.deepEqual(lossMeter({ floor: 970n, from: 1_000n, left: 0n }), { used: 30n, of: 30n, fill: 100 });
+  // The max-loss floor stopped at the start of 10,000 after a best balance of 12,000: 2,000 between them.
+  assert.deepEqual(lossMeter({ floor: k(10_000), from: k(12_000), left: k(500) }), { used: k(1_500), of: k(2_000), fill: 75 });
+  // Above where it counts from, nothing is used.
+  assert.deepEqual(lossMeter({ floor: 970n, from: 1_000n, left: 45n }), { used: 0n, of: 30n, fill: 0 });
 });
 
 test("the target's bar counts what the balance has gained since the start", () => {
@@ -88,6 +90,8 @@ test("the target's bar counts what the balance has gained since the start", () =
   // Below the start, the gain is negative and the bar empty.
   assert.deepEqual(targetMeter(s(9_900)), { gained: k(-100), goal: k(500), fill: 0 });
   assert.equal(targetMeter(s(10_600))!.fill, 100);
+  // A target at the start or under it is reached already.
+  assert.equal(targetMeter({ start: k(10_000), balance: k(9_000), target: k(10_000) })!.fill, 100);
   // Payouts open: no target, no bar.
   assert.equal(targetMeter(standing(product, Stage.Funded, { balance: k(11_200), equity: k(11_200), floor: k(10_000), sod: k(11_200) })), undefined);
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Stage, isOver } from "@orbitprop/sdk";
+import { Stage, Status, isOver } from "@orbitprop/sdk";
 import { Button } from "@/components/app/Status";
 import { dateTime, day, money, tokens } from "@/lib/format";
 import { nextOf, type Next } from "@/lib/next";
@@ -45,7 +45,8 @@ export function Step({ next, compact }: { next: Next; compact?: boolean }) {
   const c = live.challenge;
   if (next.kind === "ended") {
     return (
-      <div className="tb-note">
+      // Below a limit, in red; one that expired unused is no breach.
+      <div className={live.view.state.status === Status.Halted ? "tb-note t-breach" : "tb-note"}>
         <p>
           <b>This challenge has ended.</b> <span className="soft">{next.text}</span>
         </p>

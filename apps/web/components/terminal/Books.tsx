@@ -18,7 +18,7 @@ import { logOf } from "@/lib/log";
 import { LANDS, windowOf } from "@/lib/market";
 import { readPending, sortPending } from "@/lib/pending";
 import { draftOf } from "@/lib/rewrite";
-import { breaches, breakEven, inReach, share, targetPrice } from "@/lib/risk";
+import { breaches, breakEven, inReach, nearer, share, targetPrice } from "@/lib/risk";
 import { daysOf, netOf, report } from "@/lib/stats";
 import { orderTitle, positionTitle, type Known } from "@/lib/titles";
 import { useDesk, type Tab } from "./desk";
@@ -389,6 +389,7 @@ function factsOf(t: Term, p: Position, now: number) {
     b: bracketsOf(state.orders, p.id),
     daily: inReach(ends.daily, p.mark),
     maxLoss: inReach(ends.maxLoss, p.mark),
+    near: nearer(t.floors),
     /** Where closing everything reaches the target; none once payouts are open. */
     target: t.s.target === undefined ? undefined : inReach(targetPrice(p.market, state.positions, p.mark, equity, t.s.target, info.limits.fee_ppm), p.mark),
     even: breakEven(p, info.limits.fee_ppm),
@@ -405,9 +406,10 @@ type Facts = ReturnType<typeof factsOf>;
 /** A price that ends the challenge, and how far it is from the last one. */
 function Ends({ at, p, f }: { at?: bigint; p: Position; f: Facts }) {
   if (at === undefined) return <span className="dim">out of reach</span>;
+  const away = share(at - p.mark, p.mark);
   return (
     <>
-      {f.px(at)} <small>{signedPercent(share(at - p.mark, p.mark), 1)}</small>
+      {f.px(at)} <small>{signedPercent(away, Math.abs(away) < 0.1 ? 2 : 1)}</small>
     </>
   );
 }
@@ -574,6 +576,8 @@ function Positions() {
     );
   // A target column while there is a target: an evaluation's, or the balance that opens payouts.
   const goal = t.s.target !== undefined;
+  // The column of the floor met first stays where the others do not fit.
+  const near = (k: "daily" | "maxLoss") => (nearer(t.floors) === k ? " near" : "");
   const cols = 11 + (goal ? 1 : 0) + (t.may ? 1 : 0);
   const sum = positions.reduce((s, p) => s + p.notional, 0n);
   const open = positions.reduce((s, p) => s + positionPnl(p.side, p.notional, p.entry, p.mark), 0n);
@@ -603,10 +607,10 @@ function Positions() {
           <th scope="col" className="num">
             Take profit
           </th>
-          <th scope="col" className="num opt" title="The price of this market at which the day’s loss limit is reached, if the other markets stay where they are">
+          <th scope="col" className={`num opt${near("daily")}`} title="The price of this market at which the day’s loss limit is reached, if the other markets stay where they are">
             Daily limit hit at
           </th>
-          <th scope="col" className="num opt" title="The price of this market at which the max-loss floor is reached, if the other markets stay where they are">
+          <th scope="col" className={`num opt${near("maxLoss")}`} title="The price of this market at which the max-loss floor is reached, if the other markets stay where they are">
             Max loss hit at
           </th>
           {goal && (
@@ -643,8 +647,8 @@ function Positions() {
             <b className={toneOf(open)}>{signed(open)}</b>
           </td>
           <td colSpan={2} />
-          <td className="opt" />
-          <td className="opt" />
+          <td className={`opt${near("daily")}`} />
+          <td className={`opt${near("maxLoss")}`} />
           {goal && <td className="opt" />}
           <td className="num">{money(t.live.view.used_margin)}</td>
           {t.may && <td />}
@@ -711,14 +715,14 @@ function PositionRow({ p, now, cols }: { p: Position; now: number; cols: number 
         </td>
         <td className="num">{x.cell("stopLoss")}</td>
         <td className="num">{x.cell("takeProfit")}</td>
-        <td className="num opt">
+        <td className={`num opt${f.near === "daily" ? " near" : ""}`}>
           <Ends at={f.daily} p={p} f={f} />
         </td>
-        <td className="num opt">
+        <td className={`num opt${f.near === "maxLoss" ? " near" : ""}`}>
           <Ends at={f.maxLoss} p={p} f={f} />
         </td>
         {t.s.target !== undefined && (
-          <td className="num opt up">
+          <td className="num opt goal">
             <Ends at={f.target} p={p} f={f} />
           </td>
         )}

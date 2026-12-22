@@ -191,6 +191,9 @@
   line-height: 16px;
   white-space: nowrap;
 }
+.term .tb-figs > div:first-child dd {
+  font-weight: 620;
+}
 /* A figure's share of the start, beside it and smaller. */
 .term .tb-pct {
   font-size: 11px;
@@ -225,6 +228,9 @@
   text-align: right;
 }
 .term .tb-rule b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   line-height: 16px;
   font-weight: 450;
@@ -236,16 +242,16 @@
 .term .tb-rule.ready :is(.tb-label, b, em) {
   color: var(--sulphur);
 }
-.term .tb-rule.wide b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
+/* What is left of a limit, beside what is used of it, where there is room. */
+.term .tb-left {
+  display: none;
+  font-size: 11px;
 }
 .term .tb-reset {
   display: none;
   color: var(--label);
 }
-/* Each rule's bar, beside its name: red as a limit is used, the goal's green as it nears. */
+/* Each rule's bar, beside its name: amber as a limit is used and red once it is close, the goal's green as it nears. */
 .term .tb-label {
   display: flex;
   align-items: center;
@@ -261,7 +267,8 @@
   height: 4px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--on);
+  /* Seen when empty too: 3 to 1 against the bar. */
+  background: color-mix(in srgb, var(--label) 40%, var(--ink));
 }
 .term .tb-meter i {
   position: absolute;
@@ -275,10 +282,6 @@
 }
 .term .tb-meter i.goal {
   background: var(--up);
-}
-.term .tb-rule b .dim,
-.term .tb-rule em {
-  color: var(--label);
 }
 .term .tb-wallet {
   display: flex;
@@ -383,6 +386,14 @@
 }
 .term .t-notes .tb-note + .tb-note {
   border-top: 1px solid var(--line);
+}
+/* A challenge that a loss limit ended, in red. */
+.term .tb-note.t-breach {
+  background: var(--down-t);
+  box-shadow: inset 2px 0 var(--down);
+}
+.term .tb-note.t-breach > p > b {
+  color: var(--down);
 }
 .term .tb-note {
   display: grid;
@@ -700,9 +711,10 @@
     display: grid;
   }
   .term .tb-rules {
-    grid-template-columns: 180px 250px 180px;
+    grid-template-columns: 220px 296px 170px;
   }
-  .term .tb-reset {
+  .term .tb-reset,
+  .term .tb-left {
     display: inline;
   }
 }
@@ -717,6 +729,10 @@
   }
   .term .tb-rules {
     grid-template-columns: repeat(3, 146px);
+  }
+  /* What a limit allows no longer fits beside what is used of it: the bar and the box under it say it. */
+  .term .tb-rule:not(.ready, .wide) b em {
+    display: none;
   }
 }
 @media (max-width: 1240px) {
@@ -885,6 +901,9 @@
     padding-bottom: 12px;
   }
   .term .t-me .t-notes {
+    border-bottom: 1px solid var(--line);
+  }
+  .term .t-me .t-range {
     border-bottom: 1px solid var(--line);
   }
   .term .tb-me-part {

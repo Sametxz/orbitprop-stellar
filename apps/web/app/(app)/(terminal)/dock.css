@@ -97,12 +97,18 @@
   font-size: 11px;
   font-weight: 450;
 }
+.term .t-range-top .from {
+  color: var(--label);
+  opacity: 0.8;
+}
+
 .term .t-range-bar {
   position: relative;
   height: 6px;
   margin: 4px 0 2px;
   border-radius: 3px;
-  background: var(--on);
+  /* Seen when empty too: 3 to 1 against the panel. */
+  background: color-mix(in srgb, var(--label) 40%, var(--ink));
 }
 .term .t-range-bar i {
   position: absolute;
@@ -153,7 +159,7 @@
 }
 .term .t-range-names {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
   font-size: 11px;
   line-height: 14px;
@@ -162,9 +168,6 @@
 }
 .term .t-range-names span {
   display: grid;
-}
-.term .t-range-names .mid {
-  text-align: center;
 }
 .term .t-range-names .end {
   text-align: right;
@@ -412,6 +415,8 @@
   margin-top: 2px;
   padding: 4px 0 10px;
   background: var(--ink);
+  /* An edge where the rows scroll under it. */
+  box-shadow: 0 -8px 8px -4px var(--ink);
 }
 .term .t-say {
   color: var(--floor);
@@ -611,6 +616,10 @@
 
 /* ---------- a window under 801 high: the button stays in view */
 @media (max-height: 800px) and (min-width: 1000px) {
+  /* Where the account stands keeps its bar: its figures, which the top bar has, and its names give the form their room. */
+  .term :is(.t-range-names, .t-range-top) {
+    display: none;
+  }
   .term .t-ticket {
     gap: 4px;
     padding-top: 8px;

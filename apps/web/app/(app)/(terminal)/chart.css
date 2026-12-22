@@ -20,7 +20,7 @@
   --chart-order: #e3cfaf;
   --chart-stop: #f4606c;
   --chart-profit: #3fcf96;
-  --chart-floor: #e08a63;
+  --chart-floor: #f0a04b;
   --chart-draft: #ebe08a;
   /* The reader's price alerts: quiet, as the names of the axis. */
   --chart-alert: #879799;
@@ -718,6 +718,12 @@
 }
 
 /* ---------- a phone: the bar in two rows, no rail, short tags */
+@media (max-width: 999px) {
+  /* Beside the price on a phone, the percent is enough. */
+  .term .t-cbar .chg small {
+    display: none;
+  }
+}
 @media (max-width: 999px) {
   .term .t-chart {
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);

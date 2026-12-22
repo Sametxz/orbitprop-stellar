@@ -18,8 +18,8 @@ test("each limit tells what is left of it", () => {
   const product = { limits: { trail_bps: 1_000 } } as never;
   const s = { start: 1_000n, equity: 985n, daily: 970n, maxLoss: 930n } as never;
   const a = allowances(product, s, { sod: 1_000n, hwm: 1_030n });
-  assert.deepEqual(a.daily, { floor: 970n, left: 15n, of: 30n, used: 50 });
-  assert.deepEqual(a.maxLoss, { floor: 930n, left: 55n, of: 100n, used: 45 });
+  assert.deepEqual(a.daily, { floor: 970n, from: 1_000n, left: 15n, of: 30n, used: 50 });
+  assert.deepEqual(a.maxLoss, { floor: 930n, from: 1_030n, left: 55n, of: 100n, used: 45 });
   // The floor has reached the starting balance, and the best balance is the start itself.
   const b = allowances(product, { start: 1_000n, equity: 990n, daily: 970n, maxLoss: 1_000n } as never, { sod: 1_000n, hwm: 1_000n });
   assert.deepEqual([b.maxLoss.left, b.maxLoss.used], [0n, 100]);
@@ -186,6 +186,8 @@ test("the target is reached where closing everything there leaves the target, it
   assert.equal(targetPrice(0, [{ ...long, side: Side.Short }], mark, 10_000n * USD, 10_500n * USD, 450), 97_455n * USD);
   // Closing now would already pass: the price now.
   assert.equal(targetPrice(0, [long], mark, 10_600n * USD, 10_500n * USD, 450), mark);
+  // Reached with a position too small for any price to matter: the price now, not out of reach.
+  assert.equal(targetPrice(0, [{ ...long, notional: 50n }], mark, 10_600n * USD, 10_500n * USD, 450), mark);
   // Nothing open in that market: its price does not move the equity.
   assert.equal(targetPrice(1, [long], mark, 10_000n * USD, 10_500n * USD, 450), undefined);
 });

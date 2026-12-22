@@ -610,10 +610,14 @@
     display: none;
   }
 }
-/* Beside the dock, under 1360 px, twelve columns do not fit: the price that ends the challenge stays on the chart and in the order form. */
+/* Beside the dock, under 1360 px, twelve columns do not fit: of the prices that end the challenge, the nearer one stays, and both are on the chart and in the order form. */
 @media (max-width: 1360px) {
   .term .t-books .of-positions .opt {
     display: none;
+  }
+  /* Save the floor that a falling equity meets first. */
+  .term .t-books .of-positions .opt.near {
+    display: table-cell;
   }
 }
 @media (max-width: 1240px) {
