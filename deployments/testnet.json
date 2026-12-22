@@ -5,9 +5,9 @@
   "deployedAt": "2026-12-17T12:01:02.369Z",
   "keeper": "GCS3AAKBVHUDAL5PJR447PPGYY7LJ3RF5ILJGRUB6RCGKMJARB2YTWJF",
   "build": {
-    "ciRun": 50044027962,
+    "ciRun": 51065809281,
     "commit": "ddab92e0903f62f28b874ff42904daccccfd421f",
-    "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/50044027962"
+    "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/51065809281"
   },
   "contracts": {
     "demo_oracle": {
@@ -22,9 +22,9 @@
       "source": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
       "labels": "start",
       "build": {
-        "ciRun": 50044027962,
+        "ciRun": 51065809281,
         "commit": "ddab92e0903f62f28b874ff42904daccccfd421f",
-        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/50044027962"
+        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/51065809281"
       },
       "earlier": [
         {

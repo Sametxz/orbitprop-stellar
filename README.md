@@ -104,7 +104,7 @@ which went from purchase to payout in 9 min 14 s. All runs, step by step:
 Venue and oracles have no admin, and no contract can be upgraded.
 [`/verify`](https://orbitprop.vercel.app/verify) compares each contract's
 code on chain with these hashes, which
-[CI run 50044027962](https://github.com/Sametxz/orbitprop-stellar/actions/runs/50044027962)
+[CI run 51065809281](https://github.com/Sametxz/orbitprop-stellar/actions/runs/51065809281)
 recorded. **To get the same hashes, build commit `ddab92e`:** `main` is ahead
 of the deployed venue and program by two small fixes that keep a contract's
 storage alive longer. They change no rule, so we did not replace contracts on
