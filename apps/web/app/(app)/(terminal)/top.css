@@ -705,8 +705,8 @@
   color: var(--floor);
 }
 
-/* ---------- other windows */
-@media (min-width: 1700px) {
+/* ---------- other windows: each step measured with "Connect wallet", the widest thing at the right */
+@media (min-width: 1760px) {
   .term .tb-figs .tb-used {
     display: grid;
   }
@@ -718,9 +718,14 @@
     display: inline;
   }
 }
-@media (max-width: 1439px) {
+@media (max-width: 1519px) {
   .term .tb-figs .tb-free {
     display: none;
+  }
+}
+@media (max-width: 1439px) {
+  .term .tb-rules {
+    grid-template-columns: repeat(3, 150px);
   }
 }
 @media (max-width: 1360px) {
