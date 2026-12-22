@@ -6,6 +6,7 @@
 /* ---------- how the dock's panels share its height (a phone shows one part at a time: frame.css) */
 @media (min-width: 1000px) {
   .term .t-dock > .t-markets,
+  .term .t-dock > .t-range,
   .term .t-dock > .t-notes {
     flex: none;
   }
@@ -60,6 +61,122 @@
   stroke: var(--label);
   stroke-width: 1;
   stroke-linejoin: round;
+}
+
+/* ---------- where the account stands: equity and today, then a bar from where it ends to where it passes */
+.term .t-range {
+  display: grid;
+  gap: 6px;
+  padding: 9px 12px 8px;
+}
+.term .t-range-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 8px;
+}
+.term .t-range-top > div {
+  display: grid;
+}
+.term .t-range-top .end {
+  text-align: right;
+}
+.term .t-range-top span {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--label);
+}
+.term .t-range-top b {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.term .t-range-top small {
+  font-size: 11px;
+  font-weight: 450;
+}
+.term .t-range-bar {
+  position: relative;
+  height: 6px;
+  margin: 4px 0 2px;
+  border-radius: 3px;
+  background: var(--on);
+}
+.term .t-range-bar i {
+  position: absolute;
+  top: 0;
+  height: 6px;
+}
+.term .t-range-bar .lost {
+  left: 0;
+  border-radius: 3px 0 0 3px;
+  background: repeating-linear-gradient(135deg, var(--down-t) 0 3px, color-mix(in srgb, var(--down) 38%, var(--ink)) 3px 6px);
+}
+.term .t-range-bar .gain {
+  background: var(--up);
+}
+.term .t-range-bar .loss {
+  background: var(--down);
+}
+.term .t-range-bar .tick {
+  width: 2px;
+  height: 12px;
+  top: -3px;
+  margin-left: -1px;
+  border-radius: 1px;
+}
+.term .t-range-bar .tick.floor {
+  background: var(--floor);
+}
+.term .t-range-bar .tick.start {
+  background: var(--soft);
+}
+.term .t-range-bar .tick.goal {
+  background: var(--up);
+}
+.term .t-range-bar .now {
+  width: 10px;
+  height: 10px;
+  top: -2px;
+  margin-left: -5px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.term .t-range-bar .now.up {
+  background: var(--up);
+}
+.term .t-range-bar .now.down {
+  background: var(--down);
+}
+.term .t-range-names {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.term .t-range-names span {
+  display: grid;
+}
+.term .t-range-names .mid {
+  text-align: center;
+}
+.term .t-range-names .end {
+  text-align: right;
+}
+.term .t-range-names em {
+  font-style: normal;
+  color: var(--label);
+}
+@media (max-width: 999px) {
+  .term .t-dock > .t-range {
+    display: none;
+  }
 }
 
 /* ---------- the order form */

@@ -9,6 +9,7 @@ import { Markets } from "./Markets";
 import { Me } from "./Me";
 import { Notes } from "./Notes";
 import { Prices } from "./Prices";
+import { Range } from "./Range";
 import { StatusBar } from "./StatusBar";
 import { DeskContext, useDesk, type Desk, type Tab, type View } from "./desk";
 import { Deal, Ticket } from "./Ticket";
@@ -77,6 +78,7 @@ export function Shell() {
             <Books />
             <aside className="t-dock" aria-label="Markets and the order form">
               <Markets />
+              <Range />
               <Notes />
               {t.may ? <Ticket /> : !t.a.mine && <Watching />}
               <Prices />

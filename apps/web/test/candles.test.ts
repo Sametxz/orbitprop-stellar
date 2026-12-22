@@ -55,8 +55,8 @@ test("every candle length is a whole number of ticks", () => {
 
 test("the span covers the time asked for, or what there is", () => {
   const t = ticks(0, 10, [200, 100, 110, 130, 120]);
-  assert.deepEqual(span(t, 30), { high: 130n, low: 100n, change: 20, secs: 30 });
-  assert.deepEqual(span(t, 3600), { high: 200n, low: 100n, change: -40, secs: 40 });
+  assert.deepEqual(span(t, 30), { high: 130n, low: 100n, change: 20, moved: 20n, secs: 30 });
+  assert.deepEqual(span(t, 3600), { high: 200n, low: 100n, change: -40, moved: -80n, secs: 40 });
   assert.equal(span([], 30), undefined);
 });
 

@@ -18,7 +18,7 @@ import { logOf } from "@/lib/log";
 import { LANDS, windowOf } from "@/lib/market";
 import { readPending, sortPending } from "@/lib/pending";
 import { draftOf } from "@/lib/rewrite";
-import { breaches, breakEven, inReach, share } from "@/lib/risk";
+import { breaches, breakEven, inReach, share, targetPrice } from "@/lib/risk";
 import { daysOf, netOf, report } from "@/lib/stats";
 import { orderTitle, positionTitle, type Known } from "@/lib/titles";
 import { useDesk, type Tab } from "./desk";
@@ -389,6 +389,8 @@ function factsOf(t: Term, p: Position, now: number) {
     b: bracketsOf(state.orders, p.id),
     daily: inReach(ends.daily, p.mark),
     maxLoss: inReach(ends.maxLoss, p.mark),
+    /** Where closing everything reaches the target; none once payouts are open. */
+    target: t.s.target === undefined ? undefined : inReach(targetPrice(p.market, state.positions, p.mark, equity, t.s.target, info.limits.fee_ppm), p.mark),
     even: breakEven(p, info.limits.fee_ppm),
     close,
     left: close ? secondsLeft(close.active_from, info.finality_lag, now) : 0,
@@ -570,7 +572,9 @@ function Positions() {
         <UsedLine />
       </>
     );
-  const cols = 11 + (t.may ? 1 : 0);
+  // A target column while there is a target: an evaluation's, or the balance that opens payouts.
+  const goal = t.s.target !== undefined;
+  const cols = 11 + (goal ? 1 : 0) + (t.may ? 1 : 0);
   const sum = positions.reduce((s, p) => s + p.notional, 0n);
   const open = positions.reduce((s, p) => s + positionPnl(p.side, p.notional, p.entry, p.mark), 0n);
   return (
@@ -605,6 +609,15 @@ function Positions() {
           <th scope="col" className="num opt" title="The price of this market at which the max-loss floor is reached, if the other markets stay where they are">
             Max loss hit at
           </th>
+          {goal && (
+            <th
+              scope="col"
+              className="num opt"
+              title="The price of this market at which closing every position, its fee paid, reaches the target, if the other markets stay where they are"
+            >
+              Target at
+            </th>
+          )}
           <th scope="col" className="num">
             Margin
           </th>
@@ -632,6 +645,7 @@ function Positions() {
           <td colSpan={2} />
           <td className="opt" />
           <td className="opt" />
+          {goal && <td className="opt" />}
           <td className="num">{money(t.live.view.used_margin)}</td>
           {t.may && <td />}
         </tr>
@@ -689,7 +703,11 @@ function PositionRow({ p, now, cols }: { p: Position; now: number; cols: number 
           {f.old && <small> from {hms(p.marked_at).slice(0, 5)}</small>}
         </td>
         <td className={`num ${toneOf(f.pnl)}`} title={`${f.pct} of its size, ${f.ofStart} of the account’s start`}>
-          {signed(f.pnl)} <small>{f.pct}, account {f.ofStart}</small>
+          {signed(f.pnl)}{" "}
+          <small>
+            {f.pct}
+            <span className="wide">, account {f.ofStart}</span>
+          </small>
         </td>
         <td className="num">{x.cell("stopLoss")}</td>
         <td className="num">{x.cell("takeProfit")}</td>
@@ -699,6 +717,11 @@ function PositionRow({ p, now, cols }: { p: Position; now: number; cols: number 
         <td className="num opt">
           <Ends at={f.maxLoss} p={p} f={f} />
         </td>
+        {t.s.target !== undefined && (
+          <td className="num opt up">
+            <Ends at={f.target} p={p} f={f} />
+          </td>
+        )}
         <td className="num">{money(f.margin)}</td>
         {t.may && (
           <td className="num acts">
@@ -755,6 +778,7 @@ function PositionCard({ p, now }: { p: Position; now: number }) {
         )}
         {cell("Daily limit hit at", <Ends at={f.daily} p={p} f={f} />)}
         {cell("Max loss hit at", <Ends at={f.maxLoss} p={p} f={f} />)}
+        {t.s.target !== undefined && cell("Target at", <Ends at={f.target} p={p} f={f} />)}
         {cell("Break-even", f.px(f.even))}
         {cell("Margin", money(f.margin))}
       </dl>

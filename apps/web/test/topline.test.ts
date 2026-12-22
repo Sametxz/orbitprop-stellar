@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Breach, Stage, Status, type Product } from "@orbitprop/sdk";
-import { endedOf, endedStage, hms, rewardOf, rulerOf, untilReset } from "../lib/topline.ts";
+import { endedOf, endedStage, hms, lossMeter, rewardOf, rulerOf, targetMeter, untilReset } from "../lib/topline.ts";
 import { standing } from "../lib/standing.ts";
 
 const UNIT = 10_000_000n;
@@ -28,7 +28,7 @@ test("the ruler puts the floors, the equity and the target in their order", () =
   const s = standing(product, Stage.Phase1, { balance: k(10_150), equity: k(10_200), floor: k(9_100), sod: k(10_150) });
   const r = rulerOf(product, s);
   for (const v of [r.maxLoss, r.daily, r.now, r.target!]) assert.ok(v >= 0 && v <= 100);
-  assert.ok(r.maxLoss < r.daily && r.daily < r.now && r.now < r.target!);
+  assert.ok(r.maxLoss < r.daily && r.daily < r.start && r.start < r.now && r.now < r.target!);
   assert.equal(r.floor, r.daily);
   // A funded account with payouts open has no target.
   const f = standing(product, Stage.Funded, { balance: k(11_200), equity: k(11_200), floor: k(10_000), sod: k(11_200) });
@@ -73,4 +73,21 @@ test("an ended account says when and why in a few words", () => {
   assert.deepEqual(endedOf(Stage.Failed, { halt: { tick: T, equity: k(8_990), breach: Breach.Trailing } }).text, "Below the max-loss floor");
   assert.deepEqual(endedOf(Stage.Failed, undefined), { label: "Failed", text: "Below a loss limit" });
   assert.deepEqual(endedOf(Stage.Expired, { expired: { tick: T, equity: k(10_000) } }), { label: "Expired 17 Dec 2025, 19:33 UTC", text: "Unused for too long" });
+});
+
+test("a loss limit's bar counts what is gone of it, never below none or past all", () => {
+  assert.deepEqual(lossMeter({ left: 15n, of: 30n }), { used: 15n, of: 30n, fill: 50 });
+  // A day in profit has more than the whole limit left: none of it is used.
+  assert.deepEqual(lossMeter({ left: 45n, of: 30n }), { used: 0n, of: 30n, fill: 0 });
+  assert.deepEqual(lossMeter({ left: 0n, of: 30n }), { used: 30n, of: 30n, fill: 100 });
+});
+
+test("the target's bar counts what the balance has gained since the start", () => {
+  const s = (balance: number) => standing(product, Stage.Phase1, { balance: k(balance), equity: k(balance), floor: k(9_000), sod: k(balance) });
+  assert.deepEqual(targetMeter(s(10_250)), { gained: k(250), goal: k(500), fill: 50 });
+  // Below the start, the gain is negative and the bar empty.
+  assert.deepEqual(targetMeter(s(9_900)), { gained: k(-100), goal: k(500), fill: 0 });
+  assert.equal(targetMeter(s(10_600))!.fill, 100);
+  // Payouts open: no target, no bar.
+  assert.equal(targetMeter(standing(product, Stage.Funded, { balance: k(11_200), equity: k(11_200), floor: k(10_000), sod: k(11_200) })), undefined);
 });

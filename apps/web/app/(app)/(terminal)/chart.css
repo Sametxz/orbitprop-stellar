@@ -9,8 +9,8 @@
   --chart-grid: #132329;
   --chart-text: #f6f1ea;
   --chart-label: #879799;
-  --chart-up: #5cc0a0;
-  --chart-down: #ec6f58;
+  --chart-up: #3fcf96;
+  --chart-down: #f4606c;
   --chart-fast: #ebe08a;
   --chart-slow: #9db8d6;
   --chart-band: #57717a;
@@ -18,8 +18,8 @@
   --chart-drawing: #9db8d6;
   --chart-entry: #f6f1ea;
   --chart-order: #e3cfaf;
-  --chart-stop: #ec6f58;
-  --chart-profit: #5cc0a0;
+  --chart-stop: #f4606c;
+  --chart-profit: #3fcf96;
   --chart-floor: #e08a63;
   --chart-draft: #ebe08a;
   /* The reader's price alerts: quiet, as the names of the axis. */

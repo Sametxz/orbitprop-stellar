@@ -299,6 +299,7 @@ function Bar(p: { names: string[]; size: number; sizes: number[]; setSize: (s: n
         {recent && (
           <span className={`chg ${toneOf(recent.change)}`} title={`Change over ${over}`}>
             {signedPercent(recent.change)}
+            <small> {recent.moved >= 0n ? "+" : "−"}{px(recent.moved >= 0n ? recent.moved : -recent.moved)}</small>
           </span>
         )}
         {desk.phone && (

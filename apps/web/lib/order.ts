@@ -171,17 +171,36 @@ export function floorPrice(
   equity: bigint,
   floor: bigint,
 ): bigint | undefined {
-  if (mark === undefined) return undefined;
-  // Equity per unit of price, kept precise: notional / entry is tiny.
-  const scale = 10n ** 18n;
+  if (mark === undefined || slopeOf(market, positions) === 0n) return undefined;
+  return equity <= floor ? mark : priceAt(market, positions, mark, equity, floor);
+}
+
+/**
+ * The price of one market at which the equity is `level`, if the other
+ * markets stay where they are: the equity moves in a straight line with it.
+ * None without a position in that market, or below a price of zero.
+ */
+export function priceAt(
+  market: number,
+  positions: ReadonlyArray<{ market: number; side: Side; notional: bigint; entry: bigint }>,
+  mark: bigint | undefined,
+  equity: bigint,
+  level: bigint,
+): bigint | undefined {
+  const slope = slopeOf(market, positions);
+  if (mark === undefined || slope === 0n) return undefined;
+  const at = mark - ((equity - level) * SCALE) / slope;
+  return at > 0n ? at : undefined;
+}
+
+/** Equity per unit of a market's price, times {@link SCALE}: notional / entry is tiny. */
+const SCALE = 10n ** 18n;
+function slopeOf(market: number, positions: ReadonlyArray<{ market: number; side: Side; notional: bigint; entry: bigint }>): bigint {
   let slope = 0n;
   for (const p of positions) {
-    if (p.market === market) slope += ((p.side === Side.Long ? 1n : -1n) * p.notional * scale) / p.entry;
+    if (p.market === market) slope += ((p.side === Side.Long ? 1n : -1n) * p.notional * SCALE) / p.entry;
   }
-  if (slope === 0n) return undefined;
-  if (equity <= floor) return mark;
-  const at = mark - ((equity - floor) * scale) / slope;
-  return at > 0n ? at : undefined;
+  return slope;
 }
 
 /**

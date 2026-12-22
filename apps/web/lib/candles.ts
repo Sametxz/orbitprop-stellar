@@ -54,6 +54,8 @@ export interface Span {
   low: bigint;
   /** Move from the first price to the last, in percent. */
   change: number;
+  /** The same move in price. */
+  moved: bigint;
   /** Seconds it covers: `secs`, or less when there are no older prices. */
   secs: number;
 }
@@ -71,7 +73,7 @@ export function span(ticks: readonly Tick[], secs: number): Span | undefined {
     if (first.price > high) high = first.price;
     if (first.price < low) low = first.price;
   }
-  return { high, low, change: Number(((last.price - first.price) * 1_000_000n) / first.price) / 10_000, secs: Number(last.tick - first.tick) };
+  return { high, low, change: Number(((last.price - first.price) * 1_000_000n) / first.price) / 10_000, moved: last.price - first.price, secs: Number(last.tick - first.tick) };
 }
 
 /**

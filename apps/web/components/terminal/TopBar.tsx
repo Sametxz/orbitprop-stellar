@@ -11,7 +11,7 @@ import { day, money, short, signed, signedPercent, tokens } from "@/lib/format";
 import type { Next } from "@/lib/next";
 import { CLOSE, share } from "@/lib/risk";
 import { STAGES } from "@/lib/standing";
-import { endedOf, endedStage, hms, rewardOf, rulerOf, untilReset, type Ruler } from "@/lib/topline";
+import { endedOf, endedStage, hms, lossMeter, rewardOf, targetMeter, untilReset } from "@/lib/topline";
 import { Step, useNext } from "./Notes";
 import { toneOf, usePop } from "./ui";
 import { useTerm } from "./useTerminal";
@@ -370,6 +370,8 @@ function Figures() {
     );
   }
   const open = s.equity - s.balance;
+  // Since the 00:00 UTC balance that the daily limit counts from.
+  const today = s.equity - live.view.state.sod;
   const used = live.view.used_margin;
   return (
     <dl className="tb-figs">
@@ -388,6 +390,13 @@ function Figures() {
         <dd className={toneOf(open)}>
           {signed(open)}
           {open !== 0n && <small className="tb-pct"> {signedPercent(share(open, s.start))}</small>}
+        </dd>
+      </div>
+      <div className="tb-f2 tb-today">
+        <dt>Today</dt>
+        <dd className={toneOf(today)}>
+          {signed(today)}
+          {today !== 0n && <small className="tb-pct"> {signedPercent(share(today, live.view.state.sod))}</small>}
         </dd>
       </div>
       <div className="tb-f2 tb-used">
@@ -475,8 +484,26 @@ export function TargetFacts({ next }: { next?: Next }) {
   );
 }
 
-/** One rule: its name, how much is left of it, and what it means in a box under it. */
-function Rule(p: { label: string; value: string; unit?: string; tone?: string; goal?: boolean; wide?: boolean; title?: string; extra?: ReactNode; children: ReactNode }) {
+/** How much of a rule is used, or how far its goal is reached, as a short bar beside its name. */
+interface Meter {
+  fill: number;
+  /** "loss", "near" once a limit is close, or "goal". */
+  tone: "loss" | "near" | "goal";
+}
+
+/** One rule: its name and its bar, how much of it is used, and what it means in a box under it. */
+function Rule(p: {
+  label: string;
+  value: ReactNode;
+  unit?: ReactNode;
+  tone?: string;
+  goal?: boolean;
+  wide?: boolean;
+  title?: string;
+  extra?: ReactNode;
+  meter?: Meter;
+  children: ReactNode;
+}) {
   return (
     <Drop
       className={`tb-rule${p.goal ? " goal" : ""}${p.wide ? " wide" : ""}${p.tone === "accent" ? " ready" : ""}`}
@@ -485,7 +512,14 @@ function Rule(p: { label: string; value: string; unit?: string; tone?: string; g
       align={p.goal ? "end" : "start"}
       button={
         <>
-          <span className="tb-label">{p.label}</span>
+          <span className="tb-label">
+            {p.label}
+            {p.meter && (
+              <span className="tb-meter" aria-hidden="true">
+                <i className={p.meter.tone} style={{ width: `${p.meter.fill}%` }} />
+              </span>
+            )}
+          </span>
           <b className={p.tone === "accent" ? undefined : p.tone}>
             {p.value}
             {p.unit && <em> {p.unit}</em>}
@@ -503,20 +537,6 @@ function Rule(p: { label: string; value: string; unit?: string; tone?: string; g
         </div>
       )}
     </Drop>
-  );
-}
-
-/** One ruler for the three rules, to scale: where the account ends, where it stands, where it passes. */
-function Marks({ r }: { r: Ruler }) {
-  return (
-    <span className="tb-ruler" aria-hidden="true">
-      <i className="gone" style={{ width: `${r.floor}%` }} />
-      <i className="safe" style={{ left: `${r.floor}%`, width: `${Math.max(0, r.now - r.floor)}%` }} />
-      <i className="tick" style={{ left: `${r.maxLoss}%` }} />
-      <i className="tick" style={{ left: `${r.daily}%` }} />
-      {r.target !== undefined && <i className="tick goal" style={{ left: `${r.target}%` }} />}
-      <i className="now" style={{ left: `${r.now}%` }} />
-    </span>
   );
 }
 
@@ -545,20 +565,28 @@ function Rules() {
       </div>
     );
   }
-  const near = (used: number) => (used >= CLOSE ? "floor" : undefined);
   const { daily, maxLoss } = limits;
   const toGo = s.target !== undefined && s.target > s.balance ? s.target - s.balance : 0n;
+  /** A loss limit: what of it is gone, red once anything is, of what it allows. */
+  const loss = (a: typeof daily) => {
+    const m = lossMeter(a);
+    return {
+      value: <span className={m.used > 0n ? "down" : "dim"}>{money(m.used)}</span>,
+      unit: <> / {money(m.of)}</>,
+      meter: { fill: m.fill, tone: a.used >= CLOSE ? "near" : "loss" } as Meter,
+    };
+  };
+  // Measured as if everything were closed now, its fees paid: the target counts the balance with nothing open.
+  const goal = targetMeter({ ...s, balance: t.closed });
   return (
     <div className="tb-rules">
-      <Rule label="Max loss" value={money(maxLoss.left)} unit="left" tone={near(maxLoss.used)} title={`Equity below ${money(maxLoss.floor)} ends the challenge. ${usedText(maxLoss.used)}.`}>
+      <Rule label="Max loss" {...loss(maxLoss)} title={`Equity below ${money(maxLoss.floor)} ends the challenge: ${money(maxLoss.left)} left. ${usedText(maxLoss.used)}.`}>
         <MaxFacts />
       </Rule>
       <Rule
         label="Daily limit"
-        value={money(daily.left)}
-        unit="left"
-        tone={near(daily.used)}
-        title={`Equity below ${money(daily.floor)} ends the challenge today. ${usedText(daily.used)} of ${percent(product.limits.daily_bps)}. A new limit counts from the 00:00 UTC price, once it is final.`}
+        {...loss(daily)}
+        title={`Equity below ${money(daily.floor)} ends the challenge today: ${money(daily.left)} left. ${usedText(daily.used)} of ${percent(product.limits.daily_bps)}. A new limit counts from the 00:00 UTC price, once it is final.`}
         extra={
           <span className="tb-reset">
             , new in <Reset />
@@ -573,15 +601,21 @@ function Rules() {
         <Rule
           goal
           label={stage === Stage.Funded ? "Payouts open" : "Target"}
-          value={toGo > 0n ? money(toGo) : "Reached"}
-          unit={toGo > 0n ? "to go" : undefined}
+          value={
+            goal ? (
+              <span className={toneOf(goal.gained)}>{signed(goal.gained)}</span>
+            ) : (
+              "Reached"
+            )
+          }
+          unit={goal && <> / {money(goal.goal)}</>}
+          meter={goal && { fill: goal.fill, tone: "goal" }}
           tone={next?.kind === "passed" ? "accent" : undefined}
-          title={s.target === undefined ? undefined : `${stage === Stage.Funded ? "Payouts open" : "You pass"} at a balance of ${money(s.target)}.`}
+          title={s.target === undefined ? undefined : `${stage === Stage.Funded ? "Payouts open" : "You pass"} at a balance of ${money(s.target)}${toGo > 0n ? `: ${money(toGo)} to go` : ""}. The bar counts the open positions as if they were closed now.`}
         >
           <TargetFacts next={next} />
         </Rule>
       )}
-      <Marks r={rulerOf(product, s)} />
     </div>
   );
 }

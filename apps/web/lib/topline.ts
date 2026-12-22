@@ -4,6 +4,7 @@
 import { Breach, Stage, Status, isOver, type AccountHistory, type Product } from "@orbitprop/sdk";
 import { clock, day } from "./format.ts";
 import type { Next } from "./next.ts";
+import type { Allowance } from "./risk.ts";
 import { along, span, type Standing } from "./standing.ts";
 
 /** What the reward cell says. "Ready to claim" only when a claim can be sent now; what was paid when nothing is owed. */
@@ -20,13 +21,14 @@ export interface Ruler {
   /** The nearer floor: below it, the challenge ends. */
   floor: number;
   target?: number;
+  start: number;
   now: number;
 }
 
 export function rulerOf(p: Product, s: Standing): Ruler {
   const { lo, hi } = span(p, s);
   const at = (v: bigint) => along(v, lo, hi);
-  return { maxLoss: at(s.maxLoss), daily: at(s.daily), floor: at(s.floor), target: s.target === undefined ? undefined : at(s.target), now: at(s.equity) };
+  return { maxLoss: at(s.maxLoss), daily: at(s.daily), floor: at(s.floor), target: s.target === undefined ? undefined : at(s.target), start: at(s.start), now: at(s.equity) };
 }
 
 /**
@@ -62,3 +64,20 @@ export function endedOf(stage: Stage, h: Pick<AccountHistory, "halt" | "expired"
   if (!h?.halt) return { label: "Failed", text: "Below a loss limit" };
   return { label: `Failed ${at(h.halt.tick)}`, text: h.halt.breach === Breach.Daily ? "Below the daily limit" : "Below the max-loss floor" };
 }
+
+/** A loss limit as the bar shows it: how much of what it allows is gone, in money and in % of it. */
+export function lossMeter(a: Pick<Allowance, "left" | "of">): { used: bigint; of: bigint; fill: number } {
+  const used = a.of > a.left ? a.of - a.left : 0n;
+  return { used, of: a.of, fill: fillOf(used, a.of) };
+}
+
+/** How far the balance has come towards the target: what it has gained since the start, of what the stage asks. */
+export function targetMeter(s: Pick<Standing, "start" | "balance" | "target">): { gained: bigint; goal: bigint; fill: number } | undefined {
+  if (s.target === undefined) return undefined;
+  const gained = s.balance - s.start;
+  const goal = s.target - s.start;
+  return { gained, goal, fill: goal > 0n ? fillOf(gained, goal) : 100 };
+}
+
+/** `part` of `whole` in %, kept between 0 and 100. */
+const fillOf = (part: bigint, whole: bigint): number => (whole <= 0n ? 0 : Math.max(0, Math.min(100, Number((part * 10_000n) / whole) / 100)));

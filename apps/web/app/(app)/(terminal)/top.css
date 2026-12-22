@@ -201,7 +201,7 @@
 .term .tb-rules {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, 140px);
+  grid-template-columns: repeat(3, 160px);
   border-left: 1px solid var(--line);
   border-right: 1px solid var(--line);
 }
@@ -245,44 +245,40 @@
   display: none;
   color: var(--label);
 }
-.term .tb-ruler {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 4px;
-  height: 2px;
+/* Each rule's bar, beside its name: red as a limit is used, the goal's green as it nears. */
+.term .tb-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.term .tb-rule.goal .tb-label {
+  flex-direction: row-reverse;
+}
+.term .tb-meter {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
   background: var(--on);
-  pointer-events: none;
 }
-.term .tb-ruler i {
+.term .tb-meter i {
   position: absolute;
-  top: 0;
-  height: 2px;
-}
-.term .tb-ruler .gone {
-  left: 0;
-  background: color-mix(in srgb, var(--floor) 45%, var(--ink));
-}
-.term .tb-ruler .safe {
-  background: var(--label);
-}
-.term .tb-ruler .tick {
-  width: 2px;
-  height: 6px;
-  top: -2px;
-  margin-left: -1px;
+  inset: 0 auto 0 0;
+  min-width: 0;
+  border-radius: 2px;
   background: var(--floor);
 }
-.term .tb-ruler .tick.goal {
-  background: var(--sulphur);
+.term .tb-meter i.near {
+  background: var(--down);
 }
-.term .tb-ruler .now {
-  width: 3px;
-  height: 8px;
-  top: -3px;
-  margin-left: -1px;
-  background: var(--text);
-  box-shadow: 0 0 0 1px var(--ink);
+.term .tb-meter i.goal {
+  background: var(--up);
+}
+.term .tb-rule b .dim,
+.term .tb-rule em {
+  color: var(--label);
 }
 .term .tb-wallet {
   display: flex;
@@ -704,7 +700,7 @@
     display: grid;
   }
   .term .tb-rules {
-    grid-template-columns: 170px 220px 170px;
+    grid-template-columns: 180px 250px 180px;
   }
   .term .tb-reset {
     display: inline;
@@ -720,7 +716,7 @@
     display: none;
   }
   .term .tb-rules {
-    grid-template-columns: repeat(3, 128px);
+    grid-template-columns: repeat(3, 146px);
   }
 }
 @media (max-width: 1240px) {
@@ -845,9 +841,7 @@
   .term.t-opening .t-top {
     grid-template-rows: 48px;
   }
-  .term .tb-ruler {
-    bottom: 5px;
-  }
+
   /* Boxes across the window, under the row they open from. */
   .term .t-top .tb-float {
     position: fixed;

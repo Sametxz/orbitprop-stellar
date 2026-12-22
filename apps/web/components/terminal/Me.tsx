@@ -7,6 +7,7 @@ import { money, signed, signedPercent, tokens } from "@/lib/format";
 import { share } from "@/lib/risk";
 import { endedStage } from "@/lib/topline";
 import { Notes } from "./Notes";
+import { Range } from "./Range";
 import { useDesk } from "./desk";
 import { Access, AccountItems, DailyFacts, MaxFacts, Reset, TargetFacts, type Part } from "./TopBar";
 import { toneOf } from "./ui";
@@ -59,6 +60,7 @@ function Account() {
   const c = live.challenge;
   return (
     <>
+      <Range />
       <Notes />
       {!a.mine && (
         <div className="tb-me-part tb-watch">

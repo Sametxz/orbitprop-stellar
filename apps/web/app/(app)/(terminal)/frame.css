@@ -20,8 +20,8 @@ body:has(.term) {
   --label: #879799;
   --sulphur: #ebe08a;
   --floor: #e08a63;
-  --up: #5cc0a0;
-  --down: #ec6f58;
+  --up: #3fcf96;
+  --down: #f4606c;
   --cloud: #e3cfaf;
   --polar: #c6d3d2;
   --up-t: color-mix(in srgb, var(--up) 17%, var(--ink));

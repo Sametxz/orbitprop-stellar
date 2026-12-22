@@ -2,7 +2,7 @@
 // rules that end a challenge: the daily loss limit and the max-loss floor.
 
 import { Side, positionPnl, type AccountState, type Product } from "@orbitprop/sdk";
-import { feeOf, floorPrice } from "./order.ts";
+import { feeOf, floorPrice, priceAt } from "./order.ts";
 import type { Standing } from "./standing.ts";
 
 export interface Held {
@@ -113,6 +113,18 @@ export function endsBeforeStop(stopLoss: bigint, ...[order, at, ...rest]: Parame
   if (at === undefined) return false;
   const { daily, maxLoss } = breachesWith({ ...order, fee: 2n * order.fee }, at, ...rest);
   return [daily, maxLoss].some((v) => v !== undefined && (stopLoss < at ? stopLoss <= v && v <= at : at <= v && v <= stopLoss));
+}
+
+/**
+ * The price of one market at which closing every position reaches `target`,
+ * the fees of the closes paid, if the other markets stay where they are: an
+ * evaluation passes at that balance once nothing is open. The price now when
+ * closing now would reach it.
+ */
+export function targetPrice(market: number, held: readonly Held[], mark: bigint | undefined, equity: bigint, target: bigint, feePpm: number): bigint | undefined {
+  const need = target - ifClosed(0n, held, feePpm);
+  const at = priceAt(market, held, mark, equity, need);
+  return at !== undefined && equity >= need ? mark : at;
 }
 
 /** The floor that a falling equity meets first. */

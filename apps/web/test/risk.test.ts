@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Side, positionPnl } from "@orbitprop/sdk";
-import { allowances, breakEven, breaches, breachesWith, endsBeforeStop, ifClosed, inReach, nearer, share, used } from "../lib/risk.ts";
+import { allowances, breakEven, breaches, breachesWith, endsBeforeStop, ifClosed, inReach, nearer, share, targetPrice, used } from "../lib/risk.ts";
 
 const USD = 10_000_000n;
 const floors = { daily: 970n * USD, maxLoss: 980n * USD };
@@ -175,4 +175,17 @@ test("a stop loss that comes too late to save the challenge is found out, with w
 test("the nearer floor is the higher one", () => {
   assert.equal(nearer(floors), "maxLoss");
   assert.equal(nearer({ daily: 5n, maxLoss: 4n }), "daily");
+});
+
+test("the target is reached where closing everything there leaves the target, its fees paid", () => {
+  const mark = 100_000n * USD;
+  const long = { market: 0, side: Side.Long, notional: 20_000n * USD, entry: mark };
+  // 500 to gain and 9 to pay for the close: 509 on 20,000 is 2.545 % up.
+  assert.equal(targetPrice(0, [long], mark, 10_000n * USD, 10_500n * USD, 450), 102_545n * USD);
+  // A short gets there lower.
+  assert.equal(targetPrice(0, [{ ...long, side: Side.Short }], mark, 10_000n * USD, 10_500n * USD, 450), 97_455n * USD);
+  // Closing now would already pass: the price now.
+  assert.equal(targetPrice(0, [long], mark, 10_600n * USD, 10_500n * USD, 450), mark);
+  // Nothing open in that market: its price does not move the equity.
+  assert.equal(targetPrice(1, [long], mark, 10_000n * USD, 10_500n * USD, 450), undefined);
 });
