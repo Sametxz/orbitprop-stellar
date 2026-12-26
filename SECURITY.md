@@ -36,20 +36,22 @@ while a signature is in use could ask to move the signer's tokens under the
 same one. Two independent things prevent it:
 
 - **The contracts** ask for a signature only after their last call to a
-  price source. A signature covers the one call, and for `join` the fee.
+  price source. A signature covers the one call, and the tokens the signer
+  pays with it: the fee for `join`, the amount for `fund_vault`.
 - **The SDK** checks each transaction before any key signs it, also one that
   signs without asking, because it is an RPC's simulation that says what a
   signature covers and what the call costs:
   - The signature covers the one call it is for and nothing below it. Buying
-    a challenge may also move the fee: exactly the token and the amount the
-    buyer was shown.
+    a challenge or funding the vault may also move tokens: exactly the token
+    and the amount the signer was shown.
   - The network fee is at most 20 XLM (ours came to 5.3 at most), or 400 on
     the test network, where XLM is free and storing something gets dear at
-    once when the network is full, and the transaction expires after one to three minutes. A clock more than a day
-    behind the network's is refused. When the RPC says the clock is behind,
-    the call is signed once more with that much more time; if that one is
-    refused too, it is reported as open until its time bound, since only the
-    RPC's word says it will not land, and it is never signed again.
+    once when the network is full. The transaction expires after one to three
+    minutes. A clock more than a day behind the network's is refused. When
+    the RPC says the clock is behind, the call is signed once more with that
+    much more time; if that one is refused too, it is reported as open until
+    its time bound, since only the RPC's word says it will not land, and it is
+    never signed again.
   - A purchase that failed is not sent again by itself.
 
 ## Accounts of a challenge
@@ -151,6 +153,7 @@ same one. Two independent things prevent it:
 | The website | It only makes calls to the contracts. The SDK, the scripts and the MCP server make the same ones |
 | The vault's free funds | No further challenge can be sold. Those sold have their payouts reserved |
 | The admin | No new products and no withdrawals. Sold challenges, payouts and the recording of ends need no admin |
+| Room on the network | What a new entry costs rises steeply once the network stores more than its target, and our contracts pay for the longest time it allows. If that is more than a transaction can offer (429 XLM), nobody can buy, move on to the next phase or archive a new row of prices; accounts can still be advanced. On 22 Dec 2026 the test network was that full: our keeper archived nothing from 10:40 to 18:40 UTC, then caught up, and no price was lost. Had it lasted about a day, prices would have become gaps (see "Trust window"). Only new contracts that pay for a shorter time would change this |
 | An entry's time in storage | The network archives an entry that nobody has written to for one to six months. Calls that need it fail until somebody restores it; nothing is lost or read as missing. The venue and the program extend their own instance whenever they save an account or a challenge, so one that was replaced stays live while what it sold runs on (the contracts now on testnet, deployed from commit ddab92e before this was changed, do so only when they open an account or sell a challenge). The demo oracle's `extend_ttl` keeps its series live; anyone may call it |
 
 ## What was attacked
@@ -181,9 +184,10 @@ the attempts on testnet as failed transactions; `/verify` lists them.
   proof of skill: whoever trades at random sometimes passes. On these plans
   that even pays on average: a model of traders without skill
   (`node scripts/odds.mjs`) gives 126 test USDC back for the 10K plan's fee
-  of 99 when they trade patiently and without leverage. No trader is short of
-  a payout for it, since each is reserved, but the vault pays the difference.
-  With real money, fees and caps would have to be set so that it does not pay.
+  of 99, and 1,260 for the 100K plan's 549, when they trade patiently and
+  without leverage. No trader is short of a payout for it, since each is
+  reserved, but the vault pays the difference. With real money, fees and caps
+  would have to be set so that it does not pay.
 - **A stop loss closes one price late:** at the one after the price that
   reached it, which is five minutes later on the Reflector plans and ten
   seconds on Sprint. The loss can be larger than planned, and the account can
@@ -199,6 +203,10 @@ the attempts on testnet as failed transactions; `/verify` lists them.
 - **After a day without prices** a position can be closed at its last price.
   A trader who knows from elsewhere that the market has fallen avoids that
   loss. The payout cap bounds what it is worth.
+- **A reserve is held for as long as its challenge goes on.** An order
+  placed or cancelled every 30 days (7 on Sprint) is enough for that, so
+  whoever pays enough fees can keep the vault's free funds reserved, and then
+  nothing more is sold.
 - **The admin's key** is fixed at deployment. It can be replaced only through
   the signers of its own Stellar account, where several can be required.
 - **The payment token** is Circle's test USDC. Its issuer could freeze the
@@ -305,7 +313,8 @@ their free funds are 0:
 - The contracts' WASM hashes on chain are compared with those recorded at
   deployment; the README says how CI builds and records them. With the pinned
   toolchain a build repeats: on 17 Dec 2026 a Windows computer and CI's Linux
-  made the same four files from one commit. So anyone can build the commit
+  made the same four files from one commit, and on 26 Dec a build of ddab92e
+  gave again the four hashes that are on chain. So anyone can build the commit
   named in the deployment file and compare. No third party has vouched for a
   build yet.
 - With `--wasm-from-ci` the deploy script takes contracts only from a CI run

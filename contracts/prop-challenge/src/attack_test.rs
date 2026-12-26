@@ -125,6 +125,16 @@ fn nobody_gets_anything_without_the_right_signature() {
             (&thief, venue, &s.token).into_val(env)
         ),
         (&s.oracle, "seal", ().into_val(env)),
+        (
+            &s.oracle,
+            "load",
+            (
+                Asset::Other(Symbol::new(env, "BTC")),
+                0u32,
+                Vec::from_array(env, [P])
+            )
+                .into_val(env)
+        ),
     ];
     let ids = [paid, funded, passed, busy];
     let before = snapshot(&s, &ids);
