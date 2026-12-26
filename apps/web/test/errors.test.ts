@@ -41,7 +41,8 @@ test("a busy network is not told as an empty wallet", () => {
 test("what was not signed for the reader's own protection says so, without the contract's words", () => {
   for (const [code, reason] of [
     ["AsksForMore", /do more in your name than you asked for/],
-    ["FeeTooHigh", /far above what it should cost/],
+    ["FeeTooHigh", /far more for this than it should cost/],
+    ["CalledContractFailed", /relies on/],
   ] as const) {
     const text = errorText(new OrdealError("prop_challenge", code, "transfer(G…, 999999)"));
     assert.match(text, reason);

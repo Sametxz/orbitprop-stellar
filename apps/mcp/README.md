@@ -40,7 +40,9 @@ challenge account as its delegate.
   the market fills at its own bad price. The market can still move between the
   check and the fill.
 - An agent can lose the challenge it trades. `ORDEAL_AGENT_MAX_NOTIONAL` caps
-  the size of one order; this server enforces it, not the contract.
+  the size of one order; this server enforces it, not the contract. With
+  a key, it does not start if this limit or the owner is set under a name that
+  only begins otherwise, which would be no limit.
 - Use a key made for the agent, never the owner's key.
 - Keep that key in a file and name the file, as below: typed on a command
   line it would stay in the shell's history and in the client's settings.

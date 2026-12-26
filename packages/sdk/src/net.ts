@@ -293,16 +293,28 @@ export async function ensureFunded(
   if (!(await exists(address))) await fund(network, address);
 }
 
-/** Fund an account on a network with a friendbot (local, testnet). Retries server errors. */
+/** Longest the friendbot may take: it answers once the account is in a ledger. */
+const FRIENDBOT_TIMEOUT_MS = 30_000;
+
+/** Fund an account on a network with a friendbot (local, testnet). Asks again after a server error or no answer. */
 export async function fund(network: Network, address: string, attempts = 4): Promise<void> {
   if (!network.friendbotUrl) throw new Error(`${network.name} has no friendbot`);
   for (let i = 1; ; i++) {
-    const res = await fetch(`${network.friendbotUrl}?addr=${encodeURIComponent(address)}`);
-    if (res.ok) return;
-    const body = await res.text();
-    // Funding an already funded account is not an error for our purposes.
-    if (/createAccountAlreadyExist|already funded/i.test(body)) return;
-    if (res.status < 500 || i >= attempts) throw new Error(`friendbot ${res.status}: ${body.slice(0, 200)}`);
+    let refused: unknown;
+    /** 0 while it has not answered. */
+    let status = 0;
+    try {
+      const res = await fetch(`${network.friendbotUrl}?addr=${encodeURIComponent(address)}`, { signal: AbortSignal.timeout(FRIENDBOT_TIMEOUT_MS) });
+      if (res.ok) return;
+      const body = await res.text();
+      // Funding an already funded account is not an error for our purposes, nor is one that an unanswered request funded.
+      if (/createAccountAlreadyExist|already funded/i.test(body)) return;
+      status = res.status;
+      refused = new Error(`friendbot ${status}: ${body.slice(0, 200)}`);
+    } catch (e) {
+      refused = e;
+    }
+    if ((status > 0 && status < 500) || i >= attempts) throw refused;
     await new Promise((r) => setTimeout(r, 1_000 * i));
   }
 }

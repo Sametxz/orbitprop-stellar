@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contract, xdr } from "@stellar/stellar-sdk";
+import { Address, StrKey, contract, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { Error as VenueErrors } from "@ordealprop/contracts/venue";
 import { OrdealError, TxPendingError, unwrap } from "../src/index.js";
 import { refusal, simulated } from "../src/tx.js";
@@ -37,6 +37,42 @@ test("a contract error is named by its code, not by the client's label", () => {
   );
   const ok = { simulation: {}, result: new contract.Ok(5) } as unknown as contract.AssembledTransaction<contract.Result<number>>;
   assert.equal(simulated({ name: "venue", errors: VenueErrors }, ok), 5);
+});
+
+test("the error of a contract that was called on the way is not taken for one of ours", () => {
+  const [ours, token] = [1, 2].map((n) => StrKey.encodeContract(new Uint8Array(32).fill(n))) as [string, string];
+  /** An event of the network's own on an error, as a simulation returns it. */
+  const says = (id: string, code: number, data: unknown) =>
+    new xdr.DiagnosticEvent({
+      inSuccessfulContractCall: false,
+      event: new xdr.ContractEvent({
+        ext: xdr.ExtensionPoint.v0(),
+        contractId: new Address(id).toScAddress().value as xdr.ContractId,
+        type: xdr.ContractEventType.diagnostic,
+        body: xdr.ContractEventBody.v0(
+          new xdr.ContractEventV0({ topics: [nativeToScVal("error", { type: "symbol" }), xdr.ScVal.scvError(xdr.ScError.sceContract(code))], data: nativeToScVal(data) }),
+        ),
+      }),
+    });
+  const error = (code: number, events: xdr.DiagnosticEvent[]) => {
+    const tx = { simulation: { error: `HostError: Error(Contract, #${code})`, events } } as unknown as contract.AssembledTransaction<contract.Result<number>>;
+    try {
+      simulated({ name: "venue", errors: VenueErrors }, tx);
+    } catch (e) {
+      return e as OrdealError;
+    }
+    throw new Error("no error");
+  };
+  const returned = "escalating Ok(ScErrorType::Contract) frame-exit to Err";
+  const trapped = "escalating error to VM trap from failed host function call: call";
+  // As testnet answered a purchase by somebody who had no USDC.
+  const below = error(2, [says(token, 2, ["trustline entry is missing for account", "G..."]), says(ours, 2, ["contract call failed", "transfer"]), says(ours, 2, trapped)]);
+  assert.deepEqual([below.code, below.detail], ["CalledContractFailed", `${token} refused with #2: trustline entry is missing for account`]);
+  assert.equal(error(2, [says(token, 2, returned), says(ours, 2, ["contract call failed"]), says(ours, 2, trapped)]).detail, `${token} refused with #2`);
+  // Its own, also after one of the same number that it had caught.
+  assert.equal(error(2, [says(ours, 2, returned)]).code, "AccountNotFound");
+  assert.equal(error(2, [says(token, 2, returned), says(ours, 2, returned)]).code, "AccountNotFound");
+  assert.equal(error(2, []).code, "AccountNotFound");
 });
 
 test("a refused transaction is described by the RPC status and result code", () => {

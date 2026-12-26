@@ -71,9 +71,16 @@ function inWords(e: unknown): string {
     if (e.code === "NotOwner") {
       return `${e.contract}: NotOwner (this key is not, or no longer, the account's delegate: it may have expired or been revoked; get_account shows the delegate)`;
     }
-    return `${e.contract}: ${e.code}${e.detail ? ` (${e.detail})` : ""}`;
+    const said = `${e.contract}: ${e.code}${e.detail ? ` (${e.detail})` : ""}`;
+    if (e.code === "FeeTooHigh") return `${said}. Nothing was signed or sent. The network charges far more for storage than usual, which passes: try again in an hour, not at once.`;
+    if (e.code === "SendFailed" && /insufficient_balance/.test(e.detail ?? "")) return `${said}. Nothing was sent: this server's key has too little XLM for the fee, and somebody has to send it some.`;
+    return said;
   }
-  return e instanceof Error ? e.message : String(e);
+  // An error that the RPC itself answers with is a plain object.
+  const said = (e as { message?: unknown } | null | undefined)?.message;
+  const text = typeof said === "string" ? said : String(e);
+  const key = /^Account not found: (G[A-Z2-7]{55})/.exec(text)?.[1];
+  return key ? `the Stellar account ${key}, which this server signs with, could not be read: it has no XLM yet, or the RPC did not answer. Nothing was sent.` : text;
 }
 
 /** A whole number, as a bigint account or order id. */

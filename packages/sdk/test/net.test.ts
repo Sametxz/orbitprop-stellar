@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDeployment, reflectorAdapters, replacedPrograms, rpcServer, type Network } from "../src/index.js";
+import { fund, parseDeployment, reflectorAdapters, replacedPrograms, rpcServer, type Network } from "../src/index.js";
 
 const local: Network = {
   name: "local",
@@ -51,4 +51,27 @@ test("replacedPrograms lists those on this venue, then those on the venues befor
 
 test("rpcServer allows http only for http URLs", () => {
   assert.doesNotThrow(() => rpcServer(local));
+});
+
+test("the friendbot is asked again when it does not answer, and not when it refuses", async () => {
+  const real = globalThis.fetch;
+  const network = { ...local, friendbotUrl: "http://friendbot" };
+  const asked = async (...answers: Array<Response | Error>) => {
+    let n = 0;
+    globalThis.fetch = async (_, init) => {
+      assert.ok(init?.signal, "it may not take for ever");
+      const a = answers[n++]!;
+      if (a instanceof Error) throw a;
+      return a;
+    };
+    const failed = await fund(network, "G", 2).then(() => undefined, (e: Error) => e.message);
+    return [n, failed];
+  };
+  try {
+    assert.deepEqual(await asked(new TypeError("fetch failed"), new Response("account already funded", { status: 400 })), [2, undefined]);
+    assert.deepEqual(await asked(new Response("busy", { status: 503 }), new TypeError("fetch failed")), [2, "fetch failed"]);
+    assert.deepEqual(await asked(new Response("slow down", { status: 429 })), [1, "friendbot 429: slow down"]);
+  } finally {
+    globalThis.fetch = real;
+  }
 });

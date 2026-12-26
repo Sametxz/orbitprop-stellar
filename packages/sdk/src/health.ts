@@ -42,7 +42,7 @@ export interface HealthFacts {
   /** When that ledger closed, unix seconds. */
   at: number;
   prices: PriceHealth[];
-  /** Accounts that still trade. */
+  /** Accounts that the venue has not closed, also those no longer used. */
   active: number;
   late: LateAccount[];
   vault: { free: bigint; reserved: bigint };

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { defaultNetworkName } from "../src/node.js";
+import { defaultNetworkName, refuseMisnamed } from "../src/node.js";
 
 test("without ORDEAL_NETWORK, local only when a local deployment exists, else testnet", () => {
   const root = mkdtempSync(join(tmpdir(), "ordeal-"));
@@ -21,4 +21,10 @@ test("without ORDEAL_NETWORK, local only when a local deployment exists, else te
     else process.env.ORDEAL_NETWORK = saved;
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a setting under another prefix is not passed over in silence", () => {
+  const names = ["ORDEAL_AGENT_OWNER"];
+  assert.throws(() => refuseMisnamed(names, { OLD_AGENT_OWNER: "G" }), /^Error: OLD_AGENT_OWNER is set, but the name of this setting is ORDEAL_AGENT_OWNER/);
+  for (const env of [{}, { OLD_AGENT_OWNER: "" }, { OLD_AGENT_OWNER: "G", ORDEAL_AGENT_OWNER: "G" }, { OLD_OWNER: "G" }]) assert.doesNotThrow(() => refuseMisnamed(names, env));
 });

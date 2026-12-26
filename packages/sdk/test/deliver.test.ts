@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Account, Asset, Contract, Keypair, Operation, TransactionBuilder, contract, xdr, type rpc } from "@stellar/stellar-sdk";
-import { OrdealError, TxPendingError, type Signer } from "../src/index.js";
+import { Account, Asset, Contract, Keypair, Operation, SorobanDataBuilder, TransactionBuilder, contract, xdr, type rpc } from "@stellar/stellar-sdk";
+import { OrdealError, PriceArchive, TxPendingError, type Signer } from "../src/index.js";
 import { deliver } from "../src/deliver.js";
-import { MAX_FEE, write } from "../src/tx.js";
+import { MAX_FEE, read, readPlain, write } from "../src/tx.js";
 
 const key = Keypair.random();
 /** A transaction that is valid until `maxTime`. */
@@ -171,4 +171,49 @@ test("a call that costs more than any of ours is not signed", async () => {
   await assert.rejects(dear.result, (e: unknown) => e instanceof OrdealError && e.code === "FeeTooHigh" && /20\.0000001 XLM/.test(e.detail ?? ""));
   assert.equal(dear.limits.length, 0);
   assert.equal(await call(server([{ status: "PENDING" }], [landed]), true, false, MAX_FEE).result, 7);
+});
+
+test("a fee that does not fit in a transaction is too high, for a call that is read as well", async () => {
+  // What the Stellar SDK says of 1,000 XLM, in its own words.
+  const build = async (): Promise<contract.AssembledTransaction<contract.Result<number>>> => {
+    new TransactionBuilder(new Account(key.publicKey(), "1"), { fee: "10000", networkPassphrase: "test" })
+      .addOperation(new Contract("CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT").call("record"))
+      .setSorobanData(new SorobanDataBuilder().setResourceFee(9_999_990_000n).build())
+      .setTimeout(60)
+      .build();
+    throw new Error("it was put together");
+  };
+  const dear = (e: unknown) => e instanceof OrdealError && e.code === "FeeTooHigh" && e.detail === "it asks for up to 1000 XLM";
+  await assert.rejects(write(C, { silent: true } as Signer, build), dear);
+  await assert.rejects(read(C, build()), dear);
+  await assert.rejects(readPlain(build()), dear);
+});
+
+test("prices that cost too much to archive at once are archived fewer at a time", async () => {
+  const network = { name: "x", rpcUrl: "http://127.0.0.1:9/rpc", networkPassphrase: "test" };
+  const archive = new PriceArchive(network, "CCUZRMRUND37V6LW3DEFS4S4HXKXGOITX6QQKQUXF742BTENEL5IE4ZT", { silent: true } as Signer);
+  const asked: number[] = [];
+  const costs = (each: bigint) =>
+    Object.assign(archive, {
+      reader: { record: async ({ n }: { n: number }) => ({ result: Math.min(n, 20) }) },
+      client: {
+        record: async ({ n }: { n: number }) => {
+          asked.push(n);
+          return {
+            simulation: {},
+            simulationData: { transactionData: { resourceFee: BigInt(n) * each } },
+            built,
+            options: { server: server([{ status: "PENDING" }], [landed]), parseResultXdr: () => n },
+            signed: until(200),
+            sign: async () => {},
+          };
+        },
+      },
+    });
+  costs(MAX_FEE / 6n);
+  assert.equal(await archive.record(), 5);
+  assert.deepEqual(asked.splice(0), [20, 10, 5]);
+  costs(MAX_FEE + 1n);
+  await assert.rejects(archive.record(), (e: unknown) => e instanceof OrdealError && e.code === "FeeTooHigh");
+  assert.deepEqual(asked, [20, 10, 5, 3, 2, 1]);
 });

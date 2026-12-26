@@ -505,8 +505,8 @@ function Step({ n, title, ok, children }: { n: number; title: string; ok: boolea
 
 function joinError(e: unknown, code: string, fee: bigint): unknown {
   if (!(e instanceof OrdealError)) return e;
-  // The token's own refusals arrive as codes that mean something else in the program.
-  if (e.code === "BadStage" || e.code === "AccountBehind") return new Error(`Your wallet does not hold enough ${code}.`);
+  // The token's own refusals: #10 is too little of it, #13 no trustline to it.
+  if (e.code === "CalledContractFailed" && /#1[03]\b/.test(e.detail ?? "")) return new Error(`Your wallet does not hold enough ${code}.`);
   if (e.code === "AsksForMore") {
     return new Error(`The contract asks for something other than the ${tokens(fee)} ${code} shown here, so nothing was signed. Reload the page to see what it asks now.`);
   }

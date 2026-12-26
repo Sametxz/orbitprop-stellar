@@ -134,15 +134,21 @@ export class PriceArchive {
     let ticks = 0;
     for (let want = Math.max(1, Math.min(n, MAX_RECORD_TICKS)); ; want = Math.ceil(want / 2)) {
       try {
-        ticks = await readPlain(this.reader.record({ n: want }));
+        ticks = await readPlain(this.reader.record({ n: want }), A.name);
         break;
       } catch (e) {
         if (want === 1) throw e;
       }
     }
     if (ticks === 0) return 0;
-    // Send exactly what the simulation archived.
-    return writePlain(A, signer, () => this.client.record({ n: ticks }));
+    try {
+      // Send exactly what the simulation archived.
+      return await writePlain(A, signer, () => this.client.record({ n: ticks }));
+    } catch (e) {
+      // Not signed because it costs too much: fewer ticks write fewer entries.
+      if (ticks > 1 && e instanceof OrdealError && e.code === "FeeTooHigh") return this.record(Math.ceil(ticks / 2));
+      throw e;
+    }
   }
 
   /** Record until the archive has every tick the feed published, at most `calls` transactions. */

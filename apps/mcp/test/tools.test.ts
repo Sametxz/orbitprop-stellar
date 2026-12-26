@@ -280,6 +280,11 @@ test("errors tell the model when a send may still land", () => {
   assert.match(describeError(new OrdealError("venue", "NotOwner")), /expired or been revoked/);
   assert.equal(describeError(new OrdealError("venue", "QueueFull")), "venue: QueueFull");
   assert.equal(describeError("plain"), "plain");
+  // An error that the RPC itself answers with is no Error.
+  assert.equal(describeError({ code: -32600, message: "startLedger must be within the ledger range" }), "startLedger must be within the ledger range");
+  assert.match(describeError(new OrdealError("venue", "FeeTooHigh", "it asks for up to 1000 XLM")), /1000 XLM.*Nothing was signed.*not at once/);
+  assert.match(describeError(new OrdealError("venue", "SendFailed", "ERROR tx_insufficient_balance")), /Nothing was sent: this server.s key has too little XLM/);
+  assert.match(describeError(new Error(`Account not found: G${"A".repeat(55)}`)), /which this server signs with/);
 });
 
 test("results come as text and as structured content", async () => {

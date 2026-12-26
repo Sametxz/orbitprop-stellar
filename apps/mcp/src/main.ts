@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { Keypair, keypairSigner, pickRpc, toUnits } from "@ordealprop/sdk";
-import { findRoot, loadDeployment, loadNetwork } from "@ordealprop/sdk/node";
+import { findRoot, loadDeployment, loadNetwork, refuseMisnamed } from "@ordealprop/sdk/node";
 import { createServer } from "./server.js";
 import { OrdealTools } from "./tools.js";
 
@@ -34,6 +34,8 @@ async function main() {
   const secret = file ? readFileSync(keyFile(file, root), "utf8").trim() : process.env.ORDEAL_AGENT_SECRET;
   if (secret && !/^S[A-Z2-7]{55}$/.test(secret)) throw new Error("the agent's key is not a Stellar secret key: 56 characters, starting with S");
   const signer = secret ? keypairSigner(Keypair.fromSecret(secret), network.networkPassphrase) : undefined;
+  // A limit set under another name would be no limit.
+  if (secret) refuseMisnamed(["ORDEAL_AGENT_MAX_NOTIONAL", "ORDEAL_AGENT_OWNER"]);
   const max = process.env.ORDEAL_AGENT_MAX_NOTIONAL;
   const owner = process.env.ORDEAL_AGENT_OWNER || undefined;
   if (owner && !/^G[A-Z2-7]{55}$/.test(owner)) throw new Error("ORDEAL_AGENT_OWNER is not a Stellar address: 56 characters, starting with G");

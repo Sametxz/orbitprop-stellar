@@ -1,4 +1,4 @@
-import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
+import { StrKey, contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { checkCovers } from "./covers.js";
 import { behindBy, deliver, open, pause } from "./deliver.js";
 import { OrdealError } from "./errors.js";
@@ -22,18 +22,70 @@ export interface ContractRef {
  * from the simulation error instead.)
  */
 export function simulated<T>(c: ContractRef, tx: contract.AssembledTransaction<contract.Result<T>>): T {
-  const sim = tx.simulation as { error?: unknown } | undefined;
-  const raw = typeof sim?.error === "string" ? sim.error : undefined;
-  const code = raw?.match(/Error\(Contract, #(\d+)\)/)?.[1];
-  if (code !== undefined) throw new OrdealError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
+  const refused = contractError(c, tx);
+  if (refused) throw refused;
   const result = tx.result;
   if (result.isErr()) throw new OrdealError(c.name, result.unwrapErr().message || "Unknown");
   return result.unwrap();
 }
 
+/**
+ * The error of a contract that a simulation hit, if any. A number alone does
+ * not say whose it is: a contract hands on the error of one it called, a token
+ * for instance, and #13 of a token is not #13 of ours. The code is then
+ * `CalledContractFailed`, and the detail names the contract and its error.
+ */
+function contractError(c: ContractRef, tx: contract.AssembledTransaction<unknown>): OrdealError | undefined {
+  const sim = tx.simulation as { error?: unknown; events?: readonly xdr.DiagnosticEvent[] } | undefined;
+  const code = typeof sim?.error === "string" ? sim.error.match(/Error\(Contract, #(\d+)\)/)?.[1] : undefined;
+  if (code === undefined) return undefined;
+  const other = raisedBelow(sim?.events ?? [], Number(code));
+  if (other) return new OrdealError(c.name, "CalledContractFailed", other);
+  return new OrdealError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
+}
+
+/** The contract below the one called that raised error `code`, and what the network says of it; undefined if it was the one called, or nothing tells. */
+function raisedBelow(events: readonly xdr.DiagnosticEvent[], code: number): string | undefined {
+  const errors: { id: string; says: string }[] = [];
+  for (const { event } of events) {
+    if (event.body.type !== "v0" || !event.contractId) continue;
+    const [kind, what] = event.body.v0.topics;
+    if (kind?.type !== "scvSymbol" || scValToNative(kind) !== "error" || what?.type !== "scvError") continue;
+    const { error } = what;
+    if (error.type !== "sceContract" || error.contractCode !== code) continue;
+    const { data } = event.body.v0;
+    const text = data.type === "scvVec" ? data.vec?.[0] : data;
+    errors.push({ id: StrKey.encodeContract(event.contractId.value), says: text?.type === "scvString" ? String(scValToNative(text)).slice(0, 100) : "" });
+  }
+  // The last one is of the contract called: it returned the error itself, or a call it made failed.
+  if (!errors.at(-1)?.says.includes("failed host function call")) return undefined;
+  const { id, says } = errors[0]!;
+  if (id === errors.at(-1)!.id) return undefined;
+  // A contract of the network's own, as a token is, says why; for any other there is only this.
+  return `${id} refused with #${code}${!says || says.startsWith("escalating") ? "" : `: ${says}`}`;
+}
+
+/** The error for a call that asks for more than is offered. */
+const tooDear = (name: string, fee: bigint) => new OrdealError(name, "FeeTooHigh", `it asks for up to ${formatUnits(fee)} XLM`);
+
+/**
+ * A call put together and simulated. A fee that does not fit in a transaction
+ * (more than 429 XLM, which a full test network can ask) makes the Stellar SDK
+ * throw a sentence about stroops, and for a call that is only read too. That is
+ * a `FeeTooHigh` like any other.
+ */
+async function assemble<T>(name: string, tx: Tx<T>): Tx<T> {
+  try {
+    return await tx;
+  } catch (e) {
+    const fee = /exceeds the maximum uint32 value.*Got (\d+)/.exec(String((e as Error)?.message))?.[1];
+    throw fee === undefined ? e : tooDear(name, BigInt(fee));
+  }
+}
+
 /** Read through simulation; nothing is signed or sent. */
 export async function read<T>(c: ContractRef, tx: Tx<contract.Result<T>>): Promise<T> {
-  return simulated(c, await tx);
+  return simulated(c, await assemble(c.name, tx));
 }
 
 /** What was read, and the ledger it was read at. */
@@ -44,7 +96,7 @@ export interface At<T> {
 
 /** {@link read}, with the ledger: nodes of one RPC are not all at the same one. */
 export async function readAt<T>(c: ContractRef, tx: Tx<contract.Result<T>>): Promise<At<T>> {
-  const t = await tx;
+  const t = await assemble(c.name, tx);
   return { value: simulated(c, t), ledger: t.simulation?.latestLedger ?? 0 };
 }
 
@@ -54,14 +106,14 @@ export async function readAt<T>(c: ContractRef, tx: Tx<contract.Result<T>>): Pro
  * fields.
  */
 export async function readByName(c: ContractRef, tx: Tx<contract.Result<unknown>>): Promise<Record<string, unknown>> {
-  const assembled = await tx;
+  const assembled = await assemble(c.name, tx);
   checkSimulation(c, assembled);
   return scValToNative(assembled.simulationData.result.retval) as Record<string, unknown>;
 }
 
 /** Read a function that cannot fail. */
-export async function readPlain<T>(tx: Tx<T>): Promise<T> {
-  return (await tx).result;
+export async function readPlain<T>(tx: Tx<T>, name = "network"): Promise<T> {
+  return (await assemble(name, tx)).result;
 }
 
 /** Attempts for a transaction that lands as FAILED (nothing was applied). */
@@ -166,12 +218,12 @@ async function send<R, T>(
   let behind = 0;
   for (let attempt = 1; ; attempt++) {
     const last = attempt === SEND_ATTEMPTS;
-    const assembled = await build();
+    const assembled = await assemble(name, build());
     checkSimulation(c, assembled);
     checkCovers(name, assembled, covers);
     if (adjust) adjustData(assembled, adjust);
     const fee = BigInt(assembled.simulationData.transactionData.resourceFee);
-    if (fee > maxFee(assembled.options.networkPassphrase)) throw new OrdealError(name, "FeeTooHigh", `it asks for up to ${formatUnits(fee)} XLM`);
+    if (fee > maxFee(assembled.options.networkPassphrase)) throw tooDear(name, fee);
     // `sign` starts the time bound, so it counts from when the wallet asks.
     assembled.options.timeoutInSeconds = (signer.silent ? VALID_SECS.silent : VALID_SECS.asks) + behind;
     await assembled.sign();
@@ -209,11 +261,10 @@ function adjustData(tx: contract.AssembledTransaction<unknown>, adjust: (data: x
 
 /** Throw the contract error a simulation hit, if any. */
 function checkSimulation(c: ContractRef, tx: contract.AssembledTransaction<unknown>): void {
-  const sim = tx.simulation as { error?: unknown } | undefined;
-  const raw = typeof sim?.error === "string" ? sim.error : undefined;
-  const code = raw?.match(/Error\(Contract, #(\d+)\)/)?.[1];
-  if (code !== undefined) throw new OrdealError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
-  if (raw !== undefined) throw new OrdealError(c.name, "SimulationFailed", raw);
+  const refused = contractError(c, tx);
+  if (refused) throw refused;
+  const { error } = (tx.simulation ?? {}) as { error?: unknown };
+  if (typeof error === "string") throw new OrdealError(c.name, "SimulationFailed", error);
 }
 
 export function requireSigner(name: string, signer: Signer | undefined): Signer {

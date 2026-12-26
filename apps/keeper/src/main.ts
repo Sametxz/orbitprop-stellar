@@ -10,7 +10,7 @@
 // challenge (one, below some thousand accounts), then exit.
 
 import { Keypair, keypairSigner, pickRpc } from "@ordealprop/sdk";
-import { defaultNetworkName, loadDeployment, loadNetwork, localKey } from "@ordealprop/sdk/node";
+import { defaultNetworkName, loadDeployment, loadNetwork, localKey, refuseMisnamed } from "@ordealprop/sdk/node";
 import { Keeper } from "./keeper.js";
 
 const env = (k: string, d: string) => process.env[k] ?? d;
@@ -25,6 +25,7 @@ function intEnv(k: string, d: number, min: number): number {
 }
 
 async function main() {
+  refuseMisnamed(["ORDEAL_KEEPER_SECRET"]);
   const configured = loadNetwork(defaultNetworkName());
   const deployment = loadDeployment(configured);
   // The first healthy RPC of the network's list; a restart picks again.

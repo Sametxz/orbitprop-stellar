@@ -27,6 +27,20 @@ export function defaultNetworkName(root: string = findRoot()): string {
   return existsSync(join(root, "deployments", "local.json")) ? "local" : "testnet";
 }
 
+/**
+ * Stop when one of `names` is not set but the same setting under another
+ * prefix is, as after a rename of the project: a limit or a key that somebody
+ * set and nobody reads must not be missed in silence.
+ */
+export function refuseMisnamed(names: readonly string[], env: Readonly<Record<string, string | undefined>> = process.env): void {
+  for (const name of names) {
+    if (env[name]) continue;
+    const rest = name.slice(name.indexOf("_"));
+    const other = Object.keys(env).find((k) => k !== name && env[k] && /^[A-Z]+$/.test(k.slice(0, -rest.length)) && k.endsWith(rest));
+    if (other) throw new Error(`${other} is set, but the name of this setting is ${name}: rename it`);
+  }
+}
+
 export function loadNetwork(name: string, root: string = findRoot()): Network {
   const all = JSON.parse(readFileSync(join(root, "config", "networks.json"), "utf8"));
   const n = all[name];
