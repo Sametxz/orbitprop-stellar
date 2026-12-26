@@ -1860,27 +1860,9 @@ input[type="range"]::-moz-range-thumb {
 .versus td:last-child {
   color: var(--text-ink);
 }
-.ahead-of-us {
-  margin-top: 24px;
-  padding-top: 24px;
-  border-top: 1px solid var(--line);
-  row-gap: 8px;
-}
-.ahead-of-us h3 {
-  grid-column: 1/4;
-}
-.ahead-of-us p {
-  grid-column: 4/12;
-  max-width: 68ch;
-}
-#versus .small {
-  margin-top: 28px;
-}
 @media (max-width: 699px) {
   .desk-top h2,
-  .desk-top p,
-  .ahead-of-us h3,
-  .ahead-of-us p {
+  .desk-top p {
     grid-column: 1/-1;
   }
   #versus {

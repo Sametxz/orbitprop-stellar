@@ -41,8 +41,11 @@ export function Desk({ day, sprint }: { day: string; sprint?: string }) {
   );
 }
 
-/** Facts from the two firms' own pages. Read them again whenever the date below changes. */
-const READ_ON = "26 December 2026";
+/**
+ * Facts from the two firms' own pages, last read on 26 December 2026:
+ * propr.xyz/rules and /funded-terms, hypernova.xyz/docs/smart-contract and
+ * /docs/payouts. They can change; the README has the comparison with its links.
+ */
 const ROWS: [question: string, propr: string, hypernova: string, ours: string][] = [
   [
     "Where do my trades live?",
@@ -114,29 +117,6 @@ export function Versus() {
             ))}
           </tbody>
         </table>
-        <div className="grid ahead-of-us">
-          <h3 className="t3">Where they are ahead</h3>
-          <p>
-            They pay real money, over 5 million dollars each by their own count, fill orders at live prices and list 100 markets and more. OrdealProp
-            runs on a test network with four markets, an order on real prices takes 6 to 11 minutes to fill, and no outside firm has audited the
-            contracts.
-          </p>
-        </div>
-        <div className="grid ahead-of-us">
-          <h3 className="t3">Others on a chain</h3>
-          <p>
-            Two open-source projects on test networks also let a contract judge the trader:{" "}
-            <a href="https://github.com/NO7r34L/PropFund.eth">PropFund</a> on Base and <a href="https://github.com/Abhist17/mandate">Mandate</a> on
-            Monad. PropFund fills an evaluation trade at the latest price already on chain; an order here waits for a price made after it. Mandate
-            sells no challenge: it hands out other people’s capital under risk terms that anyone can enforce.
-          </p>
-        </div>
-        <p className="small soft">
-          Read on {READ_ON} on their own pages: Propr’s <a href="https://www.propr.xyz/rules">rules</a> and{" "}
-          <a href="https://www.propr.xyz/funded-terms">funded terms</a>, Hypernova’s{" "}
-          <a href="https://hypernova.xyz/docs/smart-contract">smart contract</a> and <a href="https://hypernova.xyz/docs/payouts">payouts</a> pages.
-          PropFund’s and Mandate’s code and README were read on 26 December 2026. All of them can change; check them there.
-        </p>
       </div>
     </section>
   );
