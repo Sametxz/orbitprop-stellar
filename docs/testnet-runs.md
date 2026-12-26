@@ -27,7 +27,10 @@ each stage ran on an account of its own in the venue (3, 5 and 6):
 
 The SDK verifier finds all three accounts clean. A run can take a few minutes
 more or less: five minutes are the plan's wait before a payout, and the rest
-depends on where the demo series is.
+depends on where the demo series is. The latest one, on 26 Dec 2026
+([challenge 103](https://ordealprop.vercel.app/account/103)), took 8 min 4 s:
+join [`2ef04792ed…`](https://stellar.expert/explorer/testnet/tx/2ef04792edc042efeb7f9cb31d11f5119ae15584dabba6919a02ae1ff92ef6ac),
+claim [`7fadb38d82…`](https://stellar.expert/explorer/testnet/tx/7fadb38d82984b0c130994533f7f77a68de0cae2202fa5486cee14cf3971e1c7).
 
 ## One loop: `pnpm demo`
 
@@ -92,6 +95,9 @@ and re-checks their status:
   extend its own access: refused for want of the trader's signature, [`ccbf72de05…`](https://stellar.expert/explorer/testnet/tx/ccbf72de056a8919f1270e24d3950639a23b4282090b19ebf73631cc9293d958)
 - the program's admin cannot withdraw funds reserved for payouts: refused
   with `InsufficientFree`, [`20ac12aa9a…`](https://stellar.expert/explorer/testnet/tx/20ac12aa9ad92af38677c6b71a89dd818eb813f551132887929660873a3599cd)
+
+The last one needs the deployer's key: in a clone the script skips it and
+leaves the recorded proofs as they are.
 
 The ledger records only that a refused call failed; the error code is in
 each transaction's diagnostic events, and the script checks it there before

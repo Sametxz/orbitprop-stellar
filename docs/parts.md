@@ -85,7 +85,7 @@ demo oracle.
 Tests with the release WASM measure the heaviest calls: one full advance (five
 positions with brackets, 128 ticks) takes about 51M CPU instructions, 62M over
 four markets, and a full `advance_many` (eight such accounts, 16 ticks each)
-about 58M, of the 400M the network allows a transaction. CI fails if one of
+about 59M, of the 400M the network allows a transaction. CI fails if one of
 them needs half of any limit: instructions, memory, entries read and written,
 bytes written, events.
 
@@ -282,11 +282,12 @@ contracts that were replaced; `/account/<id>` is the trading terminal.
 
 On a computer it is one screen:
 
-- a top bar with the account's figures (equity, balance, open profit, free
-  margin) and what is left above the max loss and the daily limit and to the
-  target
+- a top bar with the account's figures (equity, balance, open profit, today's
+  result, margin) and a bar for each rule: how much of the max loss and of the
+  daily limit is used, and how far the balance has come to the target
 - the chart
-- a dock with the markets, the order form and the coming prices
+- a dock with the markets, the equity between where the challenge ends and
+  where it passes, the order form and the coming prices
 - positions, orders, trades, a log and the equity curve below
 - a status bar (the network and how fast it answers, how old the last price
   is, keyboard shortcuts).
@@ -305,7 +306,8 @@ Market, limit and stop orders with stop loss and take profit, and before one
 is sent its margin and the margin in use after it, fee, result at both exits
 in USD and in percent of the start, how many such losses fit before a limit,
 and the price at which each loss limit would be hit; for every position the
-same two prices and its profit in percent of the position and of the account;
+same two prices, the price at which closing every position reaches the target,
+and its profit in percent of the position and of the account;
 a close for one position or all; a waiting limit or stop can be changed (it is
 cancelled and put back into the form, and the page says until which price a
 cancelled order can still fill); one-click trading, an agent's access, and the

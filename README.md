@@ -3,7 +3,11 @@
 **A prop firm that can't change its mind.** Traders buy a trading challenge,
 and a contract on Stellar keeps the account, checks the rules and pays the
 reward. The rules of a plan can never change, the most you can earn is set
-aside when you buy, and anyone can replay every fill.
+aside when you buy, and anyone can replay every fill. An ordeal was a trial
+in which no person gave the verdict; here a contract gives it.
+
+**Try it:** https://ordealprop.vercel.app (testnet, no wallet needed) ·
+**Run it:** `pnpm i`, then `pnpm demo` · **Missing:** [NOT BUILT](#not-built)
 
 We found no other trading evaluation on Stellar (searched in December 2026).
 What sets it apart:
@@ -15,23 +19,20 @@ What sets it apart:
   existed when it was sent, and no order is picked by the price it gets
   (`crates/ordeal-core/tests/blind_fills.rs`). Filled at the last price on
   chain instead, a simple bot passed both phases in 92 % of its attempts
-  (`scripts/stale-price.mjs`).
+  (eleven days to 16 Dec 2026; `scripts/stale-price.mjs` replays the latest).
 - **Each buyer's maximum reward is reserved** in the transaction that sells
   the challenge. The admin cannot withdraw it.
 
-![The trading page of a 10K challenge on real prices: a BTC candle chart with an open long, its stop loss, its take profit and both loss limits drawn as lines, the room left above each limit on top, and the open positions below.](apps/web/public/landing/desk.webp)
+![The trading page of a 10K challenge on real prices: a BTC candle chart with an open long, its stop loss, its take profit and both loss limits drawn as lines, a bar for each rule on top, and the open positions below.](apps/web/public/landing/desk.webp)
 
-*The trading terminal of challenge 11 (10K, phase 1) on 18 Dec 2026.*
+*The trading terminal of challenge 99 (10K, phase 1) on 26 Dec 2026.*
 
 > **Status:** a hackathon entry that works from purchase to payout on testnet,
 > with test money only and without an outside audit. So far every payout was
 > on Sprint, the demo; nobody has passed a plan on real prices yet
-> (18 Dec 2026, [current count](https://ordealprop.vercel.app/transparency)).
-> What is missing is under [NOT BUILT](#not-built).
+> (26 Dec 2026, [current count](https://ordealprop.vercel.app/transparency)).
 
 ## Try it in about 5 minutes
-
-No wallet, no install: https://ordealprop.vercel.app
 
 1. Open [Plans](https://ordealprop.vercel.app/plans) and choose **Sprint**.
 2. Connect a **Guest key**: the browser makes a testnet key and the friendbot
@@ -51,7 +52,7 @@ No wallet, no install: https://ordealprop.vercel.app
 | **10K, 25K, 50K, 100K** | Real BTC, ETH, SOL and XLM prices from Reflector, averages of 5 minutes | +5 %, +8 % | 6 to 11 min |
 
 Each stage (phase 1, phase 2, funded) starts on a new account of the plan's
-size. Fees are paid in test USDC, or in XLM that the checkout swaps.
+size.
 
 ## How to run
 
@@ -61,8 +62,8 @@ keys: the contracts are on testnet. **The one command is `pnpm demo`.**
 ```sh
 pnpm i
 pnpm demo        # ~2 min: a fresh friendbot key buys a Sprint challenge and trades a full loop on testnet
-pnpm showcase    # ~10 min: from purchase to a payout on chain, with the time of each stage
-pnpm proofs      # ~2 min: cheat attempts, put on chain as failed transactions
+pnpm showcase    # ~10 min: from purchase to a payout on chain
+pnpm proofs      # ~2 min: cheat attempts, put on chain as failed transactions (skips the one that needs the admin's key)
 pnpm orders      # 8 to 32 min: every kind of order, compared with the rules written down a second time
 pnpm crowd       # 15 to 40 min: five traders at once, and what the contracts must refuse
 ```
@@ -70,10 +71,10 @@ pnpm crowd       # 15 to 40 min: five traders at once, and what the contracts mu
 The web app, the keeper and the MCP server for AI agents, against testnet:
 
 ```sh
-pnpm build
+pnpm build                          # ~1 min
 pnpm --filter @ordealprop/web dev   # http://localhost:3100
 pnpm keeper
-pnpm mcp                           # setup in apps/mcp/README.md
+pnpm mcp                            # setup in apps/mcp/README.md
 ```
 
 They need no environment variables. `ORDEAL_NETWORK` chooses `local` or
@@ -91,7 +92,8 @@ Tests, the local network and deploying: [docs/develop.md](docs/develop.md).
 | An agent's key tries to extend its own access: refused | [`ccbf72de05…`](https://stellar.expert/explorer/testnet/tx/ccbf72de056a8919f1270e24d3950639a23b4282090b19ebf73631cc9293d958) |
 
 The first three are [challenge 3](https://ordealprop.vercel.app/account/3),
-which went from purchase to payout in 9 min 14 s. All runs, step by step:
+which went from purchase to payout in 9 min 14 s
+(8 min 4 s in the latest run, on 26 Dec 2026). All runs, step by step:
 [docs/testnet-runs.md](docs/testnet-runs.md).
 
 | Contract | Address | Role | WASM sha256 |
@@ -109,9 +111,15 @@ recorded. **To get the same hashes, build commit `ddab92e`:** `main` is ahead
 of the deployed venue and program by two small fixes that keep a contract's
 storage alive longer. They change no rule, so we did not replace contracts on
 which challenges are running. That commit still carries the project's first
-name, OrbitProp; it became OrdealProp on 26 Dec 2026. GitHub signed the four
-files; with them in hand, `gh attestation verify venue.wasm -R Sametxz/ordealprop`
-checks that they came from this repository's CI.
+name, OrbitProp; it became OrdealProp on 26 Dec 2026.
+
+To check that the files came from this repository's CI, which signed them
+(GitHub keeps them until March 2027):
+
+```sh
+gh run download 51065809281 -R Sametxz/ordealprop -n release-wasm -D wasm
+gh attestation verify wasm/target/wasm32v1-none/release/venue.wasm -R Sametxz/ordealprop
+```
 
 ## How it works
 
@@ -161,8 +169,8 @@ What you have to trust, what was attacked, and known limits:
 
 **Traders who buy evaluation challenges.** They pay a fee, trade a simulated
 account under loss limits and, after passing, get a share of the profit.
-Business Insider puts the industry at around $12 billion
-([an estimate](https://finance.yahoo.com/news/inside-12-billion-prop-trading-183001184.html)).
+Business Insider cites [an estimate](https://finance.yahoo.com/news/inside-12-billion-prop-trading-183001184.html)
+of around $12 billion for the industry.
 What they can seldom check is whether the firm will keep its word:
 
 - 14 % of 100,000 traders at 10 firms passed and 7 % ever got a payout
@@ -184,15 +192,16 @@ competition or a trading course could run its own program on the same venue
 and reuse the engine, the price archive and most of the verifier. The keeper
 would have to learn to follow it.
 
-**Why Stellar.** Writing a fill on chain cost 0.0006 XLM in fees, placing the
-order 0.33 and buying the challenge 2.74, mostly rent for storage. Reflector's
+**Why Stellar.** On testnet on 17 Dec 2026, writing a fill on chain cost
+0.0006 XLM in fees, placing the order 0.33 and buying the challenge 2.74,
+mostly rent for storage, whose price moves (0.52 on 26 Dec). Reflector's
 prices are on chain, fees and payouts are an ordinary Stellar asset, and the
 built-in exchange turns XLM into exactly the fee.
 
 ### How it compares
 
 Propr and Hypernova are the commercial firms nearest to this: public reserves,
-and every payout on chain. Read on their own pages on 17 Dec 2026 (Propr's
+and every payout on chain. Read on their own pages on 26 Dec 2026 (Propr's
 [rules](https://www.propr.xyz/rules) and [funded terms](https://www.propr.xyz/funded-terms),
 Hypernova's [smart contract](https://hypernova.xyz/docs/smart-contract) and
 [payouts](https://hypernova.xyz/docs/payouts) pages); both can change.
@@ -209,7 +218,7 @@ million dollars each by their own count, fill orders at live prices and list
 100 markets and more. OrdealProp has four markets on a test network.
 
 Two open-source projects also let a contract judge the trader, and were there
-before us (read on 18 Dec 2026):
+before us (read on 26 Dec 2026):
 
 - [PropFund](https://github.com/NO7r34L/PropFund.eth) (Base Sepolia) opens,
   closes and judges evaluation trades in a contract, with a key for agents.
@@ -274,17 +283,18 @@ Each in detail, with what was tested and how: [docs/parts.md](docs/parts.md).
 
 | Part | Planned |
 |---|---|
-| Faster fills on real prices | Pyth Pro and Chainlink's Data Streams sign prices all the time, so an order could fill in well under a minute. Both have a verifier on Stellar testnet that accepts a genuine signed price and refuses a changed one (tried by simulation). Pyth's suits our rules best: it signs the price of one exact second, all four coins in one message. Reading either takes a key or subscription that we do not have. It would mean another price adapter; the venue stays as it is. |
+| Faster fills on real prices | Signed prices, so that an order fills in well under a minute. [Pyth Pro](https://docs.pyth.network/price-feeds/pro/contract-addresses) and [Chainlink's Data Streams](https://docs.chain.link/data-streams/supported-networks) both have a verifier on Stellar testnet; Pyth's suits our rules best, since it signs the price of one exact second. Reading either takes a key or subscription that we do not have, and another price adapter; the venue stays as it is. |
 | Real prices for Sprint | A series of real past prices in place of the made-up one. |
 | Web | Signing tried with each extension wallet, other languages. |
 | Builds vouched for by others | A third party that builds the contracts from source and confirms the hashes (for example SEP-55 tooling). Our own builds repeat: a Windows computer and CI's Linux made the same files from one commit. |
 | Mainnet rules | Production rule set with exposure and per-trade profit limits, rolling payout reserve. |
 
-An earlier design was removed from the repository and its history. It was
-README files, planning documents and an `.env.example`, no code: the folders
-that commit `2883894` names held nothing else. All code here was written from
-14 Dec 2026 on.
+An earlier design, in the folders that commit `2883894` names, was removed
+from the repository and its history: README files, plans and an
+`.env.example`, no code. All code here was written from 14 Dec 2026 on.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). One dependency of the web app is not permissive:
+[`@creit.tech/xbull-wallet-connect`](https://github.com/Creit-Tech/xBull-Wallet-Connect)
+(AGPL-3.0), which the wallet kit loads for xBull.
