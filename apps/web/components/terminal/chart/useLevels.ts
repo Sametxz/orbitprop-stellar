@@ -1,4 +1,4 @@
-import { positionPnl, Side, U64_MAX, type OrderData } from "@orbitprop/sdk";
+import { positionPnl, Side, U64_MAX, type OrderData } from "@ordealprop/sdk";
 import { endingOf } from "@/lib/ending";
 import { isFor } from "@/lib/flow";
 import { clock, signed, signedPercent, tokens } from "@/lib/format";

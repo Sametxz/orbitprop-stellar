@@ -60,7 +60,7 @@ const ROWS: [question: string, propr: string, hypernova: string, ours: string][]
     "Who can hold back a payout?",
     "The firm. Its terms call payouts discretionary, and it makes none before an identity check.",
     "The firm. Payouts are automatic after an identity check, but a risk or compliance check can hold one.",
-    "Nobody at OrbitProp. You sign the claim and the contract pays.",
+    "Nobody at OrdealProp. You sign the claim and the contract pays.",
   ],
   [
     "What is there to pay me with?",
@@ -91,7 +91,7 @@ export function Versus() {
                 Hypernova
               </th>
               <th scope="col" role="columnheader">
-                OrbitProp
+                OrdealProp
               </th>
             </tr>
           </thead>
@@ -107,7 +107,7 @@ export function Versus() {
                 <td role="cell" data-who="Hypernova">
                   {hypernova}
                 </td>
-                <td role="cell" data-who="OrbitProp">
+                <td role="cell" data-who="OrdealProp">
                   <b>{ours}</b>
                 </td>
               </tr>
@@ -117,7 +117,7 @@ export function Versus() {
         <div className="grid ahead-of-us">
           <h3 className="t3">Where they are ahead</h3>
           <p>
-            They pay real money, over 5 million dollars each by their own count, fill orders at live prices and list 100 markets and more. OrbitProp
+            They pay real money, over 5 million dollars each by their own count, fill orders at live prices and list 100 markets and more. OrdealProp
             runs on a test network with four markets, an order on real prices takes 6 to 11 minutes to fill, and no outside firm has audited the
             contracts.
           </p>

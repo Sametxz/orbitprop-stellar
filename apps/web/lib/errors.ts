@@ -1,4 +1,4 @@
-import { OrbitError, TxPendingError } from "@orbitprop/sdk";
+import { OrdealError, TxPendingError } from "@ordealprop/sdk";
 
 /** What contract and purchase errors mean for the person who caused them. */
 const TEXT: Record<string, string> = {
@@ -43,7 +43,7 @@ export const whyUnfilled = (reason: string): string =>
     ? "Not enough margin was free when its turn came: open positions, and the orders before it, come first."
     : reason === "no-price"
       ? "No price arrived in time."
-      : errorText(new OrbitError("venue", reason));
+      : errorText(new OrdealError("venue", reason));
 
 /** What the stellar SDK throws when the RPC is down or turns requests away; it reports a failed lookup as a missing account. */
 const NO_ANSWER = /failed to fetch|fetch failed|network ?error|timeout|timed out|status code (408|429|5\d\d)|account not found/i;
@@ -53,7 +53,7 @@ export function errorText(e: unknown, sending = false): string {
   if (e instanceof TxPendingError) {
     return `Sent, but not confirmed yet (transaction ${e.hash.slice(0, 10)}…). It may still land, so wait before trying again.`;
   }
-  if (e instanceof OrbitError) {
+  if (e instanceof OrdealError) {
     const known = TEXT[`${e.contract}:${e.code}`];
     if (known) return known;
     if (e.code === "TxExpired") return "It did not reach the network in time, so nothing changed. Try again.";

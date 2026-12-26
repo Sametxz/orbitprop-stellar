@@ -3,11 +3,11 @@
 // whoever does it. It takes a key of its own that holds free test XLM, never
 // one of the visitor's.
 
-import { Keypair, MAX_BATCH, PriceArchive, Venue, ensureFunded, isTestNetwork, keypairSigner, reflectorAdapters, type Deployment, type Network, type Signer } from "@orbitprop/sdk";
+import { Keypair, MAX_BATCH, PriceArchive, Venue, ensureFunded, isTestNetwork, keypairSigner, reflectorAdapters, type Deployment, type Network, type Signer } from "@ordealprop/sdk";
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 
-const keyOf = (network: Network) => `orbitprop:stand-in:${network.name}`;
+const keyOf = (network: Network) => `ordealprop:stand-in:${network.name}`;
 
 async function helper(network: Network, store: Store): Promise<Signer> {
   const kept = store.getItem(keyOf(network));

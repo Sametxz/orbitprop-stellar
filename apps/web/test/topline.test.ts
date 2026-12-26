@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Breach, Stage, Status, type Product } from "@orbitprop/sdk";
+import { Breach, Stage, Status, type Product } from "@ordealprop/sdk";
 import { endedOf, endedStage, hms, lossMeter, rewardOf, rulerOf, targetMeter, untilReset } from "../lib/topline.ts";
 import { standing } from "../lib/standing.ts";
 

@@ -15,14 +15,14 @@
 
 use std::collections::HashMap;
 
-use orbit_core::engine::{
+use ordeal_core::engine::{
     next_tick, tick_of, Account, CancelReason, Config, EngineError, Event, IntentKind, OrderKind,
     Status, Submitted, MAX_EVENTS_PER_TICK, MAX_MARKETS, MAX_NOTIONAL, MAX_PRICE, MAX_START,
     MAX_VALUE, STALE_SECS,
 };
-use orbit_core::margin::{required_margin, MAX_LEVERAGE};
-use orbit_core::pnl::{fill_fee, pnl, Side};
-use orbit_core::risk::{self, day_of, Breach, RiskParams};
+use ordeal_core::margin::{required_margin, MAX_LEVERAGE};
+use ordeal_core::pnl::{fill_fee, pnl, Side};
+use ordeal_core::risk::{self, day_of, Breach, RiskParams};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;

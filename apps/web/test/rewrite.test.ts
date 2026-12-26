@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side, U64_MAX, type OrderData } from "@orbitprop/sdk";
+import { Side, U64_MAX, type OrderData } from "@ordealprop/sdk";
 import { checkOrder } from "../lib/order.ts";
 import { draftOf, stillCounts } from "../lib/rewrite.ts";
 

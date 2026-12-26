@@ -1,8 +1,8 @@
 // One-off check on testnet: a fresh owner buys a 10K plan (Reflector prices),
 // makes a fresh agent key its delegate, and the demo agent trades through
 // the MCP server. Keys are friendbot-funded and thrown away.
-import { Keypair, PropChallenge, Venue, ensurePayment, fund, keypairSigner, rpcServer } from "@orbitprop/sdk";
-import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { Keypair, PropChallenge, Venue, ensurePayment, fund, keypairSigner, rpcServer } from "@ordealprop/sdk";
+import { loadDeployment, loadNetwork } from "@ordealprop/sdk/node";
 import { runDemo } from "../../src/demo-agent.js";
 
 const network = loadNetwork("testnet");
@@ -27,7 +27,7 @@ const r = await runDemo({
   notional: "100",
   waitSecs: 900,
   pollMs: 20_000,
-  env: { ...base, ORBIT_NETWORK: "testnet", ORBIT_AGENT_SECRET: agent.secret() },
+  env: { ...base, ORDEAL_NETWORK: "testnet", ORDEAL_AGENT_SECRET: agent.secret() },
 });
 console.log(JSON.stringify(r));
 process.exit(r.filled && r.verification.problems.length === 0 ? 0 : 1);

@@ -11,7 +11,7 @@ import { shared } from "@/lib/share";
 export const metadata: Metadata = {
   title: "Rules",
   description: "Every rule of a challenge with worked examples, read from the contract that enforces them.",
-  ...shared("rules", "OrbitProp. Every rule, as the contract enforces it."),
+  ...shared("rules", "OrdealProp. Every rule, as the contract enforces it."),
 };
 
 const BY_PLAN: [string, (p: Plan) => string][] = [

@@ -1,4 +1,4 @@
-import type { Deployment, Network } from "@orbitprop/sdk";
+import type { Deployment, Network } from "@ordealprop/sdk";
 import type { FooterContract } from "../components/SiteFooter.tsx";
 import { explorer } from "./explorer.ts";
 

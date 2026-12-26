@@ -2,7 +2,7 @@
 // (challenges, the vault, the token balance) and what they emitted. Pure, so
 // that tests can feed it a made-up history.
 
-import { Stage, type Challenge, type OrbitEvent, type Vault } from "@orbitprop/sdk";
+import { Stage, type Challenge, type OrdealEvent, type Vault } from "@ordealprop/sdk";
 import type { Plan } from "./catalog.ts";
 import { assetLabel } from "./format.ts";
 
@@ -23,7 +23,7 @@ export interface Input {
   held: bigint;
   plans: readonly Plan[];
   /** Venue and program events, oldest first. */
-  events: readonly OrbitEvent[];
+  events: readonly OrdealEvent[];
   /** No ledger since the deployment is missing from `events`. */
   complete: boolean;
   /** Seconds each row of `days` covers: a day unless given. */

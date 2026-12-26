@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side, U64_MAX, type AccountInfo, type AccountState } from "@orbitprop/sdk";
+import { Side, U64_MAX, type AccountInfo, type AccountState } from "@ordealprop/sdk";
 import { checkExits, checkOrder, floorPrice, readNumber, readRisk, roomFor, revised, sizeFor, sizeOf, type Draft, type Market } from "../lib/order.ts";
 
 const T = 10_000_000n; // one token

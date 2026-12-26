@@ -1,4 +1,4 @@
-// The OrbitProp tools, as plain async functions returning JSON-safe data.
+// The OrdealProp tools, as plain async functions returning JSON-safe data.
 // The MCP server (server.ts) only describes and routes them, so they can be
 // tested and reused without a transport.
 //
@@ -15,7 +15,7 @@
 import {
   Breach,
   LedgerReader,
-  OrbitError,
+  OrdealError,
   Oracle,
   PropChallenge,
   TxPendingError,
@@ -41,7 +41,7 @@ import {
   type Placed,
   type Signer,
   paymentAsset,
-} from "@orbitprop/sdk";
+} from "@ordealprop/sdk";
 
 type Asset = AccountInfo["markets"][number]["asset"];
 
@@ -67,7 +67,7 @@ function inWords(e: unknown): string {
   if (e instanceof TxPendingError) {
     return `${e.contract}: the transaction ${e.hash} was sent but its outcome is unknown; it may still land. Re-read the account with get_account before trying again, or the action may happen twice.`;
   }
-  if (e instanceof OrbitError) {
+  if (e instanceof OrdealError) {
     if (e.code === "NotOwner") {
       return `${e.contract}: NotOwner (this key is not, or no longer, the account's delegate: it may have expired or been revoked; get_account shows the delegate)`;
     }
@@ -183,7 +183,7 @@ export interface ToolsOptions {
   owner?: string;
 }
 
-export class OrbitTools {
+export class OrdealTools {
   private readonly venue: Venue;
   private readonly trader?: Venue;
   private readonly program: PropChallenge;
@@ -211,7 +211,7 @@ export class OrbitTools {
     if (!info) {
       info = await this.venue.info(account);
       if (!challengePrograms(this.deployment).includes(info.manager)) {
-        throw new Error(`account ${account} is not an OrbitProp challenge (${info.manager} opened it), so this server has nothing to do with it`);
+        throw new Error(`account ${account} is not an OrdealProp challenge (${info.manager} opened it), so this server has nothing to do with it`);
       }
       this.infos.set(account, info);
     }
@@ -277,7 +277,7 @@ export class OrbitTools {
   /** The accounts this server may trade: those whose owners made its key their delegate. */
   async myAccounts() {
     const agent = this.agent;
-    if (!agent) throw new Error("this server has no key, so it only reads: start it with ORBIT_AGENT_SECRET_FILE naming a file that holds one");
+    if (!agent) throw new Error("this server has no key, so it only reads: start it with ORDEAL_AGENT_SECRET_FILE naming a file that holds one");
     const reader = this.ledgerReader();
     const rows = (await reader.opened(challengePrograms(this.deployment))).found;
     const ids = rows.flatMap((r) => Array.from({ length: Number(r.count) }, (_, i) => r.first + BigInt(i)));
@@ -425,13 +425,13 @@ export class OrbitTools {
 
   private async delegateFor(account: bigint): Promise<Venue> {
     if (!this.trader || !this.agent) {
-      throw new Error("trading is off: start the server with ORBIT_AGENT_SECRET_FILE naming a file that holds a delegate key");
+      throw new Error("trading is off: start the server with ORDEAL_AGENT_SECRET_FILE naming a file that holds a delegate key");
     }
     // Anyone may open an account with prices of their own and name this key its delegate.
     const { owner } = await this.info(account);
     // Or buy a challenge of their own and do the same.
     if (this.opts.owner !== undefined && owner !== this.opts.owner) {
-      throw new Error(`account ${account} belongs to ${owner}, not to ${this.opts.owner} (ORBIT_AGENT_OWNER), so this server does not trade it`);
+      throw new Error(`account ${account} belongs to ${owner}, not to ${this.opts.owner} (ORDEAL_AGENT_OWNER), so this server does not trade it`);
     }
     if ((await this.venue.delegate(account))?.key !== this.agent) {
       throw new Error(
@@ -557,7 +557,7 @@ export class OrbitTools {
    * when the account needs it (anyone may; needs a key to pay the fee).
    */
   async advance(account: bigint) {
-    if (!this.opts.signer) throw new Error("advance needs a key to pay the fee: set ORBIT_AGENT_SECRET_FILE");
+    if (!this.opts.signer) throw new Error("advance needs a key to pay the fee: set ORDEAL_AGENT_SECRET_FILE");
     await this.info(account);
     const { status, ...r } = await bringUpToDate(this.network, this.deployment, this.opts.signer, account);
     const out = { ...r, ...(status === undefined ? {} : { status: STATUS[status] }) };

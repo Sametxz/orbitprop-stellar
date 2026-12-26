@@ -232,7 +232,7 @@ fn add_product_is_admin_only_and_validated() {
     let bad: [fn(&mut Product); 14] = [
         |p| p.fee = 0,
         |p| p.limits.trail_bps = 10_000,
-        |p| p.limits.start = orbit_core::engine::MAX_START + 1,
+        |p| p.limits.start = ordeal_core::engine::MAX_START + 1,
         |p| p.finality_lag = 86_401,
         // Without an idle limit an abandoned challenge would hold its reserve.
         |p| p.limits.idle_secs = 0,

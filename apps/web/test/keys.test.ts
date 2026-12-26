@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side } from "@orbitprop/sdk";
+import { Side } from "@ordealprop/sdk";
 import { actOf, takesKeys } from "../lib/keys.ts";
 
 const press = (key: string, more = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, repeat: false, isComposing: false, defaultPrevented: false, ...more });

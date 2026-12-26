@@ -38,11 +38,11 @@
 
 #![no_std]
 
-use orbit_core::engine::MAX_START;
-use orbit_core::fixed::{div_ceil, mul_div_floor};
-use orbit_core::margin::MAX_LEVERAGE;
-use orbit_core::risk::daily_floor;
-use orbit_core::MathError;
+use ordeal_core::engine::MAX_START;
+use ordeal_core::fixed::{div_ceil, mul_div_floor};
+use ordeal_core::margin::MAX_LEVERAGE;
+use ordeal_core::risk::daily_floor;
+use ordeal_core::MathError;
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
     panic_with_error, token, Address, Env, Symbol, Vec,

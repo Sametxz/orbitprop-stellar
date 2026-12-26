@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import networks from "../../config/networks.json";
 import { policy } from "./lib/csp";
 
-const name = process.env.ORBIT_NETWORK as keyof typeof networks | undefined;
+const name = process.env.ORDEAL_NETWORK as keyof typeof networks | undefined;
 const used = name && networks[name] ? [networks[name]] : Object.values(networks);
 
 /** Gives every page a content security policy with a fresh nonce; Next puts the nonce on its scripts. */

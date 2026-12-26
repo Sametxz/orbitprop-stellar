@@ -42,7 +42,7 @@ if (!process.argv.includes("--skip-build")) {
   run("stellar", ["contract", "build"]);
 }
 
-const tmp = mkdtempSync(join(tmpdir(), "orbit-gen-"));
+const tmp = mkdtempSync(join(tmpdir(), "ordeal-gen-"));
 try {
   for (const [wasm, dir] of Object.entries(CONTRACTS)) {
     const out = join(tmp, dir);

@@ -3,7 +3,7 @@
 // a request is read from the account's computed state and from its events,
 // never guessed from the transaction or from silence. Pure, so it can be tested.
 
-import { CancelReason, Side, U64_MAX, type AccountHistory, type AccountState, type OrderReq } from "@orbitprop/sdk";
+import { CancelReason, Side, U64_MAX, type AccountHistory, type AccountState, type OrderReq } from "@ordealprop/sdk";
 
 /** An order that opens a position. */
 export interface Entry {

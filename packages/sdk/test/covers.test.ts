@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Account, Address, Keypair, Operation, TransactionBuilder, nativeToScVal, xdr, type contract } from "@stellar/stellar-sdk";
-import { OrbitError, checkCovers, transfer, type Signer } from "../src/index.js";
+import { OrdealError, checkCovers, transfer, type Signer } from "../src/index.js";
 import { write } from "../src/tx.js";
 
 const TRADER = Keypair.random().publicKey();
@@ -35,7 +35,7 @@ const pays = transfer(TOKEN, TRADER, PROGRAM, FEE);
 const refuses = (tx: contract.AssembledTransaction<unknown>, below: xdr.InvokeContractArgs[], why: RegExp) =>
   assert.throws(
     () => checkCovers("prop_challenge", tx, below),
-    (e: unknown) => e instanceof OrbitError && e.code === "AsksForMore" && why.test(e.detail ?? ""),
+    (e: unknown) => e instanceof OrdealError && e.code === "AsksForMore" && why.test(e.detail ?? ""),
   );
 
 test("a purchase covers the fee to the program, and an order covers nothing but itself", () => {

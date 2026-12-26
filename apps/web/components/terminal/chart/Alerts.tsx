@@ -19,7 +19,7 @@ interface Told {
 }
 
 /** Set once this browser was asked whether the page may show notifications: when the first alert was made. */
-const ASKED = "orbit:term:alerts:asked";
+const ASKED = "ordeal:term:alerts:asked";
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
@@ -48,7 +48,7 @@ export function usePriceAlerts(t: Term, names: readonly string[]): PriceAlerts {
   const { setup, prices, market, last } = t;
   const { decimals, info } = setup;
   // The account numbers its markets: alerts are kept for one source and one list of markets.
-  const [list, setList] = useSaved<PriceAlert[]>(`orbit:term:alerts:${info.oracle}:${names.join(",")}`, readAlerts);
+  const [list, setList] = useSaved<PriceAlert[]>(`ordeal:term:alerts:${info.oracle}:${names.join(",")}`, readAlerts);
   const [told, setTold] = useState<Told[]>([]);
   const newest = seriesOf(prices, market).ticks.at(-1);
 

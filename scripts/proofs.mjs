@@ -11,7 +11,7 @@
 //
 // Uses fresh friendbot keys for the trader, a stranger and an agent's
 // delegate key. The last attempt is the program's admin trying to withdraw
-// funds reserved for payouts: it needs the deployer key in .orbit/ (the
+// funds reserved for payouts: it needs the deployer key in .ordeal/ (the
 // admin), so it is skipped elsewhere and the file is then not written.
 
 import { execFileSync } from "node:child_process";
@@ -72,17 +72,17 @@ const owner = Keypair.random();
 const stranger = Keypair.random();
 const agent = Keypair.random();
 for (const k of [owner, stranger, agent]) await fund(network, k.publicKey());
-// The program's admin: the deployer key, read from .orbit/ and never printed.
+// The program's admin: the deployer key, read from .ordeal/ and never printed.
 let admin;
 try {
   admin = Keypair.fromSecret(
-    execFileSync("stellar", ["--config-dir", join(root, ".orbit"), "keys", "secret", "orbit-testnet-deployer"], {
+    execFileSync("stellar", ["--config-dir", join(root, ".ordeal"), "keys", "secret", "ordeal-testnet-deployer"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim(),
   );
 } catch {
-  log("no deployer key in .orbit/: the admin attempt is skipped and the results are only printed");
+  log("no deployer key in .ordeal/: the admin attempt is skipped and the results are only printed");
 }
 log(`trader ${owner.publicKey()}, stranger ${stranger.publicKey()}, agent ${agent.publicKey()}`);
 

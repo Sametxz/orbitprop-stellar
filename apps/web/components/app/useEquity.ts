@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { equityCurve, openBefore, type EquityPoint, type Marks } from "@orbitprop/sdk";
+import { equityCurve, openBefore, type EquityPoint, type Marks } from "@ordealprop/sdk";
 import { errorText } from "@/lib/errors";
 import type { AccountLive, AccountSetup } from "@/lib/watch";
 import { useSession } from "./Session";

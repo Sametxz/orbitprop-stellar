@@ -1,7 +1,7 @@
 // What an account's closed trades say about the way it trades, and what each
 // UTC day did to its balance.
 
-import { Side, type TimedFill, type Trade } from "@orbitprop/sdk";
+import { Side, type TimedFill, type Trade } from "@ordealprop/sdk";
 
 /** Trades that have something in common. */
 export interface Group {

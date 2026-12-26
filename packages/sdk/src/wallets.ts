@@ -35,7 +35,7 @@ export function guestWallet(
     name: "Guest key",
     async connect() {
       if (!isTestNetwork(network)) throw new Error("a guest key only works on a test network");
-      const key = `orbit:guest:${network.name}`;
+      const key = `ordeal:guest:${network.name}`;
       const saved = store.getItem(key);
       const kp = saved ? Keypair.fromSecret(saved) : Keypair.random();
       await ensureFunded(network, kp.publicKey(), exists);
@@ -53,7 +53,7 @@ export function guestWallet(
  * nothing, so a busy RPC cannot make the key, and what it owns, seem gone.
  */
 export function savedGuest(network: Network, store: KeyStore): Signer | undefined {
-  const saved = store.getItem(`orbit:guest:${network.name}`);
+  const saved = store.getItem(`ordeal:guest:${network.name}`);
   if (!saved || !isTestNetwork(network)) return undefined;
   try {
     return keypairSigner(Keypair.fromSecret(saved), network.networkPassphrase);
@@ -62,7 +62,7 @@ export function savedGuest(network: Network, store: KeyStore): Signer | undefine
   }
 }
 
-const sessionKey = (network: Network, scope: string) => `orbit:session:${network.name}:${scope}`;
+const sessionKey = (network: Network, scope: string) => `ordeal:session:${network.name}:${scope}`;
 
 /** Where a key waits that is ready, and that the chain has not named yet. */
 const nextKey = (network: Network, scope: string) => `${sessionKey(network, scope)}:next`;

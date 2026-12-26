@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import "@/lib/old-keys";
 
 const PAGES = [
   ["/plans", "Plans"],
@@ -25,7 +26,7 @@ export function SiteNav({ children }: { children?: ReactNode }) {
   const [known, setKnown] = useState(false);
   useEffect(() => {
     try {
-      setKnown(Object.keys(localStorage).some((k) => k.startsWith("orbit:wallet:")));
+      setKnown(Object.keys(localStorage).some((k) => k.startsWith("ordeal:wallet:")));
     } catch {
       // Storage is forbidden: as if there was no wallet.
     }
@@ -46,7 +47,7 @@ export function SiteNav({ children }: { children?: ReactNode }) {
     <header className="nav">
       <div className="wrap">
         <a className="brand" href="/">
-          OrbitProp
+          OrdealProp
         </a>
         <button ref={button} className="menu-btn" type="button" aria-expanded={open} aria-controls="links" onClick={() => setOpen(!open)}>
           Menu

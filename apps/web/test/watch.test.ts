@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Status, type AccountInfo, type AccountState, type AccountView, type Challenge, type Evaluation, type Standing } from "@orbitprop/sdk";
+import { Status, type AccountInfo, type AccountState, type AccountView, type Challenge, type Evaluation, type Standing } from "@ordealprop/sdk";
 import { WHOLE_MS, Watch, type Source, type Start } from "../lib/watch.ts";
 
 const RES = 300n;

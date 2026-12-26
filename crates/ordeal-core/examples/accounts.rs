@@ -4,17 +4,17 @@
 //! rules, written a second time; its tests run that check on these.
 //!
 //! ```sh
-//! cargo run -q -p orbit-core --example accounts -- 80 > packages/sdk/test/accounts.jsonl
+//! cargo run -q -p ordeal-core --example accounts -- 80 > packages/sdk/test/accounts.jsonl
 //! ```
 //!
 //! The same numbers every time: there is no other source of chance than `Dice`.
 
-use orbit_core::engine::{
+use ordeal_core::engine::{
     Account, CancelReason, Config, Event, IntentKind, OrderKind, Status, Submitted,
     MAX_EVENTS_PER_TICK, MAX_PRICE, NEVER,
 };
-use orbit_core::pnl::Side;
-use orbit_core::risk::{Breach, RiskParams};
+use ordeal_core::pnl::Side;
+use ordeal_core::risk::{Breach, RiskParams};
 
 const DAY: u64 = 86_400;
 /// A midnight.

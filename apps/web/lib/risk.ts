@@ -1,7 +1,7 @@
 // How far an account, a position or an order about to be sent is from the two
 // rules that end a challenge: the daily loss limit and the max-loss floor.
 
-import { Side, positionPnl, type AccountState, type Product } from "@orbitprop/sdk";
+import { Side, positionPnl, type AccountState, type Product } from "@ordealprop/sdk";
 import { feeOf, floorPrice, priceAt } from "./order.ts";
 import type { Standing } from "./standing.ts";
 

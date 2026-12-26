@@ -3,8 +3,8 @@
 // what a stranger's contract would do when asked does not matter here.
 
 import { Address, nativeToScVal, scValToNative, xdr, type rpc } from "@stellar/stellar-sdk";
-import type { Challenge } from "@orbitprop/contracts/prop-challenge";
-import * as venueGen from "@orbitprop/contracts/venue";
+import type { Challenge } from "@ordealprop/contracts/prop-challenge";
+import * as venueGen from "@ordealprop/contracts/venue";
 import { clientOptions, rpcServer, type Network } from "./net.js";
 import { challengeFrom } from "./programs.js";
 

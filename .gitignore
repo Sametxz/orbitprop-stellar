@@ -15,7 +15,7 @@ dist/
 *.tsbuildinfo
 
 # Environment & Secrets (NEVER commit secrets!)
-.orbit/
+.ordeal/
 .env*
 !.env.example
 *.key

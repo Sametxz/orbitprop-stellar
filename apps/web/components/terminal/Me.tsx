@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState, type ReactNode } from "react";
-import { Stage } from "@orbitprop/sdk";
+import { Stage } from "@ordealprop/sdk";
 import { money, signed, signedPercent, tokens } from "@/lib/format";
 import { share } from "@/lib/risk";
 import { endedStage } from "@/lib/topline";

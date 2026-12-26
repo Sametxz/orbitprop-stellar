@@ -1,7 +1,7 @@
 import { contract } from "@stellar/stellar-sdk";
 
 /** A contract error, by name and code (codes are append-only per contract). */
-export class OrbitError extends Error {
+export class OrdealError extends Error {
   constructor(
     readonly contract: string,
     readonly code: string,
@@ -9,7 +9,7 @@ export class OrbitError extends Error {
     readonly detail?: string,
   ) {
     super(`${contract}: ${code}${detail ? ` (${detail})` : ""}`);
-    this.name = "OrbitError";
+    this.name = "OrdealError";
   }
 }
 
@@ -19,7 +19,7 @@ export class OrbitError extends Error {
  * to `expiresAt`: look it up by `hash` (see `txStatus`) or re-read the state
  * before trying again.
  */
-export class TxPendingError extends OrbitError {
+export class TxPendingError extends OrdealError {
   constructor(
     contract: string,
     readonly hash: string,
@@ -32,8 +32,8 @@ export class TxPendingError extends OrbitError {
   }
 }
 
-/** Unwrap a contract `Result`, turning an `Err` into an {@link OrbitError}. */
+/** Unwrap a contract `Result`, turning an `Err` into an {@link OrdealError}. */
 export function unwrap<T>(contractName: string, result: contract.Result<T>): T {
-  if (result.isErr()) throw new OrbitError(contractName, result.unwrapErr().message);
+  if (result.isErr()) throw new OrdealError(contractName, result.unwrapErr().message);
   return result.unwrap();
 }

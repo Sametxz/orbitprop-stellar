@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Stage, type Challenge, type OrbitEvent, type Vault } from "@orbitprop/sdk";
+import { Stage, type Challenge, type OrdealEvent, type Vault } from "@ordealprop/sdk";
 import type { Plan } from "../lib/catalog.ts";
 import { DAY, HOUR, bucketFor, dashboard, type Input } from "../lib/transparency.ts";
 
@@ -15,8 +15,8 @@ const challenge = (c: Partial<Challenge> & Pick<Challenge, "id" | "trader" | "pr
 
 let n = 0;
 const at = (closedAt: number) => ({ id: String(++n), ledger: n, closedAt, txHash: `tx${n}` });
-const program = (closedAt: number, name: string, data: object) => ({ source: "prop_challenge", event: { name, data }, meta: at(closedAt) }) as unknown as OrbitEvent;
-const venue = (closedAt: number, name: string, data: object) => ({ source: "venue", event: { name, data }, meta: at(closedAt) }) as unknown as OrbitEvent;
+const program = (closedAt: number, name: string, data: object) => ({ source: "prop_challenge", event: { name, data }, meta: at(closedAt) }) as unknown as OrdealEvent;
+const venue = (closedAt: number, name: string, data: object) => ({ source: "venue", event: { name, data }, meta: at(closedAt) }) as unknown as OrdealEvent;
 const fill = (closedAt: number, account: bigint, position: number, marketIndex: number, side: 0 | 1, notional: bigint, fee: bigint, closing = false, realized = 0n) =>
   venue(closedAt, "OrderFilled", { account, position, market: marketIndex, side, notional, fee, closing, realized });
 

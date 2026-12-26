@@ -3,8 +3,8 @@
 // `pnpm deploy:local`.
 
 import assert from "node:assert/strict";
-import { Breach, Keypair, PropChallenge, Side, Stage, Venue, ensurePayment, fund, keypairSigner, toUnits, verifyAccount } from "@orbitprop/sdk";
-import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { Breach, Keypair, PropChallenge, Side, Stage, Venue, ensurePayment, fund, keypairSigner, toUnits, verifyAccount } from "@ordealprop/sdk";
+import { loadDeployment, loadNetwork } from "@ordealprop/sdk/node";
 import { Keeper } from "../../src/keeper.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

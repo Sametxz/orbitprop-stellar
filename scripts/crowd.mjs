@@ -20,7 +20,7 @@
 //
 // Sprint trades with foresight (see showcase.mjs); the 10K does not, and
 // gains or loses what the market gives in a few minutes.
-// ORBIT_CROWD=A,C runs only those traders.
+// ORDEAL_CROWD=A,C runs only those traders.
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -36,7 +36,7 @@ const node = await load("packages/sdk/dist/src/node.js");
 const { TransactionBuilder } = createRequire(join(root, "packages/sdk/package.json"))("@stellar/stellar-sdk");
 const { Keypair, keypairSigner, PropChallenge, Venue, Side, Stage, Status, toUnits, formatUnits, fund, rpcServer, bringUpToDate } = sdk;
 
-const network = await sdk.pickRpc(node.loadNetwork(process.env.ORBIT_NETWORK ?? "testnet", root));
+const network = await sdk.pickRpc(node.loadNetwork(process.env.ORDEAL_NETWORK ?? "testnet", root));
 const deployment = node.loadDeployment(network, root);
 const rpc = rpcServer(network);
 const link = (kind, id) => (network.name === "testnet" ? `https://stellar.expert/explorer/testnet/${kind}/${id}` : id);
@@ -86,8 +86,8 @@ class Trader {
     this.name = name;
     this.kp = Keypair.random();
     // Kept (gitignored) so that what a stopped run left open can still be closed.
-    mkdirSync(join(root, ".orbit"), { recursive: true });
-    appendFileSync(join(root, ".orbit", "crowd-keys.txt"), `${new Date().toISOString()} ${name} ${this.kp.secret()}\n`);
+    mkdirSync(join(root, ".ordeal"), { recursive: true });
+    appendFileSync(join(root, ".ordeal", "crowd-keys.txt"), `${new Date().toISOString()} ${name} ${this.kp.secret()}\n`);
     const base = keypairSigner(this.kp, network.networkPassphrase);
     this.signed = [];
     this.signer = {
@@ -358,7 +358,7 @@ async function real(t) {
 }
 
 // ---- the run ----
-const only = process.env.ORBIT_CROWD?.split(",");
+const only = process.env.ORDEAL_CROWD?.split(",");
 const cast = [
   ["A", (t) => sprinter(t, true)],
   ["B", (t) => sprinter(t, false)],

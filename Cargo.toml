@@ -6,13 +6,13 @@ members = ["crates/*", "contracts/*"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/Sametxz/orbitprop-stellar"
+repository = "https://github.com/Sametxz/ordealprop"
 publish = false
 
 [workspace.dependencies]
 soroban-sdk = "=30.0.0"
 proptest = "1.12.0"
-orbit-core = { path = "crates/orbit-core" }
+ordeal-core = { path = "crates/ordeal-core" }
 demo-oracle = { path = "contracts/demo-oracle" }
 venue = { path = "contracts/venue" }
 

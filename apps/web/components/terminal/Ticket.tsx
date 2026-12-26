@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { Side, U64_MAX } from "@orbitprop/sdk";
+import { Side, U64_MAX } from "@ordealprop/sdk";
 import { Button, Inline, Spinner, minutes, useClock } from "@/components/app/Status";
 import { entryOf } from "@/lib/flow";
 import { clock, money, price, signed, signedPercent, tokens, typed, units } from "@/lib/format";
@@ -42,7 +42,7 @@ export function Ticket() {
   const { decimals, info } = setup;
   const d = t.draft;
   const { c } = o;
-  const [byRisk, setByRisk] = useSaved<boolean>("orbit:term:by-risk", (v) => v === true);
+  const [byRisk, setByRisk] = useSaved<boolean>("ordeal:term:by-risk", (v) => v === true);
   const risky = byRisk || d.risk !== "";
   const long = d.side === Side.Long;
   const px = (v: bigint) => price(v, decimals);

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Stage, Status, boughtBefore, isOver, traderChallenges, type Bought, type TraderChallenge } from "@orbitprop/sdk";
+import { Stage, Status, boughtBefore, isOver, traderChallenges, type Bought, type TraderChallenge } from "@ordealprop/sdk";
 import { assetName, displayName } from "@/lib/catalog";
 import { errorText } from "@/lib/errors";
 import { dateTime, day, short, signed, tokens } from "@/lib/format";

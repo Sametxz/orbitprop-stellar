@@ -3,7 +3,7 @@
 // order's first price; otherwise the cancel counts from the next price on, and
 // the order stays listed, and can fill, until then.
 
-import { U64_MAX, type OrderData } from "@orbitprop/sdk";
+import { U64_MAX, type OrderData } from "@ordealprop/sdk";
 import { stillCounts } from "./rewrite.ts";
 
 export type Ending =

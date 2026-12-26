@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Stage, isAccountAddress, isOver } from "@orbitprop/sdk";
+import { Stage, isAccountAddress, isOver } from "@ordealprop/sdk";
 import { OnReplaced } from "@/components/app/Replaced";
 import { Track } from "@/components/app/Track";
 import { Figure, Head, TxLink } from "@/components/app/ui";

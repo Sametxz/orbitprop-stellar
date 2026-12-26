@@ -1,8 +1,8 @@
-// The MCP server: describes each OrbitProp tool and routes calls to tools.ts.
+// The MCP server: describes each OrdealProp tool and routes calls to tools.ts.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { OrbitTools, describeError, parseId } from "./tools.js";
+import { OrdealTools, describeError, parseId } from "./tools.js";
 
 const json = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2);
 
@@ -29,7 +29,7 @@ const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true
 /** Writes that cannot be undone: closing a position, replacing brackets, cancelling an order. */
 const IRREVERSIBLE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true } as const;
 
-export const INSTRUCTIONS = `OrbitProp runs prop-trading challenges on Stellar (testnet). An account trades
+export const INSTRUCTIONS = `OrdealProp runs prop-trading challenges on Stellar (testnet). An account trades
 simulated positions priced by an on-chain oracle; its rules (profit targets,
 daily loss and trailing drawdown floors, fees) are enforced by contracts with
 no admin. Prices are in the oracle's units (shown as decimals); notionals and
@@ -41,7 +41,7 @@ was placed, and only then can its position be closed, so set a stop loss with
 the order. Breaking a floor halts the account and fails the challenge. An
 account whose trader does nothing until expires_at ends, too. Trading tools act
 as the account's delegate: they can place and cancel orders but never move
-funds. Accounts that OrbitProp did not open are refused.
+funds. Accounts that OrdealProp did not open are refused.
 
 How orders fill: a market order or close at the next tick's price. A limit entry
 and a take profit at exactly their own price, once a tick's price is there or
@@ -51,8 +51,8 @@ price reaches them and fill at the price of the tick after it, which can be
 worse. An entry is cancelled if the free margin does not cover it when its turn
 comes; a waiting limit keeps its margin from limits placed after it.`;
 
-export function createServer(tools: OrbitTools): McpServer {
-  const server = new McpServer({ name: "orbitprop", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+export function createServer(tools: OrdealTools): McpServer {
+  const server = new McpServer({ name: "ordealprop", version: "0.1.0" }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
     "list_products",

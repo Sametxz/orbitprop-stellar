@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { MAX_ORDERS, Side, Status, U64_MAX, type AccountState, type Brackets, type OrderData } from "@orbitprop/sdk";
+import { MAX_ORDERS, Side, Status, U64_MAX, type AccountState, type Brackets, type OrderData } from "@ordealprop/sdk";
 import type { Account, AccountLive, AccountSetup } from "@/components/app/useAccount";
 import type { Sent } from "@/components/app/useFlows";
 import { bracketsOf } from "@/lib/exits";

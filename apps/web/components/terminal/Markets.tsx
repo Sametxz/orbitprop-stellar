@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { Side } from "@orbitprop/sdk";
+import { Side } from "@ordealprop/sdk";
 import { seriesOf } from "@/components/app/usePrices";
 import { span } from "@/lib/candles";
 import { assetLabel, clock, price, signedPercent } from "@/lib/format";

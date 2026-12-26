@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { replacedPrograms, type Network } from "@orbitprop/sdk";
+import { replacedPrograms, type Network } from "@ordealprop/sdk";
 import { Refresh } from "@/components/app/Refresh";
 import { Contracts } from "@/components/app/Replaced";
 import { SectionNav } from "@/components/app/SectionNav";
@@ -20,7 +20,7 @@ import { HOUR, bucketFor, dashboard, type Funnel, type Happening, type Rate } fr
 export const metadata: Metadata = {
   title: "Transparency",
   description: "Sales, evaluations, trades, funded accounts, rewards and the reserve behind them, read live from the contracts.",
-  ...shared("transparency", "OrbitProp. Every sale, trade, reward and the reserve behind them, read live from the contracts."),
+  ...shared("transparency", "OrdealProp. Every sale, trade, reward and the reserve behind them, read live from the contracts."),
 };
 
 /** Seconds between two reads of the page while it is open. */

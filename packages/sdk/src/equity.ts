@@ -1,6 +1,6 @@
 // An account's equity over time, from its fills and the oracle prices.
 
-import { Side, type PositionData } from "@orbitprop/contracts/venue";
+import { Side, type PositionData } from "@ordealprop/contracts/venue";
 import type { AccountHistory } from "./history.js";
 import { lastMark, type Marks } from "./marks.js";
 import type { Fill } from "./verify.js";

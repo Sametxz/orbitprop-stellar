@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Stage, Status, type AccountInfo, type AccountState, type OrbitEvent } from "@orbitprop/sdk";
+import { Stage, Status, type AccountInfo, type AccountState, type OrdealEvent } from "@ordealprop/sdk";
 import {
   acted,
   advanced,
@@ -24,11 +24,11 @@ import {
 
 const meta = { id: "x", ledger: 1, closedAt: 0, txHash: "h" };
 const venue = (name: string, data: Record<string, unknown>) =>
-  ({ source: "venue", event: { name, data }, meta }) as unknown as OrbitEvent;
+  ({ source: "venue", event: { name, data }, meta }) as unknown as OrdealEvent;
 
 /** Our programs; accounts of anybody else are not followed. */
 const OURS = new Set(["PROGRAM", "REPLACED"]);
-const apply = (tracks: Tracks, e: OrbitEvent) => applyTo(tracks, e, OURS);
+const apply = (tracks: Tracks, e: OrdealEvent) => applyTo(tracks, e, OURS);
 const opened = (account: bigint, manager = "PROGRAM") => venue("AccountOpened", { account, manager, owner: "TRADER" });
 
 function setup(lag = 0n): Tracks {
@@ -143,7 +143,7 @@ test("accounts with unknown lag need info first and are never due", () => {
 
 test("program events are ignored", () => {
   const tracks: Tracks = new Map();
-  apply(tracks, { source: "prop_challenge", event: { name: "Joined", data: {} }, meta } as unknown as OrbitEvent);
+  apply(tracks, { source: "prop_challenge", event: { name: "Joined", data: {} }, meta } as unknown as OrdealEvent);
   assert.equal(tracks.size, 0);
 });
 
@@ -218,7 +218,7 @@ test("the longer a trader is away, the less often their account is swept", () =>
   const tracks = setup();
   const limit = { tag: "Limit", values: [{ market: 0, side: 0, notional: 1n, price: 1n }] };
   const placed = venue("OrderPlaced", { account: 1n, order: 1, req: limit, active_from: 10n });
-  apply(tracks, { ...placed, meta: { ...meta, closedAt: 1_000 } } as OrbitEvent);
+  apply(tracks, { ...placed, meta: { ...meta, closedAt: 1_000 } } as OrdealEvent);
   const t = tracks.get(1n)!;
   const every = (away: number) => sweepEvery(t, 1_000 + away, 60);
   assert.deepEqual([0, 3_600, 7_200, 36_000, 9_999_999].map(every), [60, 60, 120, 600, MAX_SWEEP_SECS]);
@@ -227,7 +227,7 @@ test("the longer a trader is away, the less often their account is swept", () =>
   t.lastAdvance--;
   assert.deepEqual(due(tracks, { now: 1_000 + 7_200, sweepSecs: 60 }), [{ account: 1n, reason: "sweep" }]);
   // Their next order brings the pace back.
-  apply(tracks, { ...venue("IntentQueued", { account: 1n, at: 0n, active_from: 0n }), meta: { ...meta, closedAt: 8_000 } } as OrbitEvent);
+  apply(tracks, { ...venue("IntentQueued", { account: 1n, at: 0n, active_from: 0n }), meta: { ...meta, closedAt: 8_000 } } as OrdealEvent);
   assert.equal(sweepEvery(t, 8_010, 60), 60);
   // After a restart nobody knows how long they have been away: it counts from then.
   const fresh: Tracks = new Map();
@@ -305,7 +305,7 @@ test("batches group accounts by oracle and lag, in order, capped", () => {
 });
 
 const program = (name: string, data: Record<string, unknown>) =>
-  ({ source: "prop_challenge", event: { name, data }, meta }) as unknown as OrbitEvent;
+  ({ source: "prop_challenge", event: { name, data }, meta }) as unknown as OrdealEvent;
 
 test("a halted challenge account is releasable once, until the failure is recorded", () => {
   const tracks = setup();
@@ -448,12 +448,12 @@ test("joining ties the challenge to its account; the one of a replaced program i
 /** An account of ours opened at 1,000 that ends after 600 s unused; ticks of 10 s, final 5 s later. */
 function unused(): Tracks {
   const tracks: Tracks = new Map();
-  apply(tracks, { ...opened(1n), meta: { ...meta, closedAt: 1_000 } } as OrbitEvent);
+  apply(tracks, { ...opened(1n), meta: { ...meta, closedAt: 1_000 } } as OrdealEvent);
   terms(tracks.get(1n)!, { finality_lag: 5n, resolution: 10n, limits: { idle_secs: 600n }, oracle: "O", manager: "PROGRAM", owner: "TRADER" } as unknown as AccountInfo);
   seedChallenge(tracks, 1n, { account: 1n, stage: Stage.Phase1 });
   return tracks;
 }
-const timed = (e: OrbitEvent, closedAt: number) => ({ ...e, meta: { ...meta, closedAt } }) as OrbitEvent;
+const timed = (e: OrdealEvent, closedAt: number) => ({ ...e, meta: { ...meta, closedAt } }) as OrdealEvent;
 
 test("an account nobody uses is released once its last tick is final, and not before", () => {
   const tracks = unused();

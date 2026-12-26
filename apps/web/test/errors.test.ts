@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { OrbitError } from "@orbitprop/sdk";
+import { OrdealError } from "@ordealprop/sdk";
 import { errorText } from "../lib/errors.ts";
 
 test("an RPC that does not answer is named as the reason, whatever the SDK calls it", () => {
@@ -32,7 +32,7 @@ test("a friendbot that refuses is told in words, not with its JSON", () => {
 });
 
 test("a busy network is not told as an empty wallet", () => {
-  const refused = (result: string) => errorText(new OrbitError("venue", "SendFailed", result));
+  const refused = (result: string) => errorText(new OrdealError("venue", "SendFailed", result));
   assert.match(refused("tx_insufficient_fee"), /network is busy/);
   assert.match(refused("tx_insufficient_balance"), /Not enough XLM/);
   assert.match(refused("tx_bad_seq"), /did not accept the transaction/);
@@ -43,10 +43,10 @@ test("what was not signed for the reader's own protection says so, without the c
     ["AsksForMore", /do more in your name than you asked for/],
     ["FeeTooHigh", /far above what it should cost/],
   ] as const) {
-    const text = errorText(new OrbitError("prop_challenge", code, "transfer(G…, 999999)"));
+    const text = errorText(new OrdealError("prop_challenge", code, "transfer(G…, 999999)"));
     assert.match(text, reason);
     assert.match(text, /nothing was signed/);
     assert.doesNotMatch(text, /transfer/);
   }
-  assert.match(errorText(new OrbitError("venue", "ClockWrong", "…")), /clock is more than a day behind/);
+  assert.match(errorText(new OrdealError("venue", "ClockWrong", "…")), /clock is more than a day behind/);
 });

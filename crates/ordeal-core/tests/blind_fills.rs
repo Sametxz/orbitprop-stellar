@@ -14,13 +14,13 @@
 
 use std::collections::BTreeMap;
 
-use orbit_core::engine::{
+use ordeal_core::engine::{
     Account, CancelReason, Config, Event, IntentKind, Order, OrderKind, Status, MAX_MARKETS,
     MAX_PRICE,
 };
-use orbit_core::margin::required_margin;
-use orbit_core::pnl::{fill_fee, pnl, Side};
-use orbit_core::risk::RiskParams;
+use ordeal_core::margin::required_margin;
+use ordeal_core::pnl::{fill_fee, pnl, Side};
+use ordeal_core::risk::RiskParams;
 
 const RES: u64 = 300;
 /// A multiple of `RES`.

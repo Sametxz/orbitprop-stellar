@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PriceReader, type ChartMarks, type Deployment, type Marks, type Network } from "@orbitprop/sdk";
+import { PriceReader, type ChartMarks, type Deployment, type Marks, type Network } from "@ordealprop/sdk";
 import { errorText } from "@/lib/errors";
 import { open, withNewer, withOlder, type Book, type Series } from "@/lib/series";
 import type { AccountSetup } from "@/lib/watch";

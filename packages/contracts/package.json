@@ -1,8 +1,8 @@
 {
-  "name": "@orbitprop/contracts",
+  "name": "@ordealprop/contracts",
   "version": "0.0.0",
   "private": true,
-  "description": "Typed clients generated from the OrbitProp contracts. Only packages/sdk imports this.",
+  "description": "Typed clients generated from the OrdealProp contracts. Only packages/sdk imports this.",
   "type": "module",
   "exports": {
     "./venue": {

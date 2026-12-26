@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side, positionPnl } from "@orbitprop/sdk";
+import { Side, positionPnl } from "@ordealprop/sdk";
 import { allowances, breakEven, breaches, breachesWith, endsBeforeStop, ifClosed, inReach, nearer, share, targetPrice, used } from "../lib/risk.ts";
 
 const USD = 10_000_000n;

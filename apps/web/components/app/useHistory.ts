@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { accountHistory, type HistoryRead } from "@orbitprop/sdk";
+import { accountHistory, type HistoryRead } from "@ordealprop/sdk";
 import { errorText } from "@/lib/errors";
 import { useSession } from "./Session";
 

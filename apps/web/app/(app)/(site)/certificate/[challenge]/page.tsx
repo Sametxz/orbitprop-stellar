@@ -2,7 +2,7 @@ import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Stage, challengeAccounts } from "@orbitprop/sdk";
+import { Stage, challengeAccounts } from "@ordealprop/sdk";
 import { Share } from "@/components/app/Share";
 import { TxLink } from "@/components/app/ui";
 import { assetName, displayName, percent } from "@/lib/catalog";
@@ -38,8 +38,8 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const paid = f.challenge.paid > 0n ? ` ${tokens(f.challenge.paid)} ${assetName(f.deployment)} paid by contract.` : "";
   return {
     title: `Funded on ${name}`,
-    description: `Passed both phases of the OrbitProp ${name} challenge on ${day(f.challenge.funded_at)}.${paid}${f.demo ? ` ${DEMO}` : ""}`,
-    ...shared(`funded-${name.toLowerCase()}`, `Funded on the OrbitProp ${name} challenge. The contract decided, and anyone can check it.`),
+    description: `Passed both phases of the OrdealProp ${name} challenge on ${day(f.challenge.funded_at)}.${paid}${f.demo ? ` ${DEMO}` : ""}`,
+    ...shared(`funded-${name.toLowerCase()}`, `Funded on the OrdealProp ${name} challenge. The contract decided, and anyone can check it.`),
   };
 }
 
@@ -58,7 +58,7 @@ export default async function CertificatePage({ params, searchParams }: Props) {
         <path d="M450 2A448 448 0 0 0 450 898" fill="none" stroke="#f6f1ea" strokeWidth="2.5" />
       </svg>
       <div className="wrap">
-        <p className="t3">OrbitProp {name} challenge</p>
+        <p className="t3">OrdealProp {name} challenge</p>
         <h1>Funded.</h1>
         <p className="lead">
           Made +{percent(product.rules.p1_bps)} on one simulated account of {tokens(product.limits.start, 0)} and +{percent(product.rules.p2_bps)} on the
@@ -102,7 +102,7 @@ export default async function CertificatePage({ params, searchParams }: Props) {
           </div>
         </dl>
         <div className="row">
-          <Share title={`Funded on the OrbitProp ${name} challenge`} on={contract} />
+          <Share title={`Funded on the OrdealProp ${name} challenge`} on={contract} />
           {challengeAccounts(c).map((p) => (
             <Link key={p.stage} className="link" href={`/verify?account=${p.account}`}>
               Verify {p.stage === Stage.Funded ? "the funded account" : STAGES[p.stage].toLowerCase()}

@@ -12,7 +12,7 @@ stellar contract build
 # Local network (Docker) and a deploy with a smoke trade
 stellar container start local
 pnpm deploy:local   # deploys all contracts, adds config/products.toml, joins and trades; writes deployments/local.json
-pnpm deploy:testnet # the same on testnet (friendbot-funded keys in .orbit/); writes deployments/testnet.json and takes the place of the deployment before
+pnpm deploy:testnet # the same on testnet (friendbot-funded keys in .ordeal/); writes deployments/testnet.json and takes the place of the deployment before
 pnpm deploy:testnet -- --wasm-from-ci <run id>   # deploy the release WASMs a CI run built, after checking their hashes
 pnpm deploy:testnet -- --program-only            # replace only prop-challenge (venue and oracles stay)
 pnpm deploy:testnet -- --no-retire               # leave the old program on sale until clients are switched over ...
@@ -24,16 +24,16 @@ pnpm i
 pnpm gen:clients    # regenerate packages/contracts from the WASM
 pnpm lint && pnpm test
 pnpm e2e            # SDK, MCP, keeper and web (in Edge or Chrome) end-to-end; needs the local network and pnpm deploy:local
-pnpm --filter @orbitprop/web e2e:testnet   # the web journey on testnet, without Docker; after pnpm build
+pnpm --filter @ordealprop/web e2e:testnet   # the web journey on testnet, without Docker; after pnpm build
 pnpm mcp            # MCP server over stdio (see apps/mcp/README.md)
 pnpm keeper         # the keeper (local when deployments/local.json exists, else testnet)
-pnpm --filter @orbitprop/web dev   # web app on http://localhost:3100
+pnpm --filter @ordealprop/web dev   # web app on http://localhost:3100
 ```
 
-`ORBIT_NETWORK` chooses the network for the web app, the keeper, the MCP
+`ORDEAL_NETWORK` chooses the network for the web app, the keeper, the MCP
 server and the scripts. Without it they use the local network if
 `deployments/local.json` exists, and testnet otherwise. Keys the scripts
-create stay in the gitignored `.orbit/` folder.
+create stay in the gitignored `.ordeal/` folder.
 
 `config/networks.json` lists two testnet RPCs: SDF's, then Ankr's. The web
 server, keeper, MCP server and scripts use SDF's while it reports itself

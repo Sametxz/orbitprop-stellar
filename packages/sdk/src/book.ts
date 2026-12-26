@@ -2,11 +2,11 @@
 // asked for and when, the orders and positions that came of it, and what ended
 // each of them. Everything else rests on this: an order acts from the tick
 // after it was asked for, so nobody trades at a price they know. Same rules as
-// crates/orbit-core (engine.rs), written a second time on purpose. What prices
+// crates/ordeal-core (engine.rs), written a second time on purpose. What prices
 // have to do with it is judged in verify.ts and replay.ts.
 
-import { CancelReason, Side, Status, Error as VenueError, type AccountInfo, type AccountState, type IntentReq, type OrderReq } from "@orbitprop/contracts/venue";
-import type { OrbitEvent } from "./events.js";
+import { CancelReason, Side, Status, Error as VenueError, type AccountInfo, type AccountState, type IntentReq, type OrderReq } from "@ordealprop/contracts/venue";
+import type { OrdealEvent } from "./events.js";
 import type { Ending } from "./replay.js";
 import { fillOf, isEntry, type Fill, type FillVerdict, type PlacedOrder, type Reached } from "./verify.js";
 
@@ -87,11 +87,11 @@ const requestKey = (r: IntentReq) => (r.tag === "Place" ? orderKey(r.values[0]) 
 const positionOf = (req: OrderReq) => (req.tag === "Close" ? req.values[0] : req.tag === "Brackets" ? req.values[0].position : undefined);
 
 /** Replay the events of an account, oldest first. */
-export function readBook(events: readonly OrbitEvent[], info: AccountInfo): Book {
+export function readBook(events: readonly OrdealEvent[], info: AccountInfo): Book {
   const { resolution: res, finality_lag: lag, limits } = info;
   const tickOf = (t: bigint) => t - (t % res);
   const nextTick = (t: bigint) => tickOf(t) + res;
-  const own = events.filter((e): e is Extract<OrbitEvent, { source: "venue" }> => e.source === "venue");
+  const own = events.filter((e): e is Extract<OrdealEvent, { source: "venue" }> => e.source === "venue");
   const complete = own[0]?.event.name === "AccountOpened";
   const problems: string[] = [];
   const unverified: string[] = [];

@@ -20,7 +20,7 @@ import {
   type Evaluation,
   type Network,
   type Standing,
-} from "@orbitprop/sdk";
+} from "@ordealprop/sdk";
 
 /** The contracts compute the account at least this often, for what changes with time alone. */
 export const WHOLE_MS = 30_000;

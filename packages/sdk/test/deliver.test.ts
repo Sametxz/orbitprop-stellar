@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Account, Asset, Contract, Keypair, Operation, TransactionBuilder, contract, xdr, type rpc } from "@stellar/stellar-sdk";
-import { OrbitError, TxPendingError, type Signer } from "../src/index.js";
+import { OrdealError, TxPendingError, type Signer } from "../src/index.js";
 import { deliver } from "../src/deliver.js";
 import { MAX_FEE, write } from "../src/tx.js";
 
@@ -121,7 +121,7 @@ test("a clock that is behind is made up for; a person who was too slow is told",
     assert.equal(await c.result, 7);
     assert.ok(Math.abs(c.limits[1]! - secs) <= 1, `${c.limits}`);
   }
-  const expired = (e: unknown) => e instanceof OrbitError && e.code === "TxExpired";
+  const expired = (e: unknown) => e instanceof OrdealError && e.code === "TxExpired";
   const slow = call(server([late(-2)], []), false);
   await assert.rejects(slow.result, expired);
   assert.equal(slow.limits.length, 1, "and is not asked again");
@@ -134,7 +134,7 @@ test("a clock that is behind is made up for; a person who was too slow is told",
 
 test("a clock that the network calls a year behind is not made up for", async () => {
   const c = call(server([late(365 * 86_400)], []), true);
-  await assert.rejects(c.result, (e: unknown) => e instanceof OrbitError && e.code === "ClockWrong");
+  await assert.rejects(c.result, (e: unknown) => e instanceof OrdealError && e.code === "ClockWrong");
   assert.deepEqual(c.limits, [60]);
 });
 
@@ -152,7 +152,7 @@ test("a transaction given time for a clock the RPC calls behind is signed once, 
   }
   // Nor is it signed again when the RPC says it failed.
   const failed = call(server([late(80_000), { status: "PENDING" }], [{ status: "FAILED" }, landed]), true);
-  await assert.rejects(failed.result, (e: unknown) => e instanceof OrbitError && e.code === "TxFailed");
+  await assert.rejects(failed.result, (e: unknown) => e instanceof OrdealError && e.code === "TxFailed");
   assert.equal(failed.limits.length, 2);
 });
 
@@ -162,13 +162,13 @@ test("a call that failed is sent again, but never one that costs money", async (
   assert.equal(await again.result, 7);
   assert.equal(again.limits.length, 2);
   const once = call(server([{ status: "PENDING" }], failed), true, true);
-  await assert.rejects(once.result, (e: unknown) => e instanceof OrbitError && e.code === "TxFailed");
+  await assert.rejects(once.result, (e: unknown) => e instanceof OrdealError && e.code === "TxFailed");
   assert.equal(once.limits.length, 1);
 });
 
 test("a call that costs more than any of ours is not signed", async () => {
   const dear = call(server([{ status: "PENDING" }], [landed]), true, false, MAX_FEE + 1n);
-  await assert.rejects(dear.result, (e: unknown) => e instanceof OrbitError && e.code === "FeeTooHigh" && /20\.0000001 XLM/.test(e.detail ?? ""));
+  await assert.rejects(dear.result, (e: unknown) => e instanceof OrdealError && e.code === "FeeTooHigh" && /20\.0000001 XLM/.test(e.detail ?? ""));
   assert.equal(dear.limits.length, 0);
   assert.equal(await call(server([{ status: "PENDING" }], [landed]), true, false, MAX_FEE).result, 7);
 });

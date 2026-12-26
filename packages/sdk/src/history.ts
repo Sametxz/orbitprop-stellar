@@ -1,7 +1,7 @@
 // An account's trades, from its events (the RPC keeps about 7 days).
 
-import { CancelReason, Error as VenueError, Side, type Breach, type IntentReq, type OrderReq } from "@orbitprop/contracts/venue";
-import type { EventMeta, OrbitEvent } from "./events.js";
+import { CancelReason, Error as VenueError, Side, type Breach, type IntentReq, type OrderReq } from "@ordealprop/contracts/venue";
+import type { EventMeta, OrdealEvent } from "./events.js";
 import type { Deployment, Network } from "./net.js";
 import { accountEvents, fillOf, reachedOf, type Fill, type Reached } from "./verify.js";
 import { unwrittenEvents, withUnwritten } from "./unwritten.js";
@@ -77,7 +77,7 @@ export interface AccountHistory {
 
 /** An {@link AccountHistory} with the events it was made from, so that the next read can go on from them. */
 export interface HistoryRead extends AccountHistory {
-  written: OrbitEvent[];
+  written: OrdealEvent[];
   cursor?: string;
 }
 
@@ -96,7 +96,7 @@ export async function accountHistory(network: Network, deployment: Deployment, a
 }
 
 /** What an account's events, oldest first, say of its orders and trades. */
-export function historyOf(events: readonly OrbitEvent[]): AccountHistory {
+export function historyOf(events: readonly OrdealEvent[]): AccountHistory {
   const orders = new Map<number, OrderReq>();
   const cancelled = new Map<number, CancelReason>();
   const reached = new Map<number, Reached>();
@@ -134,7 +134,7 @@ export function historyOf(events: readonly OrbitEvent[]): AccountHistory {
 type Queued = Map<bigint, Array<{ req?: IntentReq; txHash: string }>>;
 
 /** What an event says about an order that will not fill. */
-export function unfilledOf(e: OrbitEvent, orders: ReadonlyMap<number, OrderReq>, queued: Queued = new Map()): Unfilled | undefined {
+export function unfilledOf(e: OrdealEvent, orders: ReadonlyMap<number, OrderReq>, queued: Queued = new Map()): Unfilled | undefined {
   if (e.source !== "venue") return undefined;
   const { txHash } = e.meta;
   if (e.event.name === "IntentRejected") {

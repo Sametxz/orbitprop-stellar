@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Keypair, Stage, ensureFunded, isAccountAddress, isOver, rpcServer, traderChallenges, type TraderChallenge } from "@orbitprop/sdk";
+import { Keypair, Stage, ensureFunded, isAccountAddress, isOver, rpcServer, traderChallenges, type TraderChallenge } from "@ordealprop/sdk";
 import { WalletButton, useSession } from "@/components/app/Session";
 import { Button, useClock } from "@/components/app/Status";
 import { displayName, percent } from "@/lib/catalog";
@@ -149,12 +149,12 @@ export function SiteMenu() {
   return (
     <Drop
       className="tb-brand"
-      label="OrbitProp: the site’s pages"
+      label="OrdealProp: the site’s pages"
       width={200}
       button={
         <>
           <Mark />
-          <span className="tb-name">OrbitProp</span>
+          <span className="tb-name">OrdealProp</span>
           <Chev />
         </>
       }
@@ -848,7 +848,7 @@ function AgentForm({ account, kept, onDone }: { account: string; kept: Made | un
     <div className="tb-secret">
       <p className="soft">
         Its secret key, kept on this page only: closing or reloading the page loses it. Save it to a file of its own and start the agent’s MCP server with{" "}
-        <span className="mono">ORBIT_AGENT_SECRET_FILE</span> set to that file’s path. Keep it out of environment variables and chats.
+        <span className="mono">ORDEAL_AGENT_SECRET_FILE</span> set to that file’s path. Keep it out of environment variables and chats.
       </p>
       <code className="mono">{m.secret}</code>
       <button type="button" className="tb-link" onClick={() => void navigator.clipboard.writeText(m.secret).then(() => setCopied(true), () => undefined)}>

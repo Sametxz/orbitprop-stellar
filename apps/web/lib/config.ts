@@ -1,6 +1,6 @@
 import "server-only";
-import { defaultNetworkName, loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
-import { pickRpc, type Deployment, type Kept, type Network } from "@orbitprop/sdk";
+import { defaultNetworkName, loadDeployment, loadNetwork } from "@ordealprop/sdk/node";
+import { pickRpc, type Deployment, type Kept, type Network } from "@ordealprop/sdk";
 
 export interface AppConfig {
   network: Network;
@@ -9,7 +9,7 @@ export interface AppConfig {
 
 /**
  * Network and contract ids, read on the server from config/ and deployments/
- * (never hard-coded, never in NEXT_PUBLIC_ variables). ORBIT_NETWORK picks
+ * (never hard-coded, never in NEXT_PUBLIC_ variables). ORDEAL_NETWORK picks
  * the network; without it, local if deployed there, else testnet.
  */
 export function appConfig(): AppConfig {

@@ -6,14 +6,14 @@
 // brackets and places and cancels a limit entry; the owner closes the
 // position, which drops the brackets. Last, the events are read back.
 //
-// Run: pnpm --filter @orbitprop/sdk e2e (needs `stellar container start local`
+// Run: pnpm --filter @ordealprop/sdk e2e (needs `stellar container start local`
 // and `pnpm deploy:local`).
 
 import assert from "node:assert/strict";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
   EventReader,
-  OrbitError,
+  OrdealError,
   PropChallenge,
   Side,
   Stage,
@@ -34,7 +34,7 @@ import {
   verifyAccount,
   verifyContracts,
   verifyLinks,
-  type OrbitEvent,
+  type OrdealEvent,
 } from "../../src/index.js";
 import { loadDeployment, loadNetwork } from "../../src/node.js";
 
@@ -68,7 +68,7 @@ async function main() {
   assert.equal(cannotBuy(empty, quote), undefined);
   await assert.rejects(
     buyWithXlm(network, signer, { ...quote, maxCost: quote.cost / 2n }),
-    (err: unknown) => err instanceof OrbitError && err.code === "PriceMoved",
+    (err: unknown) => err instanceof OrdealError && err.code === "PriceMoved",
   );
   assert.equal((await holdings(network, pay, signer.address)).trusted, false, "a failed purchase left a trustline");
   // One transaction adds the trustline and buys exactly the fee.
@@ -80,7 +80,7 @@ async function main() {
 
   const soldBefore = product.sold;
   // Another price than the contract's is refused before anything is signed.
-  await assert.rejects(program.join(productId!, { fee: fee - 1n, token: pc.token }), (err: unknown) => err instanceof OrbitError && err.code === "AsksForMore");
+  await assert.rejects(program.join(productId!, { fee: fee - 1n, token: pc.token }), (err: unknown) => err instanceof OrdealError && err.code === "AsksForMore");
   const account = await program.join(productId!, price);
   const challenge = await program.challenge(account);
   assert.equal(challenge.trader, trader.publicKey());
@@ -96,7 +96,7 @@ async function main() {
   assert.equal(e.account, account);
   const profit = e.metrics.find((m) => m.label === "profit");
   assert.ok(profit && profit.goal > 0n, "evaluate reports the phase 1 target");
-  await assert.rejects(program.progress(account), (err: unknown) => err instanceof OrbitError && err.code === "TargetNotMet");
+  await assert.rejects(program.progress(account), (err: unknown) => err instanceof OrdealError && err.code === "TargetNotMet");
 
   const info = await venue.info(account);
   assert.equal(info.owner, trader.publicKey());
@@ -120,7 +120,7 @@ async function main() {
   assert.equal(view.state.positions.length, 1);
   console.log(`filled at ${view.state.positions[0]!.entry}; equity ${formatUnits(view.equity)}`);
   // A stage change needs every position closed.
-  await assert.rejects(program.progress(account), (err: unknown) => err instanceof OrbitError && err.code === "NotFlat");
+  await assert.rejects(program.progress(account), (err: unknown) => err instanceof OrdealError && err.code === "NotFlat");
   assert.equal((await venue.summary(account)).positions, 1);
 
   // One-click trading: the owner delegates a session key, which then trades
@@ -128,7 +128,7 @@ async function main() {
   const session = Keypair.random();
   await fund(network, session.publicKey());
   const delegated = new Venue(network, deployment.contracts.venue.id, keypairSigner(session, network.networkPassphrase));
-  await assert.rejects(delegated.openMarket(account, { market: 0, side: Side.Long, notional: 1n }), (err: unknown) => err instanceof OrbitError && err.code === "NotOwner");
+  await assert.rejects(delegated.openMarket(account, { market: 0, side: Side.Long, notional: 1n }), (err: unknown) => err instanceof OrdealError && err.code === "NotOwner");
   const { sequence } = await rpcServer(network).getLatestLedger();
   await venue.setDelegate(account, session.publicKey(), sequence + 1_000);
   assert.equal((await venue.delegate(account))?.key, session.publicKey());
@@ -136,7 +136,7 @@ async function main() {
   const entry = view.state.positions[0]!.entry;
   const brackets = await delegated.setBrackets(account, order, { stopLoss: entry / 2n, takeProfit: entry * 2n });
   const limit = await delegated.openLimit(account, { market: 0, side: Side.Long, notional: toUnits("10"), price: entry / 3n });
-  await assert.rejects(delegated.setBrackets(account, order, { stopLoss: entry * 2n, takeProfit: entry / 2n }), (err: unknown) => err instanceof OrbitError && err.code === "BracketsCrossed");
+  await assert.rejects(delegated.setBrackets(account, order, { stopLoss: entry * 2n, takeProfit: entry / 2n }), (err: unknown) => err instanceof OrdealError && err.code === "BracketsCrossed");
   let orders = (await venue.view(account)).state.orders.map((o) => o.req.tag);
   assert.deepEqual(orders.sort(), ["Brackets", "Limit"]);
   await delegated.cancel(account, limit.order);
@@ -161,7 +161,7 @@ async function main() {
 
   // Events for this account, read back and decoded.
   const reader = new EventReader(network, deployment);
-  const mine: OrbitEvent[] = [];
+  const mine: OrdealEvent[] = [];
   let page = await reader.read({ startLedger: deployment.startLedger ?? 1 });
   for (;;) {
     mine.push(...page.events.filter((e) => (e.event.data as { account?: bigint }).account === account));

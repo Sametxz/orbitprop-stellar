@@ -9,7 +9,7 @@ import "./app.css";
 
 export const metadata: Metadata = {
   ...SITE,
-  title: { default: "OrbitProp", template: "%s | OrbitProp" },
+  title: { default: "OrdealProp", template: "%s | OrdealProp" },
   description: "Crypto prop-trading challenges run by contracts on Stellar testnet. Simulated trading; test assets have no value.",
 };
 export const viewport: Viewport = { themeColor: "#24424a" };

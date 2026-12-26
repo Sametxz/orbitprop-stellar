@@ -807,9 +807,9 @@ fn play(seed: u64, moves: u32) -> BTreeMap<&'static str, u32> {
 #[test]
 fn hostile_worlds_keep_the_books_and_the_outcomes() {
     let number = |name| std::env::var(name).ok().and_then(|n| n.parse().ok());
-    let games = number("ORBIT_GAMES").unwrap_or(16u64);
+    let games = number("ORDEAL_GAMES").unwrap_or(16u64);
     // One game alone, to see how it failed.
-    if let Some(seed) = number("ORBIT_GAME") {
+    if let Some(seed) = number("ORDEAL_GAME") {
         std::println!("{:?}", play(seed, 200));
         return;
     }

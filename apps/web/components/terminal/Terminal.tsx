@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Status, type Product } from "@orbitprop/sdk";
+import { Status, type Product } from "@ordealprop/sdk";
 import { assetLabel, price, signed } from "@/lib/format";
 import type { Start } from "@/lib/watch";
 import { Opening } from "./Opening";

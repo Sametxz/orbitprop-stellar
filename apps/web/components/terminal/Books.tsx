@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Side, Stage, positionPnl, type AccountState, type OrderData } from "@orbitprop/sdk";
+import { Side, Stage, positionPnl, type AccountState, type OrderData } from "@ordealprop/sdk";
 import { useSession } from "@/components/app/Session";
 import { Button, Inline, Refused, RowButton, Spinner, minutes, useClock } from "@/components/app/Status";
 import { TxLink } from "@/components/app/ui";
@@ -317,7 +317,7 @@ function TradeStats({ summary }: { summary: boolean }) {
     const url = URL.createObjectURL(new Blob([tradesCsv(h.trades, names, t.setup.decimals)], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `orbitprop-${t.id}-account-${t.live.challenge.account}-trades.csv`;
+    a.download = `ordealprop-${t.id}-account-${t.live.challenge.account}-trades.csv`;
     document.body.append(a);
     a.click();
     a.remove();
@@ -862,7 +862,7 @@ function Orders() {
   const px = (v: bigint) => price(v, decimals);
 
   // Exits chosen with an entry are kept in this browser until they are set: read again whenever something was sent or read.
-  const key = `orbit:exits:${deployment.contracts.venue.id}:${t.live.challenge.account}`;
+  const key = `ordeal:exits:${deployment.contracts.venue.id}:${t.live.challenge.account}`;
   const kept = useMemo(() => {
     void flows;
     void state;

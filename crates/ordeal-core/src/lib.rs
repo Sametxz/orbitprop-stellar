@@ -1,4 +1,4 @@
-//! Pure, `no_std` math for OrbitProp. No soroban dependency.
+//! Pure, `no_std` math for OrdealProp. No soroban dependency.
 //!
 //! Every function is deterministic and checked: overflow returns
 //! [`MathError::Overflow`] instead of wrapping or panicking. Rounding always
@@ -12,7 +12,7 @@ pub mod margin;
 pub mod pnl;
 pub mod risk;
 
-/// Errors from orbit-core math.
+/// Errors from ordeal-core math.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MathError {
     /// An intermediate or final value does not fit in `i128`.

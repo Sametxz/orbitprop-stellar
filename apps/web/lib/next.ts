@@ -1,6 +1,6 @@
 // What a challenge has come to, or asks of its owner next, in words.
 
-import { Breach, Stage, Status, isOver, type AccountHistory, type AccountView, type Challenge, type Evaluation, type Product } from "@orbitprop/sdk";
+import { Breach, Stage, Status, isOver, type AccountHistory, type AccountView, type Challenge, type Evaluation, type Product } from "@ordealprop/sdk";
 import { percent } from "./catalog.ts";
 import { clock, dateTime, day, duration, tokens } from "./format.ts";
 import type { Standing } from "./standing.ts";

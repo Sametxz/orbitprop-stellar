@@ -4,7 +4,7 @@
 // for as long as the RPC gives any.
 
 import { FeeBumpTransaction, rpc, type Transaction } from "@stellar/stellar-sdk";
-import { OrbitError, TxPendingError } from "./errors.js";
+import { OrdealError, TxPendingError } from "./errors.js";
 
 export type Delivered =
   | { status: "SUCCESS"; tx: rpc.Api.GetSuccessfulTransactionResponse }
@@ -99,7 +99,7 @@ const MAX_BEHIND_SECS = 86_400;
  */
 export function behindBy(contract: string, reply: Pick<rpc.Api.SendTransactionResponse, "latestLedgerCloseTime">): number {
   const skew = Math.ceil(Number(reply.latestLedgerCloseTime) - Date.now() / 1000);
-  if (skew > MAX_BEHIND_SECS) throw new OrbitError(contract, "ClockWrong", "this computer's clock is more than a day behind the network's");
+  if (skew > MAX_BEHIND_SECS) throw new OrdealError(contract, "ClockWrong", "this computer's clock is more than a day behind the network's");
   return skew;
 }
 

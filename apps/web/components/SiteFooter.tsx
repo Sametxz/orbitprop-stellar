@@ -28,8 +28,8 @@ export function SiteFooter({ network, contracts }: { network: string; contracts:
           <a href="/privacy">Privacy</a>
         </nav>
         <p>
-          OrbitProp is an evaluation of simulated trading on Stellar testnet. It is not a broker, takes no deposits and manages no funds. Test
-          assets have no value. Rewards are paid by contract from a reserve set aside at purchase. OrbitProp is not affiliated with the Stellar
+          OrdealProp is an evaluation of simulated trading on Stellar testnet. It is not a broker, takes no deposits and manages no funds. Test
+          assets have no value. Rewards are paid by contract from a reserve set aside at purchase. OrdealProp is not affiliated with the Stellar
           Development Foundation, Circle or Reflector.
         </p>
       </div>

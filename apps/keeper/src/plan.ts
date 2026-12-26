@@ -7,7 +7,7 @@
 // Every update is idempotent (sets, not counters), so seeding from contract
 // state and then replaying events that the state already reflects is safe.
 
-import { Status, isOver, type AccountInfo, type AccountState, type OrbitEvent, type OrderData, type Stage } from "@orbitprop/sdk";
+import { Status, isOver, type AccountInfo, type AccountState, type OrdealEvent, type OrderData, type Stage } from "@ordealprop/sdk";
 
 export interface Track {
   /** Market orders (opens, closes) and stops that a price has reached: order id -> active_from (unix seconds). */
@@ -86,7 +86,7 @@ function conditional({ req, triggered }: Partial<Pick<OrderData, "req" | "trigge
  * known change nothing: it is a stranger's, or one of ours that the seed has
  * not reached yet and will read as it is then.
  */
-export function apply(tracks: Tracks, e: OrbitEvent, ours: Ours): void {
+export function apply(tracks: Tracks, e: OrdealEvent, ours: Ours): void {
   if (e.source === "prop_challenge") {
     const pe = e.event;
     if (pe.name === "Joined" && pe.data.account !== undefined) {

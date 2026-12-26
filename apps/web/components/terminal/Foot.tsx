@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment } from "react";
-import { challengeAccounts } from "@orbitprop/sdk";
+import { challengeAccounts } from "@ordealprop/sdk";
 import { useSession } from "@/components/app/Session";
 import { seriesOf } from "@/components/app/usePrices";
 import { clock, dateTime, duration } from "@/lib/format";
@@ -78,8 +78,8 @@ export function Foot() {
           ))}
         </nav>
         <p>
-          OrbitProp is an evaluation of simulated trading on Stellar testnet. It is not a broker, takes no deposits and manages no funds. Test assets have no value.
-          Rewards are paid by contract from a reserve set aside at purchase. OrbitProp is not affiliated with the Stellar Development Foundation, Circle or Reflector.
+          OrdealProp is an evaluation of simulated trading on Stellar testnet. It is not a broker, takes no deposits and manages no funds. Test assets have no value.
+          Rewards are paid by contract from a reserve set aside at purchase. OrdealProp is not affiliated with the Stellar Development Foundation, Circle or Reflector.
         </p>
       </div>
     </footer>

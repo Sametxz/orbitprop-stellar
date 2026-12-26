@@ -14,7 +14,7 @@
 //   pnpm showcase     # about 10 minutes, depending on where the series is
 //
 // Needs Node 22 and `pnpm i`; no Docker, no stellar-cli, no keys.
-// ORBIT_NETWORK=local runs it on a local deployment instead.
+// ORDEAL_NETWORK=local runs it on a local deployment instead.
 
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -30,7 +30,7 @@ const { TransactionBuilder } = createRequire(join(root, "packages/sdk/package.js
 const { Keypair, keypairSigner, PropChallenge, Venue, Oracle, Side, Stage, toUnits, formatUnits, fund, rpcServer, bringUpToDate } =
   sdk;
 
-const network = await sdk.pickRpc(node.loadNetwork(process.env.ORBIT_NETWORK ?? "testnet", root));
+const network = await sdk.pickRpc(node.loadNetwork(process.env.ORDEAL_NETWORK ?? "testnet", root));
 const deployment = node.loadDeployment(network, root);
 /** Where to look a transaction or account up; only its id on a network without an explorer. */
 const link = (kind, id) => (network.name === "testnet" ? `https://stellar.expert/explorer/testnet/${kind}/${id}` : id);

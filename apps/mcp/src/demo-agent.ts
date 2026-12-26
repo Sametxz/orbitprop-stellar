@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// A scripted agent that drives the OrbitProp MCP server the way a model
+// A scripted agent that drives the OrdealProp MCP server the way a model
 // would: it starts the server over stdio, reads the products and its
 // account, places a small market order with a stop loss and take profit
 // 2 % away, waits for the fill, and verifies the account from public data.
 //
-//   pnpm --filter @orbitprop/mcp demo:agent -- --account 2 [--market BTC] [--notional 100] [--wait-secs 900]
+//   pnpm --filter @ordealprop/mcp demo:agent -- --account 2 [--market BTC] [--notional 100] [--wait-secs 900]
 //
-// Env as for the server: ORBIT_NETWORK, and ORBIT_AGENT_SECRET_FILE naming a
+// Env as for the server: ORDEAL_NETWORK, and ORDEAL_AGENT_SECRET_FILE naming a
 // file with the account's delegate key (the owner gives it access on the
 // account's page).
 
@@ -41,7 +41,7 @@ export async function runDemo(o: DemoOptions): Promise<DemoResult> {
   const log = o.log ?? ((l: string) => console.log(l));
   const server = fileURLToPath(new URL("./main.js", import.meta.url));
   const transport = new StdioClientTransport({ command: process.execPath, args: [server], env: o.env, stderr: "inherit" });
-  const client = new Client({ name: "orbitprop-demo-agent", version: "0.1.0" });
+  const client = new Client({ name: "ordealprop-demo-agent", version: "0.1.0" });
   await client.connect(transport);
   const call = async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
     log(`→ ${name} ${JSON.stringify(args)}`);

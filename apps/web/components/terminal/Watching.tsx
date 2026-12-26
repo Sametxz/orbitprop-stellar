@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { lifetimeCap } from "@orbitprop/sdk";
+import { lifetimeCap } from "@ordealprop/sdk";
 import { useSession } from "@/components/app/Session";
 import { percent } from "@/lib/catalog";
 import { dateTime, short, signed, tokens } from "@/lib/format";

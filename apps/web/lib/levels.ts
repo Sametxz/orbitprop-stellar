@@ -2,7 +2,7 @@
 // what is being typed, and past fills. Where the challenge would end is drawn
 // from the order form's loss limits (useOrder), with the order being typed.
 
-import { Side, U64_MAX, positionPnl, type AccountHistory, type AccountState } from "@orbitprop/sdk";
+import { Side, U64_MAX, positionPnl, type AccountHistory, type AccountState } from "@ordealprop/sdk";
 import { exitsOf, type Edit } from "./exits.ts";
 import { signed, tokens, typed } from "./format.ts";
 import { feeOf, readNumber, type Draft } from "./order.ts";

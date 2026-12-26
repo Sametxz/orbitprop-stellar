@@ -1,7 +1,7 @@
 // A position's stop loss and take profit: what the account has, and what is
 // being typed or dragged.
 
-import { U64_MAX, formatUnits, type AccountState, type OrderData, type Side } from "@orbitprop/sdk";
+import { U64_MAX, formatUnits, type AccountState, type OrderData, type Side } from "@ordealprop/sdk";
 import { checkExits, readNumber } from "./order.ts";
 
 type PositionData = AccountState["positions"][number];

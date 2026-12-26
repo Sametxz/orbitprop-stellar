@@ -1,4 +1,4 @@
-import { loadDeployment, loadNetwork, loadProofs } from "@orbitprop/sdk/node";
+import { loadDeployment, loadNetwork, loadProofs } from "@ordealprop/sdk/node";
 
 /**
  * The recorded cheat attempts, on testnet whatever network the app uses.

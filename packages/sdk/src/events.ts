@@ -1,9 +1,9 @@
 import { rpc, xdr } from "@stellar/stellar-sdk";
-import * as programGen from "@orbitprop/contracts/prop-challenge";
-import * as venueGen from "@orbitprop/contracts/venue";
+import * as programGen from "@ordealprop/contracts/prop-challenge";
+import * as venueGen from "@ordealprop/contracts/venue";
 import { clientOptions, rpcServer, type Deployment, type Network } from "./net.js";
 
-export type OrbitEvent =
+export type OrdealEvent =
   | { source: "venue"; event: venueGen.ContractEvent; meta: EventMeta }
   | { source: "prop_challenge"; event: programGen.ContractEvent; meta: EventMeta };
 
@@ -16,7 +16,7 @@ export interface EventMeta {
 }
 
 export interface EventPage {
-  events: OrbitEvent[];
+  events: OrdealEvent[];
   /** Pass back as `cursor` to continue after this page. */
   cursor: string;
   latestLedger: number;
@@ -88,7 +88,7 @@ export class EventReader {
   }
 
   private page(res: rpc.Api.GetEventsResponse): EventPage {
-    const events: OrbitEvent[] = [];
+    const events: OrdealEvent[] = [];
     for (const e of res.events) {
       if (e.inSuccessfulContractCall === false) continue;
       const decoded = this.decode(e.contractId?.contractId() ?? "", e.topic, e.value);
@@ -99,7 +99,7 @@ export class EventReader {
         closedAt: Math.floor(Date.parse(e.ledgerClosedAt) / 1000),
         txHash: e.txHash,
       };
-      events.push({ ...decoded, meta } as OrbitEvent);
+      events.push({ ...decoded, meta } as OrdealEvent);
     }
     return {
       events,
@@ -116,7 +116,7 @@ export class EventReader {
     contractId: string,
     topics: xdr.ScVal[],
     value: xdr.ScVal,
-  ): Omit<OrbitEvent, "meta"> | undefined {
+  ): Omit<OrdealEvent, "meta"> | undefined {
     if (contractId === this.deployment.contracts.venue.id) {
       const event = this.venue.parseEvent(topics, value);
       return event && { source: "venue", event };

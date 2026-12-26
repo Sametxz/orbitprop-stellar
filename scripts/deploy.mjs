@@ -40,7 +40,7 @@
 // signed provenance of that run. The deployment file names the run.
 //
 // Needs stellar-cli 30.x on PATH; for `local`, `stellar container start local`.
-// Keys live in the gitignored .orbit/ folder, one deployer per network.
+// Keys live in the gitignored .ordeal/ folder, one deployer per network.
 // Writes deployments/<network>.json.
 //
 // The oracle gets a SYNTHETIC series (seeded random walk), labelled as such.
@@ -85,7 +85,7 @@ if (!network.payment?.code) throw new Error(`network "${NETWORK}" has no payment
 // The demo oracle's prices are public in advance, so only a local network may
 // stand it in for the real feed.
 if (network.reflector === "demo_oracle" && NETWORK !== "local") throw new Error("only the local network may use the demo oracle as its feed");
-const configDir = join(root, ".orbit");
+const configDir = join(root, ".ordeal");
 /** What is recorded about this network's contracts. */
 const RECORD = join(root, "deployments", `${NETWORK}.json`);
 if (REPLACE && !existsSync(RECORD)) throw new Error(`--replace: deployments/${NETWORK}.json names no deployment to take the place of`);
@@ -139,12 +139,12 @@ function wasmFromCi(runId) {
   wasmDir = files;
   build = { ciRun: Number(runId), commit: run.headSha, url: run.url };
 }
-const DEPLOYER = `orbit-${NETWORK}-deployer`;
+const DEPLOYER = `ordeal-${NETWORK}-deployer`;
 
 const CHUNK = 200;
 const TOKEN = 10n ** 7n;
 /** Issues the local network's USDC. */
-const LOCAL_ISSUER = "orbit-local-usdc-issuer";
+const LOCAL_ISSUER = "ordeal-local-usdc-issuer";
 /** USDC the local issuer puts in the vault, and sells on the local DEX. */
 const LOCAL_VAULT = 1_000_000n;
 const LOCAL_OFFER = 10_000_000n;
@@ -266,7 +266,7 @@ function checkProduct(key, p) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Address of a key in .orbit/, created and friendbot-funded if needed. */
+/** Address of a key in .ordeal/, created and friendbot-funded if needed. */
 async function fundedKey(name) {
   try {
     stellar(["keys", "address", name], { quiet: true });
@@ -382,7 +382,7 @@ async function fundVault(pay, program, n) {
   let total = 0n;
   for (let i = 0; i < n; i++) {
     // A fresh key per purchase: the friendbot gives an address XLM only once.
-    const key = `orbit-${NETWORK}-funder-${Date.now().toString(36)}`;
+    const key = `ordeal-${NETWORK}-funder-${Date.now().toString(36)}`;
     const from = await fundedKey(key);
     const xlm = FUNDER_XLM * TOKEN;
     classic("change-trust", { line: pay.name }, key);
@@ -635,7 +635,7 @@ async function redeployProgram() {
     console.log("1/5 build contracts");
     stellar(["contract", "build"], { quiet: true });
   }
-  console.log(`2/5 deployer key on ${NETWORK} (in .orbit/)`);
+  console.log(`2/5 deployer key on ${NETWORK} (in .ordeal/)`);
   const deployer = await fundedKey(DEPLOYER);
   const pay = await paymentAsset();
 
@@ -725,7 +725,7 @@ async function main() {
     stellar(["contract", "build"], { quiet: true });
   }
 
-  console.log(`2/6 deployer key on ${NETWORK} (in .orbit/)`);
+  console.log(`2/6 deployer key on ${NETWORK} (in .ordeal/)`);
   mkdirSync(configDir, { recursive: true });
   const deployer = await fundedKey(DEPLOYER);
 

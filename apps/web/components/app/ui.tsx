@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { explorer } from "@/lib/explorer";
-import type { Network } from "@orbitprop/sdk";
+import type { Network } from "@ordealprop/sdk";
 
 /** The band at the top of a page: its title, and one sentence on what it is for. */
 export function Head({ title, children, slim }: { title: ReactNode; children?: ReactNode; slim?: boolean }) {

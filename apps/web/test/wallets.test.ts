@@ -93,9 +93,9 @@ test("Rabet's reasons are told, and not as an unhandled error; disconnecting lea
     await assert.rejects(async () => signer.signTransaction("AAAA"), { message: "You declined in Rabet. Nothing was sent." });
     says = { error: "not-connected" };
     await assert.rejects(async () => signer.signTransaction("AAAA"), /the account chosen in it is not the one you connected here/);
-    data.set("orbit:session:testnet:C1:7", "S…").set("orbit:session:testnet:C1:8:next", "S…").set("orbit:guest:testnet", "S…");
+    data.set("ordeal:session:testnet:C1:7", "S…").set("ordeal:session:testnet:C1:8:next", "S…").set("ordeal:guest:testnet", "S…");
     forgetWallet(network);
-    assert.deepEqual([...data.keys()], ["orbit:guest:testnet"]);
+    assert.deepEqual([...data.keys()], ["ordeal:guest:testnet"]);
     assert.equal(await restoreWallet(network), undefined);
   } finally {
     Reflect.deleteProperty(globalThis, "window");

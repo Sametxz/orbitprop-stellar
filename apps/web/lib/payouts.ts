@@ -1,6 +1,6 @@
 // Rewards with the transactions that paid them, from Horizon's list of an address's payments.
 
-import { toUnits } from "@orbitprop/sdk";
+import { toUnits } from "@ordealprop/sdk";
 
 export interface Payout {
   /** Unix seconds of the ledger that paid it. */

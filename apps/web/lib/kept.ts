@@ -1,4 +1,4 @@
-import type { Kept, ReadKept } from "@orbitprop/sdk";
+import type { Kept, ReadKept } from "@ordealprop/sdk";
 
 /** Events that public RPCs have forgotten, from our server. Whoever uses them holds them against the ledger (see the SDK's kept.ts). */
 export const readKept: ReadKept = async (account) => {

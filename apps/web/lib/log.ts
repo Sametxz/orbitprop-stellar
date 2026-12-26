@@ -1,7 +1,7 @@
 // Everything that was written about an account, as lines to read: what its
 // events say, each with the transaction that wrote it.
 
-import { Breach, CancelReason, Side, type AccountHistory, type OrbitEvent } from "@orbitprop/sdk";
+import { Breach, CancelReason, Side, type AccountHistory, type OrdealEvent } from "@ordealprop/sdk";
 import { whyUnfilled } from "./errors.ts";
 import { assetLabel, clock, price, short, signed, tokens } from "./format.ts";
 import { orderTitle, positionTitle, type Known } from "./titles.ts";
@@ -27,7 +27,7 @@ const CANCELLED: Partial<Record<CancelReason, string>> = {
 };
 
 /** Newest first. `events` as `accountHistory` read them, oldest first. */
-export function logOf(events: readonly OrbitEvent[], history: Pick<AccountHistory, "fills" | "orders" | "trades" | "unfilled">, known: Omit<Known, "history">): Line[] {
+export function logOf(events: readonly OrdealEvent[], history: Pick<AccountHistory, "fills" | "orders" | "trades" | "unfilled">, known: Omit<Known, "history">): Line[] {
   const k: Known = { ...known, history };
   const px = (v: bigint) => price(v, known.decimals);
   const orderOf = (id: number) => {

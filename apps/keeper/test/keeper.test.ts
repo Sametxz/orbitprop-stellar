@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FAR_APART, Keypair, keypairSigner, Stage, Status, type Deployment, type Network } from "@orbitprop/sdk";
+import { FAR_APART, Keypair, keypairSigner, Stage, Status, type Deployment, type Network } from "@ordealprop/sdk";
 import { ARCHIVE_BEHIND_ALERT_SECS, ARCHIVE_BEHIND_REPEAT_SECS, CHUNK, CHUNKS_PER_PASS, COMPARE_EVERY_SECS, Keeper, LOW_BALANCE, PAGES_PER_PASS, REFUEL_BELOW, RELEASES_PER_PASS, VAULT_EVERY_SECS, VAULT_SALES } from "../src/keeper.js";
 
 // No RPC is reached: what the keeper reads is replaced.

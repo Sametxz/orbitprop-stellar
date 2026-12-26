@@ -7,7 +7,7 @@ import { money } from "@/lib/format";
 import { CLOSE, VERY_CLOSE } from "@/lib/risk";
 import type { Base } from "./useTerminal";
 
-const KEY = "orbit:alerts";
+const KEY = "ordeal:alerts";
 
 export interface Alerts {
   /** The browser can show them, or may still be asked. */

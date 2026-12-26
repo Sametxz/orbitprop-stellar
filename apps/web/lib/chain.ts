@@ -1,6 +1,6 @@
 import "server-only";
 import {
-  OrbitError,
+  OrdealError,
   PropChallenge,
   allChallenges,
   boughtBefore,
@@ -15,7 +15,7 @@ import {
   type Product,
   type TraderChallenge,
   type Vault,
-} from "@orbitprop/sdk";
+} from "@ordealprop/sdk";
 import { plansOf, type Plan } from "./catalog.ts";
 import { payoutsOf, type Payout } from "./payouts.ts";
 import { Shared } from "./shared.ts";
@@ -114,7 +114,7 @@ export function readChallenge(network: Network, deployment: Deployment, id: bigi
       const product = await sold.get(`${keyOf("product", deployment)}:${challenge.product}`, async () => (await p.product(challenge.product)).product);
       return { challenge, product };
     } catch (e) {
-      if (e instanceof OrbitError && e.code === "ChallengeNotFound") return undefined;
+      if (e instanceof OrdealError && e.code === "ChallengeNotFound") return undefined;
       throw e;
     }
   });

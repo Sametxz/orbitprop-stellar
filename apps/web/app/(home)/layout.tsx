@@ -6,7 +6,7 @@ import "./landing.css";
 
 export const metadata: Metadata = {
   ...SITE,
-  title: "OrbitProp: a prop firm that can’t change its mind",
+  title: "OrdealProp: a prop firm that can’t change its mind",
   description: "Crypto prop-trading challenges run by contracts on Stellar testnet. Simulated trading; test assets have no value.",
 };
 export const viewport: Viewport = { themeColor: "#24424a" };

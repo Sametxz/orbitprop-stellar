@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { holdings, paymentAsset, pickRpc, type Deployment, type Holdings, type Network } from "@orbitprop/sdk";
+import { holdings, paymentAsset, pickRpc, type Deployment, type Holdings, type Network } from "@ordealprop/sdk";
 import { errorText } from "@/lib/errors";
 import { explorer } from "@/lib/explorer";
 import { readKept } from "@/lib/kept";

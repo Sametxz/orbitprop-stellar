@@ -1,7 +1,7 @@
 // Keys of the terminal. None of them sends, closes or cancels anything: they
 // look around and fill the form. An order still takes its own button.
 
-import { Side } from "@orbitprop/sdk";
+import { Side } from "@ordealprop/sdk";
 import type { Tool } from "./drawings.ts";
 import type { Kind } from "./order.ts";
 
@@ -11,7 +11,7 @@ import type { Kind } from "./order.ts";
  * preventDefault() when it acted, and marks its root with `data-keys` so that
  * the sheet of shortcuts lists them; a key nobody takes stays the browser's.
  */
-export const CHART_KEY = "orbit:key";
+export const CHART_KEY = "ordeal:key";
 
 export type Act =
   | { do: "market"; market: number }

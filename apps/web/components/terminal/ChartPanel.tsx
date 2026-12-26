@@ -91,7 +91,7 @@ export function ChartPanel() {
   const names = useMemo(() => info.markets.map((m) => assetLabel(m.asset)), [info]);
   const name = names[market] ?? "";
 
-  const [look, setLook] = useSaved<Look>("orbit:term:chart", readLook);
+  const [look, setLook] = useSaved<Look>("ordeal:term:chart", readLook);
   const all = useMemo(() => frames(resolution), [resolution]);
   const wanted = look.size[String(resolution)];
   const size = wanted !== undefined && all.all.includes(wanted) ? wanted : all.first;
@@ -102,7 +102,7 @@ export function ChartPanel() {
   const held = useRef(tool);
   held.current = tool;
   // Kept in this browser for each market of prices of this pace: real prices and the demo's are different markets.
-  const [drawings, setDrawings] = useSaved<Record<string, Drawing[]>>(`orbit:term:drawings:${resolution}`, readDrawings);
+  const [drawings, setDrawings] = useSaved<Record<string, Drawing[]>>(`ordeal:term:drawings:${resolution}`, readDrawings);
   const drawn = useMemo(() => drawings[name] ?? [], [drawings, name]);
   const setDrawn = useCallback((next: Drawing[]) => setDrawings((d) => ({ ...d, [name]: next })), [setDrawings, name]);
 

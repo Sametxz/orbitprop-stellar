@@ -1,4 +1,4 @@
-import { Stage, Status, dailyFloor, type AccountState, type AccountSummary, type Product } from "@orbitprop/sdk";
+import { Stage, Status, dailyFloor, type AccountState, type AccountSummary, type Product } from "@ordealprop/sdk";
 
 export const STAGES: Record<Stage, string> = {
   [Stage.Phase1]: "Phase 1",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CancelReason, Side, U64_MAX } from "@orbitprop/sdk";
+import { CancelReason, Side, U64_MAX } from "@ordealprop/sdk";
 import { OWED_MAX_MS, asking, follow, isFor, isSending, lacksFills, letGo, owed, queueOf, refusalOf, secondsLeft, unasked, underWay, type Ask, type Flow, type Reading } from "../lib/flow.ts";
 
 const buy = { kind: "open", type: "market", market: 0, side: Side.Long, notional: 1_000n } as const;

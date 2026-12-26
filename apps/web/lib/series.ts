@@ -1,7 +1,7 @@
 // The prices of all of an account's markets, kept together: they are read on,
 // and into the past, for every market at once.
 
-import type { ChartMarks, Marks } from "@orbitprop/sdk";
+import type { ChartMarks, Marks } from "@ordealprop/sdk";
 import type { Tick } from "./candles.ts";
 
 /** One market's prices, oldest first; a tick without a price is left out. */

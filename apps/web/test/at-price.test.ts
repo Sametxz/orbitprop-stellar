@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side } from "@orbitprop/sdk";
+import { Side } from "@ordealprop/sdk";
 import { checkEdit } from "../lib/exits.ts";
 import { typed } from "../lib/format.ts";
 import { EMPTY, checkOrder, readNumber } from "../lib/order.ts";

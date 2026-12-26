@@ -3,7 +3,7 @@
 
 import { Asset, Keypair, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { behindBy, deliver, hex, pause, type Delivered } from "./deliver.js";
-import { OrbitError } from "./errors.js";
+import { OrdealError } from "./errors.js";
 import { INCLUSION_FEE, accountExists, clientOptions, fund, isTestNetwork, rpcServer, type Deployment, type Network, type PaymentAsset } from "./net.js";
 import type { Signer } from "./signers.js";
 import { refusal } from "./tx.js";
@@ -91,8 +91,8 @@ export async function quoteWithXlm(
   amount: bigint,
   slippageBps: bigint = SLIPPAGE_BPS,
 ): Promise<Quote> {
-  if (!asset.issuer) throw new OrbitError("payment", "NothingToBuy", "fees are paid in XLM");
-  if (!network.horizonUrl) throw new OrbitError("payment", "NoMarketData", `${network.name} has no Horizon URL`);
+  if (!asset.issuer) throw new OrdealError("payment", "NothingToBuy", "fees are paid in XLM");
+  if (!network.horizonUrl) throw new OrdealError("payment", "NoMarketData", `${network.name} has no Horizon URL`);
   if (amount <= 0n) throw new RangeError("amount must be positive");
   const query = new URLSearchParams({
     source_assets: "native",
@@ -102,7 +102,7 @@ export async function quoteWithXlm(
     destination_amount: formatUnits(amount),
   });
   const cost = await directCost(`${network.horizonUrl}/paths/strict-receive?${query}`);
-  if (cost === undefined) throw new OrbitError("payment", "NoMarket", `no XLM offers for ${formatUnits(amount)} ${asset.code}`);
+  if (cost === undefined) throw new OrdealError("payment", "NoMarket", `no XLM offers for ${formatUnits(amount)} ${asset.code}`);
   return { asset, amount, cost, maxCost: withSlippage(cost, slippageBps) };
 }
 
@@ -113,7 +113,7 @@ async function directCost(url: string): Promise<bigint | undefined> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     body = await res.json();
   } catch (e) {
-    throw new OrbitError("payment", "NoMarketData", (e as Error).message);
+    throw new OrdealError("payment", "NoMarketData", (e as Error).message);
   }
   return parseDirectCost(body);
 }
@@ -191,10 +191,10 @@ async function swap(network: Network, signer: Signer, quote: Quote, behind = 0):
     networkPassphrase: network.networkPassphrase,
     address: signer.address,
   });
-  if (error || !signedTxXdr) throw new OrbitError("payment", "NotSigned", error?.message);
+  if (error || !signedTxXdr) throw new OrdealError("payment", "NotSigned", error?.message);
   const signed = TransactionBuilder.fromXDR(signedTxXdr, network.networkPassphrase);
   const hash = hex(signed.hash());
-  if (hash !== hex(tx.hash())) throw new OrbitError("payment", "NotSigned", "the wallet returned a different transaction");
+  if (hash !== hex(tx.hash())) throw new OrdealError("payment", "NotSigned", "the wallet returned a different transaction");
   return { hash, sent: await deliver("payment", server, signed) };
 }
 
@@ -202,9 +202,9 @@ async function swap(network: Network, signer: Signer, quote: Quote, behind = 0):
 function check(sent: Delivered): void {
   if (sent.status === "SUCCESS") return;
   if (sent.status === "FAILED") throw failure(sent.tx.resultXdr);
-  if (sent.status === "EXPIRED") throw new OrbitError("payment", "TxExpired", "it was not in a ledger in time");
+  if (sent.status === "EXPIRED") throw new OrdealError("payment", "TxExpired", "it was not in a ledger in time");
   if (sent.reply.errorResult) throw failure(sent.reply.errorResult);
-  throw new OrbitError("payment", "SendFailed", "the network is busy");
+  throw new OrdealError("payment", "SendFailed", "the network is busy");
 }
 
 /**
@@ -213,7 +213,7 @@ function check(sent: Delivered): void {
  * is then merged into `to`.
  */
 export async function refuel(network: Network, to: string): Promise<void> {
-  if (!isTestNetwork(network)) throw new OrbitError("payment", "NotFree", "only a test network gives XLM away");
+  if (!isTestNetwork(network)) throw new OrdealError("payment", "NotFree", "only a test network gives XLM away");
   const pair = Keypair.random();
   await fund(network, pair.publicKey());
   // The node that answers may be a ledger behind the one that the friendbot asked.
@@ -239,9 +239,9 @@ const REASONS: [RegExp, string, string][] = [
 ];
 
 /** The error for a transaction result (its SEP-51 JSON names the codes). */
-export function purchaseFailure(resultJson: string): OrbitError {
-  for (const [re, code, text] of REASONS) if (re.test(resultJson)) return new OrbitError("payment", code, text);
-  return new OrbitError("payment", "TxFailed", resultJson.slice(0, 200));
+export function purchaseFailure(resultJson: string): OrdealError {
+  for (const [re, code, text] of REASONS) if (re.test(resultJson)) return new OrdealError("payment", code, text);
+  return new OrdealError("payment", "TxFailed", resultJson.slice(0, 200));
 }
 
 const failure = (result: unknown) => purchaseFailure(JSON.stringify(result) ?? "");
@@ -263,6 +263,6 @@ export async function ensurePayment(
   if (h.asset >= amount) return undefined;
   const quote = await quoteWithXlm(network, asset, amount - h.asset);
   const why = cannotBuy(h, quote);
-  if (why) throw new OrbitError("payment", why === "unfunded" ? "Unfunded" : "NotEnoughXlm");
+  if (why) throw new OrdealError("payment", why === "unfunded" ? "Unfunded" : "NotEnoughXlm");
   return buyWithXlm(network, signer, quote);
 }

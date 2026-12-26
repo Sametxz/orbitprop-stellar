@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { Error as VenueError } from "@orbitprop/contracts/venue";
-import { CancelReason, Side, Status, auditAccount, usable, type AccountRecord, type IntentReq, type MarksReader, type OrbitEvent, type OrderReq } from "../src/index.js";
+import { Error as VenueError } from "@ordealprop/contracts/venue";
+import { CancelReason, Side, Status, auditAccount, usable, type AccountRecord, type IntentReq, type MarksReader, type OrdealEvent, type OrderReq } from "../src/index.js";
 
-// Accounts as the Rust engine ran them (crates/orbit-core/examples/accounts.rs):
+// Accounts as the Rust engine ran them (crates/ordeal-core/examples/accounts.rs):
 // the check must find nothing wrong with them, and must find what is changed.
 
 type Json = number | string | boolean | null | Json[];
@@ -20,7 +20,7 @@ interface Run {
   state: Record<"status" | "balance" | "hwm" | "floor" | "sod" | "cursor" | "touched_at" | "next_id", number> & Record<"positions" | "orders" | "intents", Json[][]>;
 }
 
-const FILE = process.env.ORBIT_ACCOUNTS ?? new URL("../../test/accounts.jsonl", import.meta.url);
+const FILE = process.env.ORDEAL_ACCOUNTS ?? new URL("../../test/accounts.jsonl", import.meta.url);
 const runs = readFileSync(FILE, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Run);
 
 const big = (v: Json | undefined) => BigInt(v as number);
@@ -37,9 +37,9 @@ const intent = (r: Json[]): IntentReq => (r[0] === "Cancel" ? { tag: "Cancel", v
 const errorCode = (name: Json | undefined) => Number(Object.entries(VenueError).find(([, e]) => e.message === name)![0]);
 
 /** One event; the last thing each says is the ledger time it was written at, but for a request that waits: that is its own. */
-function event([name, ...d]: Json[]): OrbitEvent {
+function event([name, ...d]: Json[]): OrdealEvent {
   const of = (event: string, data: object, closedAt = d.at(-1)) =>
-    ({ source: "venue", event: { name: event, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt, txHash: "" } }) as unknown as OrbitEvent;
+    ({ source: "venue", event: { name: event, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt, txHash: "" } }) as unknown as OrdealEvent;
   switch (name) {
     case "placed":
       return of("OrderPlaced", { order: d[0], req: request(d[1] as Json[]), active_from: big(d[2]) });
@@ -145,12 +145,12 @@ test("nor with what is left of it once the RPC has dropped its oldest ledgers", 
 });
 
 /** Every event of every run, with a way to look at the record once that event is changed. */
-async function eachEvent(change: (e: OrbitEvent, events: OrbitEvent[], i: number) => Array<() => void>) {
+async function eachEvent(change: (e: OrdealEvent, events: OrdealEvent[], i: number) => Array<() => void>) {
   let n = 0;
   for (const [k, r] of runs.entries()) {
     const was = recordOf(r);
     for (const i of was.events.keys()) {
-      const ways = (record: AccountRecord) => change(record.events[i]!, record.events as OrbitEvent[], i);
+      const ways = (record: AccountRecord) => change(record.events[i]!, record.events as OrdealEvent[], i);
       for (const w of ways(was).keys()) {
         const shown = structuredClone(was);
         ways(shown)[w]!();
@@ -164,7 +164,7 @@ async function eachEvent(change: (e: OrbitEvent, events: OrbitEvent[], i: number
 }
 
 /** An order ended as it would have without its cancel: before that counted, or by later brackets that acted as early. */
-function idleCancel(events: readonly OrbitEvent[], order: number, from: bigint): boolean {
+function idleCancel(events: readonly OrdealEvent[], order: number, from: bigint): boolean {
   if (!events.some(({ event: e }) => e.name === "OrderCancelled" && e.data.order === order && e.data.reason === CancelReason.User)) return true;
   const req = (id: number | undefined) => events.find(({ event: e }) => e.name === "OrderPlaced" && e.data.order === id)?.event as Named<"OrderPlaced"> | undefined;
   const mine = req(order)?.data.req;
@@ -246,7 +246,7 @@ async function noticed(change: (r: Run) => boolean, re: RegExp) {
   assert.ok(n > 2, `changed only ${n}`);
 }
 
-type Shown = AccountRecord & { events: OrbitEvent[] };
+type Shown = AccountRecord & { events: OrdealEvent[] };
 /** The same for a change of the record itself. */
 async function noticedIn(change: (shown: Shown, r: Run) => boolean, re: RegExp) {
   let n = 0;
@@ -259,11 +259,11 @@ async function noticedIn(change: (shown: Shown, r: Run) => boolean, re: RegExp) 
   }
   assert.ok(n > 2, `changed only ${n}`);
 }
-type Named<N extends OrbitEvent["event"]["name"]> = Extract<OrbitEvent["event"], { name: N }>;
+type Named<N extends OrdealEvent["event"]["name"]> = Extract<OrdealEvent["event"], { name: N }>;
 /** Events of one name, with their place. */
-const all = <N extends OrbitEvent["event"]["name"]>({ events }: AccountRecord, name: N) =>
+const all = <N extends OrdealEvent["event"]["name"]>({ events }: AccountRecord, name: N) =>
   events.flatMap((e, i) => (e.event.name === name ? [{ i, data: e.event.data as unknown as Required<Named<N>["data"]>, at: BigInt(e.meta.closedAt) }] : []));
-const swap = (events: OrbitEvent[], i: number, j: number) => ([events[i], events[j]] = [events[j]!, events[i]!]);
+const swap = (events: OrdealEvent[], i: number, j: number) => ([events[i], events[j]] = [events[j]!, events[i]!]);
 
 test("an order that acts from a tick whose price was known is noticed", () =>
   noticedIn((s) => {

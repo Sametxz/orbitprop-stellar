@@ -1,5 +1,6 @@
 import type { ModuleInterface } from "@creit.tech/stellar-wallets-kit/types";
-import { TESTNET_PASSPHRASE, guestWallet, isTestNetwork, savedGuest, type Network, type Signer } from "@orbitprop/sdk";
+import { TESTNET_PASSPHRASE, guestWallet, isTestNetwork, savedGuest, type Network, type Signer } from "@ordealprop/sdk";
+import "./old-keys.ts";
 
 /** A way to sign, as the connect dialog lists it. */
 export interface WalletOption {
@@ -84,7 +85,7 @@ export function walletOptions(network: Network): WalletOption[] {
   return isTestNetwork(network) ? [GUEST, ...kit] : kit;
 }
 
-const savedKey = (network: Network) => `orbit:wallet:${network.name}`;
+const savedKey = (network: Network) => `ordeal:wallet:${network.name}`;
 const isAccount = (address: unknown): address is string => typeof address === "string" && /^G[A-Z2-7]{55}$/.test(address);
 
 /** Ask the wallet for its address. */
@@ -122,12 +123,12 @@ export async function restoreWallet(network: Network): Promise<Connection | unde
 export function forgetWallet(network: Network): void {
   localStorage.removeItem(savedKey(network));
   const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!);
-  for (const key of keys) if (key.startsWith(`orbit:session:${network.name}:`)) localStorage.removeItem(key);
+  for (const key of keys) if (key.startsWith(`ordeal:session:${network.name}:`)) localStorage.removeItem(key);
 }
 
 /** The guest key's secret, for a backup. */
 export function guestSecret(network: Network): string | undefined {
-  return localStorage.getItem(`orbit:guest:${network.name}`) ?? undefined;
+  return localStorage.getItem(`ordeal:guest:${network.name}`) ?? undefined;
 }
 
 async function connectGuest(network: Network): Promise<Connection> {

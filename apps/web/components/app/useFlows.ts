@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Breach, OrbitError, TxPendingError, txStatus, type AccountState } from "@orbitprop/sdk";
+import { Breach, OrdealError, TxPendingError, txStatus, type AccountState } from "@ordealprop/sdk";
 import { errorText, whyUnfilled } from "@/lib/errors";
 import { REASON, asking, follow, isSending, lacksFills, letGo, owed, unasked, underWay, type Ask, type Flow } from "@/lib/flow";
 import { clock, price, signed } from "@/lib/format";
@@ -91,7 +91,7 @@ export function useFlows(o: {
           });
         } else {
           patch(id, { phase: "rejected", text: errorText(e, true) });
-          sent = e instanceof OrbitError && GONE.has(e.code) ? "gone" : "refused";
+          sent = e instanceof OrdealError && GONE.has(e.code) ? "gone" : "refused";
         }
       }
       under.current = undefined;

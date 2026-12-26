@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side, U64_MAX, type AccountState } from "@orbitprop/sdk";
+import { Side, U64_MAX, type AccountState } from "@ordealprop/sdk";
 import { exitNames, exitsFrom, pendingOf, readPending, sortPending, withPending, withoutPending, type Pending } from "../lib/pending.ts";
 
 const ask = { kind: "open", type: "market", market: 0, side: Side.Long, notional: 1_000n } as const;

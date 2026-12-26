@@ -1,4 +1,4 @@
-# OrbitProp
+# OrdealProp
 
 **A prop firm that can't change its mind.** Traders buy a trading challenge,
 and a contract on Stellar keeps the account, checks the rules and pays the
@@ -10,10 +10,10 @@ What sets it apart:
 
 - **The whole account runs in the contract:** orders, fills, margin, loss
   limits and the verdict. Who runs the keeper, and when, cannot change a
-  result (`path_independence` in `crates/orbit-core/tests/engine_props.rs`).
+  result (`path_independence` in `crates/ordeal-core/tests/engine_props.rs`).
 - **Nobody profits from a late price.** An order never gets a price that
   existed when it was sent, and no order is picked by the price it gets
-  (`crates/orbit-core/tests/blind_fills.rs`). Filled at the last price on
+  (`crates/ordeal-core/tests/blind_fills.rs`). Filled at the last price on
   chain instead, a simple bot passed both phases in 92 % of its attempts
   (`scripts/stale-price.mjs`).
 - **Each buyer's maximum reward is reserved** in the transaction that sells
@@ -26,14 +26,14 @@ What sets it apart:
 > **Status:** a hackathon entry that works from purchase to payout on testnet,
 > with test money only and without an outside audit. So far every payout was
 > on Sprint, the demo; nobody has passed a plan on real prices yet
-> (18 Dec 2026, [current count](https://orbitprop.vercel.app/transparency)).
+> (18 Dec 2026, [current count](https://ordealprop.vercel.app/transparency)).
 > What is missing is under [NOT BUILT](#not-built).
 
 ## Try it in about 5 minutes
 
-No wallet, no install: https://orbitprop.vercel.app
+No wallet, no install: https://ordealprop.vercel.app
 
-1. Open [Plans](https://orbitprop.vercel.app/plans) and choose **Sprint**.
+1. Open [Plans](https://ordealprop.vercel.app/plans) and choose **Sprint**.
 2. Connect a **Guest key**: the browser makes a testnet key and the friendbot
    funds it.
 3. Tick that you accept the terms, then press "Swap about … XLM and buy". It
@@ -71,13 +71,13 @@ The web app, the keeper and the MCP server for AI agents, against testnet:
 
 ```sh
 pnpm build
-pnpm --filter @orbitprop/web dev   # http://localhost:3100
+pnpm --filter @ordealprop/web dev   # http://localhost:3100
 pnpm keeper
 pnpm mcp                           # setup in apps/mcp/README.md
 ```
 
-They need no environment variables. `ORBIT_NETWORK` chooses `local` or
-`testnet`; keys the scripts make stay in the gitignored `.orbit/` folder.
+They need no environment variables. `ORDEAL_NETWORK` chooses `local` or
+`testnet`; keys the scripts make stay in the gitignored `.ordeal/` folder.
 Tests, the local network and deploying: [docs/develop.md](docs/develop.md).
 
 ## On testnet
@@ -90,7 +90,7 @@ Tests, the local network and deploying: [docs/develop.md](docs/develop.md).
 | The admin tries to withdraw reserved funds: refused | [`20ac12aa9a…`](https://stellar.expert/explorer/testnet/tx/20ac12aa9ad92af38677c6b71a89dd818eb813f551132887929660873a3599cd) |
 | An agent's key tries to extend its own access: refused | [`ccbf72de05…`](https://stellar.expert/explorer/testnet/tx/ccbf72de056a8919f1270e24d3950639a23b4282090b19ebf73631cc9293d958) |
 
-The first three are [challenge 3](https://orbitprop.vercel.app/account/3),
+The first three are [challenge 3](https://ordealprop.vercel.app/account/3),
 which went from purchase to payout in 9 min 14 s. All runs, step by step:
 [docs/testnet-runs.md](docs/testnet-runs.md).
 
@@ -102,13 +102,16 @@ which went from purchase to payout in 9 min 14 s. All runs, step by step:
 | `demo_oracle` | [`CAK74M3N4ML5N6IAI7BQ5UBQJKSXKGPPT4KOVBRMDNKN74PANVVI3GHY`](https://stellar.expert/explorer/testnet/contract/CAK74M3N4ML5N6IAI7BQ5UBQJKSXKGPPT4KOVBRMDNKN74PANVVI3GHY) | Sealed synthetic series for Sprint | `ffe485bb4c2c…` |
 
 Venue and oracles have no admin, and no contract can be upgraded.
-[`/verify`](https://orbitprop.vercel.app/verify) compares each contract's
+[`/verify`](https://ordealprop.vercel.app/verify) compares each contract's
 code on chain with these hashes, which
-[CI run 51065809281](https://github.com/Sametxz/orbitprop-stellar/actions/runs/51065809281)
+[CI run 51065809281](https://github.com/Sametxz/ordealprop/actions/runs/51065809281)
 recorded. **To get the same hashes, build commit `ddab92e`:** `main` is ahead
 of the deployed venue and program by two small fixes that keep a contract's
 storage alive longer. They change no rule, so we did not replace contracts on
-which challenges are running.
+which challenges are running. That commit still carries the project's first
+name, OrbitProp; it became OrdealProp on 26 Dec 2026. GitHub signed the four
+files; with them in hand, `gh attestation verify venue.wasm -R Sametxz/ordealprop`
+checks that they came from this repository's CI.
 
 ## How it works
 
@@ -172,7 +175,7 @@ What they can seldom check is whether the firm will keep its word:
   [$115 million in Q1 2026](https://www.financemagnates.com/forex/analysis/prop-firm-crypto-payouts-doubled-to-115-million-in-q1-2026-but-growth-has-stalled-since-december/),
   mostly payouts.
 
-OrbitProp does not make challenges easier. It makes the rules, the verdict and
+OrdealProp does not make challenges easier. It makes the rules, the verdict and
 the money checkable, before and after paying. We have no proof of demand yet:
 the challenges sold so far are mostly our own tests.
 
@@ -194,16 +197,16 @@ and every payout on chain. Read on their own pages on 17 Dec 2026 (Propr's
 Hypernova's [smart contract](https://hypernova.xyz/docs/smart-contract) and
 [payouts](https://hypernova.xyz/docs/payouts) pages); both can change.
 
-| | Propr | Hypernova | OrbitProp |
+| | Propr | Hypernova | OrdealProp |
 |---|---|---|---|
 | Where do my trades live? | On its own system, as signals from a simulated account. It may copy one to Hyperliquid, where that copy is public. | On its own system. The account's rules, its equity when you are flat and each payout are written to Arbitrum. | In the contract: every order, fill and balance. |
 | Who says that I passed, or lost? | Its own risk engine. | Its own risk engine, which writes the result to the contract. | The contract, from your orders and the prices. |
-| Who can hold back a payout? | The firm. Its terms call payouts discretionary, and it makes none before an identity check. | The firm. Payouts are automatic after an identity check, but a risk or compliance check can hold one. | Nobody at OrbitProp. You sign the claim and the contract pays. (Circle, who issues the token, could freeze any address.) |
+| Who can hold back a payout? | The firm. Its terms call payouts discretionary, and it makes none before an identity check. | The firm. Payouts are automatic after an identity check, but a risk or compliance check can hold one. | Nobody at OrdealProp. You sign the claim and the contract pays. (Circle, who issues the token, could freeze any address.) |
 | What is there to pay me with? | A public reserve for all traders together. | A public reserve for all traders together. | Your own maximum, set aside when you buy. |
 
 **They are ahead** in what traders feel first: they pay real money, over 5
 million dollars each by their own count, fill orders at live prices and list
-100 markets and more. OrbitProp has four markets on a test network.
+100 markets and more. OrdealProp has four markets on a test network.
 
 Two open-source projects also let a contract judge the trader, and were there
 before us (read on 18 Dec 2026):
@@ -253,7 +256,7 @@ in May 2025. Before mainnet, in this order:
 
 | Part | What it is |
 |---|---|
-| `crates/orbit-core` | The engine: fixed-point maths and the per-tick account rules, in pure `no_std` Rust. Property-tested |
+| `crates/ordeal-core` | The engine: fixed-point maths and the per-tick account rules, in pure `no_std` Rust. Property-tested |
 | `contracts/venue` | Trading core: accounts, orders, ticks, delegate keys. No admin |
 | `contracts/prop-challenge` | The challenge program: plans, phases, vault, claims |
 | `contracts/reflector-adapter` | Append-only archive of Reflector's prices |

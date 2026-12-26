@@ -1,4 +1,4 @@
-// Node-only helpers: read config/ and deployments/, keep keys in .orbit/.
+// Node-only helpers: read config/ and deployments/, keep keys in .ordeal/.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -17,12 +17,12 @@ export function findRoot(start: string = process.cwd()): string {
 }
 
 /**
- * The network to use: ORBIT_NETWORK when set; otherwise `local` if a local
+ * The network to use: ORDEAL_NETWORK when set; otherwise `local` if a local
  * deployment exists (deployments/local.json), else `testnet`, where the
  * contracts are already deployed. So a fresh clone runs against testnet.
  */
 export function defaultNetworkName(root: string = findRoot()): string {
-  const set = process.env.ORBIT_NETWORK;
+  const set = process.env.ORDEAL_NETWORK;
   if (set) return set;
   return existsSync(join(root, "deployments", "local.json")) ? "local" : "testnet";
 }
@@ -39,7 +39,7 @@ export function loadDeployment(network: Network, root: string = findRoot()): Dep
   if (!existsSync(file)) {
     throw new Error(
       network.name === "local"
-        ? `${file} not found. Deploy to the local network first (stellar container start local, then pnpm deploy:local), or run against testnet: ORBIT_NETWORK=testnet`
+        ? `${file} not found. Deploy to the local network first (stellar container start local, then pnpm deploy:local), or run against testnet: ORDEAL_NETWORK=testnet`
         : `${file} not found; deploy first`,
     );
   }
@@ -70,12 +70,12 @@ export function loadProofs(network: Network, root: string = findRoot()): Proofs 
 }
 
 /**
- * A key kept in .orbit/<name>-<network>.json (gitignored). Created on first
+ * A key kept in .ordeal/<name>-<network>.json (gitignored). Created on first
  * use; funded by the friendbot whenever its account does not exist (first
  * use, or after a network reset).
  */
 export async function localKey(name: string, network: Network, root: string = findRoot()): Promise<Keypair> {
-  const dir = join(root, ".orbit");
+  const dir = join(root, ".ordeal");
   const file = join(dir, `${name}-${network.name}.json`);
   if (existsSync(file)) {
     const kp = Keypair.fromSecret(JSON.parse(readFileSync(file, "utf8")).secret);

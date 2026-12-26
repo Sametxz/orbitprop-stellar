@@ -5,21 +5,21 @@
 // Cancel a limit order that waits, and close two positions with one button.
 // Then pass phase 1 and go on with phase 2's new account. It knows what to buy
 // because the demo series is public (see scripts/showcase.mjs).
-// ORBIT_E2E_FULL=1 also passes phase 2 and claims a payout (about 10 minutes
+// ORDEAL_E2E_FULL=1 also passes phase 2 and claims a payout (about 10 minutes
 // more).
 //
-// Run, with a built app, and Chrome, or Edge on Windows (ORBIT_E2E_BROWSER
+// Run, with a built app, and Chrome, or Edge on Windows (ORDEAL_E2E_BROWSER
 // picks another channel):
-//   pnpm --filter @orbitprop/web e2e          the local network, after `pnpm deploy:local`
-//   pnpm --filter @orbitprop/web e2e:testnet  testnet, with no Docker
+//   pnpm --filter @ordealprop/web e2e          the local network, after `pnpm deploy:local`
+//   pnpm --filter @ordealprop/web e2e:testnet  testnet, with no Docker
 // It starts its own server on port 3105. No keeper is needed.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { chromium, type Locator, type Page } from "playwright-core";
-import { PropChallenge, Stage, Venue, replacedPrograms, rpcServer } from "@orbitprop/sdk";
-import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { PropChallenge, Stage, Venue, replacedPrograms, rpcServer } from "@ordealprop/sdk";
+import { loadDeployment, loadNetwork } from "@ordealprop/sdk/node";
 import { ASSETS, RESOLUTION, pingPong, syntheticSeries } from "../../../../scripts/lib/series.mjs";
 import { bestWindow } from "../../../../scripts/lib/windows.mjs";
 
@@ -28,14 +28,14 @@ const PORT = 3105;
 const SITE = `http://localhost:${PORT}`;
 const app = new URL("../../", import.meta.url);
 const next = createRequire(import.meta.url).resolve("next/dist/bin/next");
-const channel = process.env.ORBIT_E2E_BROWSER ?? (process.platform === "win32" ? "msedge" : "chrome");
+const channel = process.env.ORDEAL_E2E_BROWSER ?? (process.platform === "win32" ? "msedge" : "chrome");
 
 const t0 = Date.now();
 const log = (text: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${text}`);
 
 const server = spawn(process.execPath, [next, "start", "--port", String(PORT)], {
   cwd: app,
-  env: { ...process.env, ORBIT_NETWORK: NETWORK },
+  env: { ...process.env, ORDEAL_NETWORK: NETWORK },
   stdio: ["ignore", "ignore", "inherit"],
 });
 
@@ -430,7 +430,7 @@ async function journey() {
     await closeAll(page);
     await tradeTo(page, id, 1_005);
     await moveOn(page, id, "Go to phase 2", Stage.Phase2, "Phase 2");
-    if (process.env.ORBIT_E2E_FULL) {
+    if (process.env.ORDEAL_E2E_FULL) {
       await tradeTo(page, id, 1_010);
       await moveOn(page, id, "Open the funded account", Stage.Funded, "Funded");
       await tradeTo(page, id, 1_020);

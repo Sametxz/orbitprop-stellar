@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, equityCurve, openBefore, withUnwritten, type Fill, type Marks, type OrbitEvent, type TimedFill } from "../src/index.js";
+import { Side, equityCurve, openBefore, withUnwritten, type Fill, type Marks, type OrdealEvent, type TimedFill } from "../src/index.js";
 
 const fill = (f: Partial<Fill>): Fill => ({ order: 1, position: 1, market: 0, side: Side.Long, notional: 1_000n, price: 100n, tick: 20n, fee: 2n, realized: 0n, closing: false, ...f });
 const marks = (...m: (bigint | undefined)[]): Map<number, Marks> => new Map([[0, { from: 10n, resolution: 10n, marks: m }]]);
@@ -45,7 +45,7 @@ test("positions from before the events read are in the curve from its first poin
 
 test("events a transaction has written meanwhile are not counted twice", () => {
   const e = (order: number, txHash: string) =>
-    ({ source: "venue", event: { name: "OrderFilled", data: { account: 1n, order, tick: 20n } }, meta: { id: "", ledger: 1, closedAt: 1, txHash } }) as unknown as OrbitEvent;
+    ({ source: "venue", event: { name: "OrderFilled", data: { account: 1n, order, tick: 20n } }, meta: { id: "", ledger: 1, closedAt: 1, txHash } }) as unknown as OrdealEvent;
   const all = withUnwritten([e(1, "aa"), e(2, "bb")], [e(2, ""), e(3, "")]);
   assert.deepEqual(all.map((x) => x.meta.txHash), ["aa", "bb", ""]);
 });

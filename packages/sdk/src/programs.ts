@@ -1,11 +1,11 @@
-import * as gen from "@orbitprop/contracts/prop-challenge";
+import * as gen from "@ordealprop/contracts/prop-challenge";
 import { transfer } from "./covers.js";
 import { withSpareAccounts } from "./footprint.js";
 import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
 import { read, readAt, readByName, readPlain, requireSigner, write, type At, type ContractRef } from "./tx.js";
 
-export { Stage, Unit } from "@orbitprop/contracts/prop-challenge";
+export { Stage, Unit } from "@ordealprop/contracts/prop-challenge";
 export type {
   Product,
   ProductEntry,
@@ -15,7 +15,7 @@ export type {
   Evaluation,
   Metric,
   ContractEvent as PropChallengeEvent,
-} from "@orbitprop/contracts/prop-challenge";
+} from "@ordealprop/contracts/prop-challenge";
 
 /** Calls a challenge's `evaluate` can offer as available now. */
 export type ChallengeAction = "progress" | "claim" | "release" | "advance";

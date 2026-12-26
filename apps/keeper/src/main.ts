@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// orbit-keeper: advance venue accounts when their orders are due.
+// ordeal-keeper: advance venue accounts when their orders are due.
 //
-// Env: ORBIT_NETWORK (default: local if deployed there, else testnet), ORBIT_KEEPER_SECRET (required where
-// there is no friendbot; otherwise a key is kept in .orbit/), ORBIT_POLL_MS
-// (default 2000), ORBIT_SWEEP_SECS (default 60), ORBIT_MAX_SWEEPS per pass
-// (default 8; due orders are always served first), ORBIT_WATCHDOG_SECS
+// Env: ORDEAL_NETWORK (default: local if deployed there, else testnet), ORDEAL_KEEPER_SECRET (required where
+// there is no friendbot; otherwise a key is kept in .ordeal/), ORDEAL_POLL_MS
+// (default 2000), ORDEAL_SWEEP_SECS (default 60), ORDEAL_MAX_SWEEPS per pass
+// (default 8; due orders are always served first), ORDEAL_WATCHDOG_SECS
 // (default 300: that long without progress, the process exits to be
 // restarted). Flag --once: as many passes as it takes to read every stored
 // challenge (one, below some thousand accounts), then exit.
 
-import { Keypair, keypairSigner, pickRpc } from "@orbitprop/sdk";
-import { defaultNetworkName, loadDeployment, loadNetwork, localKey } from "@orbitprop/sdk/node";
+import { Keypair, keypairSigner, pickRpc } from "@ordealprop/sdk";
+import { defaultNetworkName, loadDeployment, loadNetwork, localKey } from "@ordealprop/sdk/node";
 import { Keeper } from "./keeper.js";
 
 const env = (k: string, d: string) => process.env[k] ?? d;
@@ -29,19 +29,19 @@ async function main() {
   const deployment = loadDeployment(configured);
   // The first healthy RPC of the network's list; a restart picks again.
   const network = await pickRpc(configured);
-  const secret = process.env.ORBIT_KEEPER_SECRET;
+  const secret = process.env.ORDEAL_KEEPER_SECRET;
   const keypair = secret
     ? Keypair.fromSecret(secret)
     : network.friendbotUrl
       ? await localKey("keeper", network)
       : undefined;
-  if (!keypair) throw new Error(`set ORBIT_KEEPER_SECRET for ${network.name}`);
+  if (!keypair) throw new Error(`set ORDEAL_KEEPER_SECRET for ${network.name}`);
 
   const keeper = new Keeper(network, deployment, keypairSigner(keypair, network.networkPassphrase), {
-    sweepSecs: intEnv("ORBIT_SWEEP_SECS", 60, 0),
-    maxSweeps: intEnv("ORBIT_MAX_SWEEPS", 8, 0),
+    sweepSecs: intEnv("ORDEAL_SWEEP_SECS", 60, 0),
+    maxSweeps: intEnv("ORDEAL_MAX_SWEEPS", 8, 0),
   });
-  const pollMs = intEnv("ORBIT_POLL_MS", 2000, 100);
+  const pollMs = intEnv("ORDEAL_POLL_MS", 2000, 100);
   console.log(JSON.stringify({ keeper: keypair.publicKey(), network: network.name, rpc: network.rpcUrl, venue: deployment.contracts.venue.id }));
 
   if (process.argv.includes("--once")) {
@@ -96,8 +96,8 @@ async function main() {
 /** Failed passes in a row after which the keeper asks which RPC to use (and exits if it is another). */
 const FAILED_PASSES_EXIT = 10;
 
-/** Longest a keeper pass may go without progress before the process exits (env ORBIT_WATCHDOG_SECS). */
-const WATCHDOG_MS = intEnv("ORBIT_WATCHDOG_SECS", 300, 30) * 1000;
+/** Longest a keeper pass may go without progress before the process exits (env ORDEAL_WATCHDOG_SECS). */
+const WATCHDOG_MS = intEnv("ORDEAL_WATCHDOG_SECS", 300, 30) * 1000;
 
 main().catch((e) => {
   console.error(e);

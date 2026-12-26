@@ -1,4 +1,4 @@
-import type { Product } from "@orbitprop/sdk";
+import type { Product } from "@ordealprop/sdk";
 import { tokens } from "@/lib/format";
 import { along, span, type Standing } from "@/lib/standing";
 

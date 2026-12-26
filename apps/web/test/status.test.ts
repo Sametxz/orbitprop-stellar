@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { judge, toUnits, type Health, type HealthFacts } from "@orbitprop/sdk";
+import { judge, toUnits, type Health, type HealthFacts } from "@ordealprop/sdk";
 import type { Plan } from "../lib/catalog.ts";
 import { batchesOf } from "../lib/standin.ts";
 import { HELP_AFTER_SECS, asOf, canHelp, largestOf, statusOf, unread } from "../lib/status.ts";

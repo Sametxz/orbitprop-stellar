@@ -1,5 +1,5 @@
 import "server-only";
-import { readHealth } from "@orbitprop/sdk";
+import { readHealth } from "@ordealprop/sdk";
 import { readPlans } from "./chain";
 import { liveConfig } from "./config";
 import { Shared } from "./shared";

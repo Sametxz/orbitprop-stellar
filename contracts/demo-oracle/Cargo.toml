@@ -1,6 +1,6 @@
 [package]
 name = "demo-oracle"
-description = "Sealed SEP-40 replay price series for OrbitProp demos."
+description = "Sealed SEP-40 replay price series for OrdealProp demos."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -11,7 +11,7 @@ import { shared } from "@/lib/share";
 export const metadata: Metadata = {
   title: "How it works",
   description: "What happens on chain from buying a challenge to claiming a reward, and what you have to trust.",
-  ...shared("how-it-works", "OrbitProp. How it works, and what you still trust."),
+  ...shared("how-it-works", "OrdealProp. How it works, and what you still trust."),
 };
 
 export default async function HowItWorksPage() {

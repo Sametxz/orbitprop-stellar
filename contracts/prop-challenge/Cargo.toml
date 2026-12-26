@@ -1,6 +1,6 @@
 [package]
 name = "prop-challenge"
-description = "OrbitProp's first program: challenge products that open venue accounts."
+description = "OrdealProp's first program: challenge products that open venue accounts."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,7 +13,7 @@ doctest = false
 
 [dependencies]
 soroban-sdk = { workspace = true }
-orbit-core = { workspace = true }
+ordeal-core = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

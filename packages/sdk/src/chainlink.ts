@@ -1,5 +1,5 @@
 import { Account, Contract, TransactionBuilder, contract, nativeToScVal, rpc, scValToNative, type xdr } from "@stellar/stellar-sdk";
-import { OrbitError } from "./errors.js";
+import { OrdealError } from "./errors.js";
 import { INCLUSION_FEE, rpcServer, type Deployment, type Network } from "./net.js";
 import { Oracle, PriceArchive } from "./oracle.js";
 
@@ -41,7 +41,7 @@ export type ReadRound = (id?: bigint) => Promise<ChainlinkRound | undefined>;
 export function asRound(answer: unknown): ChainlinkRound {
   const r = answer as { round_id?: unknown; answer?: unknown; timestamp?: unknown } | null | undefined;
   if (typeof r?.round_id !== "bigint" || typeof r.answer !== "bigint" || typeof r.timestamp !== "bigint" || r.answer <= 0n) {
-    throw new OrbitError("chainlink", "UnknownAnswer");
+    throw new OrdealError("chainlink", "UnknownAnswer");
   }
   return { id: r.round_id, price: r.answer, time: r.timestamp };
 }
@@ -60,9 +60,9 @@ export function chainlinkReader(network: Network, proxy: string, feed: string): 
     const sim = await server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
       if (NO_DATA.test(sim.error)) return undefined;
-      throw new OrbitError("chainlink", "SimulationFailed", sim.error);
+      throw new OrdealError("chainlink", "SimulationFailed", sim.error);
     }
-    if (!sim.result) throw new OrbitError("chainlink", "UnknownAnswer");
+    if (!sim.result) throw new OrdealError("chainlink", "UnknownAnswer");
     return asRound(scValToNative(sim.result.retval));
   };
 }
@@ -136,11 +136,11 @@ export async function secondOpinion(network: Network, deployment: Deployment): P
 
 /** A feed whose contract refuses leaves the others readable; a connection that fails does not. */
 function refused(e: unknown): undefined {
-  if (!(e instanceof OrbitError)) throw e;
+  if (!(e instanceof OrdealError)) throw e;
 }
 
 function hexBytes(hex: string): Uint8Array {
-  if (!/^(0x)?([0-9a-f]{2})+$/i.test(hex)) throw new OrbitError("chainlink", "InvalidFeed", hex);
+  if (!/^(0x)?([0-9a-f]{2})+$/i.test(hex)) throw new OrdealError("chainlink", "InvalidFeed", hex);
   const digits = hex.replace(/^0x/i, "");
   return Uint8Array.from({ length: digits.length / 2 }, (_, i) => Number.parseInt(digits.slice(i * 2, i * 2 + 2), 16));
 }

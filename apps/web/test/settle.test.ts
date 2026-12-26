@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { TxStatus } from "@orbitprop/sdk";
+import type { TxStatus } from "@ordealprop/sdk";
 import { settle } from "../lib/settle.ts";
 
 /** Gives its answers in turn. */

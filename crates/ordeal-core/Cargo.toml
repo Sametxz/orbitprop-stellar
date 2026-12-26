@@ -1,6 +1,6 @@
 [package]
-name = "orbit-core"
-description = "Pure no_std math and state machine for the OrbitProp trading core."
+name = "ordeal-core"
+description = "Pure no_std math and state machine for the OrdealProp trading core."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

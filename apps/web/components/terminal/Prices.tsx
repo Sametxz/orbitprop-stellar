@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useMemo } from "react";
-import { Side, U64_MAX, type AccountState } from "@orbitprop/sdk";
+import { Side, U64_MAX, type AccountState } from "@ordealprop/sdk";
 import { useSession } from "@/components/app/Session";
 import { minutes, useClock } from "@/components/app/Status";
 import { seriesOf } from "@/components/app/usePrices";

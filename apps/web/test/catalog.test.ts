@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Deployment, ProductEntry } from "@orbitprop/sdk";
+import type { Deployment, ProductEntry } from "@ordealprop/sdk";
 import { claimGap, fillRange, leverageGroups, plansOf } from "../lib/catalog.ts";
 import { dateTime, duration } from "../lib/format.ts";
 

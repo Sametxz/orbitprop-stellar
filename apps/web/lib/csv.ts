@@ -1,6 +1,6 @@
 // An account's closed trades as a file for a spreadsheet or a tax tool.
 
-import { Side, formatUnits, type Trade } from "@orbitprop/sdk";
+import { Side, formatUnits, type Trade } from "@ordealprop/sdk";
 
 /** Rows as CSV, with Windows line ends as RFC 4180 has them. */
 export const csv = (rows: ReadonlyArray<readonly string[]>): string =>

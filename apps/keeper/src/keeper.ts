@@ -24,7 +24,7 @@ import {
   type Network,
   type SecondOpinion,
   type Signer,
-} from "@orbitprop/sdk";
+} from "@ordealprop/sdk";
 import {
   LOOKUP_RETRY_SECS,
   acted,

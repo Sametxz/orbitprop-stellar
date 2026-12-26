@@ -1,16 +1,16 @@
 # Fly.io app for the keeper (no HTTP service: one always-on worker machine).
 # Deploy from the repository root:
 #   fly deploy . --config apps/keeper/fly.toml --dockerfile apps/keeper/Dockerfile
-# Secret: fly secrets set ORBIT_KEEPER_SECRET=... (a testnet key).
-app = "orbitprop-keeper"
+# Secret: fly secrets set ORDEAL_KEEPER_SECRET=... (a testnet key).
+app = "ordealprop-keeper"
 primary_region = "fra"
 
 [build]
 
 [env]
-  ORBIT_NETWORK = "testnet"
-  ORBIT_POLL_MS = "3000"
-  ORBIT_SWEEP_SECS = "60"
+  ORDEAL_NETWORK = "testnet"
+  ORDEAL_POLL_MS = "3000"
+  ORDEAL_SWEEP_SECS = "60"
 
 # The keeper exits when a pass hangs (watchdog) or fails to start; restart it.
 [[restart]]

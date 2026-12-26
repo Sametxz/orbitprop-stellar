@@ -5,7 +5,7 @@ import { Head } from "@/components/app/ui";
 import { assetName } from "@/lib/catalog";
 import { liveConfig } from "@/lib/config";
 
-export const metadata: Metadata = { title: "Terms", description: "The terms for using OrbitProp on a test network." };
+export const metadata: Metadata = { title: "Terms", description: "The terms for using OrdealProp on a test network." };
 
 export default async function TermsPage() {
   const asset = assetName((await liveConfig()).deployment);
@@ -17,7 +17,7 @@ export default async function TermsPage() {
       <Doc tone="light">
         <Part title="What this is">
           <p>
-            OrbitProp is a demonstration of simulated trading challenges on a test network. It is an evaluation of trading skill on simulated
+            OrdealProp is a demonstration of simulated trading challenges on a test network. It is an evaluation of trading skill on simulated
             accounts. No order reaches a market, and nobody trades or manages money for you.
           </p>
         </Part>

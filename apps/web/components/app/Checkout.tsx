@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  OrbitError,
+  OrdealError,
   PropChallenge,
   TxPendingError,
   XLM_FOR_FEES,
@@ -17,7 +17,7 @@ import {
   txResult,
   txStatus,
   type Quote,
-} from "@orbitprop/sdk";
+} from "@ordealprop/sdk";
 import { errorText } from "@/lib/errors";
 import { dropPurchase, keepPurchase, keptPurchase, type Underway } from "@/lib/purchase";
 import { settle } from "@/lib/settle";
@@ -165,7 +165,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
     const [vault, { active }] = await Promise.all([program.vault(), program.product(plan.id)]);
     if (active && vault.free + plan.fee >= plan.cap) return;
     if (active) setSoldOut(true);
-    throw new OrbitError("prop_challenge", active ? "InsufficientLiquidity" : "ProductInactive");
+    throw new OrdealError("prop_challenge", active ? "InsufficientLiquidity" : "ProductInactive");
   }
 
   /** The wallet's signer for one step: the page says when it is asked, and keeps what it signed until its outcome is known. */
@@ -205,7 +205,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
       throw new Error(`The price went up while you read: the fee now costs ${tokens(q.cost)} XLM. Press the button again if that is fine.`);
     }
     const why = cannotBuy(now, q);
-    if (why) throw new OrbitError("payment", why === "unfunded" ? "Unfunded" : "NotEnoughXlm");
+    if (why) throw new OrdealError("payment", why === "unfunded" ? "Unfunded" : "NotEnoughXlm");
     const by = watched("swap", { silent: "Swapping…", asks: `Approve the swap in ${connection!.wallet.name}…`, sent: "Swapping…" });
     let hash: string;
     try {
@@ -216,7 +216,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
       hash = e.hash;
       setBusy(UNKNOWN);
       const outcome = await outcomeOf(e.hash, e.expiresAt);
-      if (outcome !== "SUCCESS") throw new OrbitError("payment", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
+      if (outcome !== "SUCCESS") throw new OrdealError("payment", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
     }
     setSwapped(hash);
     for (let i = 0; i < BALANCE_READS; i++) {
@@ -242,7 +242,7 @@ function Form({ plan, available, agreed, setAgreed }: Props & { agreed: boolean;
       if (!(e instanceof TxPendingError)) throw joinError(e, code, plan.fee);
       setBusy(UNKNOWN);
       const outcome = await outcomeOf(e.hash, e.expiresAt);
-      if (outcome !== "SUCCESS") throw new OrbitError("prop_challenge", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
+      if (outcome !== "SUCCESS") throw new OrdealError("prop_challenge", outcome === "EXPIRED" ? "TxExpired" : "TxFailed");
       challenge = await opened(e.hash);
     }
     setDone({ challenge, swap: swapHash ?? swapped, join: sent });
@@ -504,7 +504,7 @@ function Step({ n, title, ok, children }: { n: number; title: string; ok: boolea
 }
 
 function joinError(e: unknown, code: string, fee: bigint): unknown {
-  if (!(e instanceof OrbitError)) return e;
+  if (!(e instanceof OrdealError)) return e;
   // The token's own refusals arrive as codes that mean something else in the program.
   if (e.code === "BadStage" || e.code === "AccountBehind") return new Error(`Your wallet does not hold enough ${code}.`);
   if (e.code === "AsksForMore") {

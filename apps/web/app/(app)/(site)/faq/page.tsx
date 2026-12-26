@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { paymentAsset } from "@orbitprop/sdk";
+import { paymentAsset } from "@ordealprop/sdk";
 import { Doc, Part } from "@/components/app/Doc";
 import { Head } from "@/components/app/ui";
 import { liveConfig } from "@/lib/config";

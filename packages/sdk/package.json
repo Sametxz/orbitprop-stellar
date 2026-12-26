@@ -1,8 +1,8 @@
 {
-  "name": "@orbitprop/sdk",
+  "name": "@ordealprop/sdk",
   "version": "0.0.0",
   "private": true,
-  "description": "OrbitProp client SDK: network, signers, venue, programs, events. The only package that imports @orbitprop/contracts.",
+  "description": "OrdealProp client SDK: network, signers, venue, programs, events. The only package that imports @ordealprop/contracts.",
   "type": "module",
   "exports": {
     ".": {
@@ -24,7 +24,7 @@
     "e2e": "node dist/test/e2e/local.js"
   },
   "dependencies": {
-    "@orbitprop/contracts": "workspace:*",
+    "@ordealprop/contracts": "workspace:*",
     "@stellar/stellar-sdk": "17.5.0"
   },
   "devDependencies": {

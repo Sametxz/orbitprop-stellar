@@ -2,7 +2,7 @@
 // limit at exactly its price and accepts a stop loss on the wrong side of the
 // market, so mistakes here would cost the account money.
 
-import { Side, U64_MAX, toUnits, type AccountInfo, type AccountState } from "@orbitprop/sdk";
+import { Side, U64_MAX, toUnits, type AccountInfo, type AccountState } from "@ordealprop/sdk";
 import { price, tokens } from "./format.ts";
 
 export type Kind = "market" | "limit" | "stop";

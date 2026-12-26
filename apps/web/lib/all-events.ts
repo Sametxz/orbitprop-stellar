@@ -1,11 +1,11 @@
 import "server-only";
-import { EventReader, eventsOf, isLastPage, type Deployment, type Network, type OrbitEvent } from "@orbitprop/sdk";
-import { loadEvents } from "@orbitprop/sdk/node";
+import { EventReader, eventsOf, isLastPage, type Deployment, type Network, type OrdealEvent } from "@ordealprop/sdk";
+import { loadEvents } from "@ordealprop/sdk/node";
 
 /** Every event of the venue and the program since they were deployed. */
 export interface AllEvents {
   /** Oldest first. */
-  events: OrbitEvent[];
+  events: OrdealEvent[];
   /** False when some ledgers are in neither the kept file nor the RPC: totals built from them would be wrong. */
   complete: boolean;
   /** The latest ledger read, and its close time in unix seconds. */

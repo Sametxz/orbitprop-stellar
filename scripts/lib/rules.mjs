@@ -1,4 +1,4 @@
-// The engine's rules (crates/orbit-core) written down once more, so that a
+// The engine's rules (crates/ordeal-core) written down once more, so that a
 // script can say what has to happen on an account before it looks at the
 // chain. It takes nothing but the account's terms, what its trader asked for
 // and when, and the prices. No chain access here; rules.test.mjs plays it

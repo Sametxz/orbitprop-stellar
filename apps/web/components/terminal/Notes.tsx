@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Stage, Status, isOver } from "@orbitprop/sdk";
+import { Stage, Status, isOver } from "@ordealprop/sdk";
 import { Button } from "@/components/app/Status";
 import { dateTime, day, money, tokens } from "@/lib/format";
 import { nextOf, type Next } from "@/lib/next";

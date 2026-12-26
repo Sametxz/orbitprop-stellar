@@ -1,6 +1,6 @@
 import { StrKey, contract, FeeBumpTransaction, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { hex } from "./deliver.js";
-import { OrbitError } from "./errors.js";
+import { OrdealError } from "./errors.js";
 
 /**
  * Something that signs for one address. A keypair in Node (keeper, CLI,
@@ -58,10 +58,10 @@ export function checkedSigner(signer: Signer, networkPassphrase: string, on: Sig
         }
       });
       if (!own) {
-        throw new OrbitError("wallet", "WrongSignature", "it signed with another account or for another network");
+        throw new OrdealError("wallet", "WrongSignature", "it signed with another account or for another network");
       }
       if (hex(hash) !== hex(read(xdr).hash())) {
-        throw new OrbitError("wallet", "OtherTransaction", "it returned a different transaction from the one it was given");
+        throw new OrdealError("wallet", "OtherTransaction", "it returned a different transaction from the one it was given");
       }
       on.signed?.(hex(hash), Number(tx.timeBounds?.maxTime ?? 0));
       return r;

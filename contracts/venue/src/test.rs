@@ -1085,7 +1085,7 @@ fn stop_entry_with_brackets_and_limit_entry() {
         closing: realized != 0,
     };
     let entry = btc[k0 + 3];
-    let gain = orbit_core::pnl::pnl(CoreSide::Long, 100 * TOKEN, entry, tp).unwrap();
+    let gain = ordeal_core::pnl::pnl(CoreSide::Long, 100 * TOKEN, entry, tp).unwrap();
     let expected = [
         // The stop fills at the price after the one that reached it.
         fill(1, 1, 0, entry, tick(3), 0),

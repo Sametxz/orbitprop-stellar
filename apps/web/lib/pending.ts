@@ -2,7 +2,7 @@
 // once the entry is on chain, so they are kept in the browser until then: a
 // closed page or a refused signature must not leave a position without them.
 
-import type { AccountState, Brackets, Side } from "@orbitprop/sdk";
+import type { AccountState, Brackets, Side } from "@ordealprop/sdk";
 import { findOrder, type Entry } from "./flow.ts";
 
 export interface Pending {

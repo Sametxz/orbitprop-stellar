@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side, U64_MAX, type OrderData } from "@orbitprop/sdk";
+import { Side, U64_MAX, type OrderData } from "@ordealprop/sdk";
 import { endingOf } from "../lib/ending.ts";
 
 const entry = { market: 0, side: Side.Long, notional: 1_000n, price: 5n };

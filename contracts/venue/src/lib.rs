@@ -1,7 +1,7 @@
 //! Venue: the product-agnostic trading core.
 //!
 //! Owns accounts, orders, the tick cursor and positions. Every rule lives in
-//! `orbit-core`; this contract stores state, reads prices from a SEP-40 style
+//! `ordeal-core`; this contract stores state, reads prices from a SEP-40 style
 //! oracle and publishes events. It has no admin, no upgrade path and never
 //! calls programs.
 //!
@@ -38,13 +38,13 @@
 
 #![no_std]
 
-use orbit_core::engine::{
+use ordeal_core::engine::{
     self, Account, CancelReason as CoreCancel, Config, EngineError, Event as CoreEvent, Intent,
     IntentKind, OrderKind, Status as CoreStatus, Submitted, MAX_EVENTS_PER_TICK, MAX_INTENTS,
     MAX_MARKETS, MAX_ORDERS, MAX_POSITIONS,
 };
-use orbit_core::pnl::Side as CoreSide;
-use orbit_core::risk::{Breach as CoreBreach, RiskParams, RiskState};
+use ordeal_core::pnl::Side as CoreSide;
+use ordeal_core::risk::{Breach as CoreBreach, RiskParams, RiskState};
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, Address,
     Env, Symbol, Vec,

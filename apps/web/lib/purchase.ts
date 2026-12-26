@@ -2,7 +2,7 @@
 // known. So a page that is reloaded, closed or left in the middle neither
 // forgets it nor sells the same thing a second time.
 
-import type { Network } from "@orbitprop/sdk";
+import type { Network } from "@ordealprop/sdk";
 
 /** A transaction of a purchase that was signed, and may have landed or still land. */
 export interface Underway {
@@ -20,7 +20,7 @@ type Net = Pick<Network, "name">;
 /** The network is asked what became of it for this long. Later an RPC may have forgotten it, and the dashboard tells. */
 const ASK_SECS = 12 * 3_600;
 
-const keyOf = (network: Net, address: string) => `orbit:purchase:${network.name}:${address}`;
+const keyOf = (network: Net, address: string) => `ordeal:purchase:${network.name}:${address}`;
 
 export function keepPurchase(store: Store, network: Net, address: string, { plan, step, hash, expiresAt }: Underway): void {
   store.setItem(keyOf(network, address), JSON.stringify({ plan, step, hash, expiresAt }));

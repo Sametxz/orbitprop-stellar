@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChartMarks } from "@orbitprop/sdk";
+import type { ChartMarks } from "@ordealprop/sdk";
 import { open, ownFrom, withNewer, withOlder } from "../lib/series.ts";
 
 const marks = (from: number, prices: Array<number | undefined>, own?: number): ChartMarks => ({

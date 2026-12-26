@@ -2,7 +2,7 @@
 // anything: a choice fills the order form, or an exit that still has to be
 // saved, sets an alert or draws a line.
 
-import { Side, positionPnl, type AccountState } from "@orbitprop/sdk";
+import { Side, positionPnl, type AccountState } from "@ordealprop/sdk";
 import type { Edit } from "./exits.ts";
 import { signed, tokens, typed } from "./format.ts";
 import { feeOf, readNumber, type Draft } from "./order.ts";

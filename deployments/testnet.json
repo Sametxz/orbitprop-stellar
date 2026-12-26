@@ -7,7 +7,7 @@
   "build": {
     "ciRun": 51065809281,
     "commit": "ddab92e0903f62f28b874ff42904daccccfd421f",
-    "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/51065809281"
+    "url": "https://github.com/Sametxz/ordealprop/actions/runs/51065809281"
   },
   "contracts": {
     "demo_oracle": {
@@ -24,7 +24,7 @@
       "build": {
         "ciRun": 51065809281,
         "commit": "ddab92e0903f62f28b874ff42904daccccfd421f",
-        "url": "https://github.com/Sametxz/orbitprop-stellar/actions/runs/51065809281"
+        "url": "https://github.com/Sametxz/ordealprop/actions/runs/51065809281"
       },
       "earlier": [
         {

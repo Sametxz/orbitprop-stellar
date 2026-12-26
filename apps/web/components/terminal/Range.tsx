@@ -1,6 +1,6 @@
 "use client";
 
-import { Stage } from "@orbitprop/sdk";
+import { Stage } from "@ordealprop/sdk";
 import { money, signed, signedPercent } from "@/lib/format";
 import { share } from "@/lib/risk";
 import { endedStage, rulerOf } from "@/lib/topline";

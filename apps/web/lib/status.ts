@@ -1,6 +1,6 @@
 // What /api/status answers, and what is worth a word on the site.
 
-import { ACCOUNT_LATE_SECS, formatUnits, type Health, type Warning } from "@orbitprop/sdk";
+import { ACCOUNT_LATE_SECS, formatUnits, type Health, type Warning } from "@ordealprop/sdk";
 import type { Plan } from "./catalog.ts";
 
 export type Level = "ok" | "soon" | "bad";

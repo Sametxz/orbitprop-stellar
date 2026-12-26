@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, Stage, balanceCurve, challengeAccounts, challengeTotals, historyOf, topTraders, tradeStats, tradesOf, unfilledOf, withEarlier, type Challenge, type OrbitEvent, type TimedFill } from "../src/index.js";
-import { Breach, CancelReason, type OrderReq } from "@orbitprop/contracts/venue";
+import { Side, Stage, balanceCurve, challengeAccounts, challengeTotals, historyOf, topTraders, tradeStats, tradesOf, unfilledOf, withEarlier, type Challenge, type OrdealEvent, type TimedFill } from "../src/index.js";
+import { Breach, CancelReason, type OrderReq } from "@ordealprop/contracts/venue";
 
 const fill = (f: Partial<TimedFill>): TimedFill => ({
   order: 1,
@@ -110,7 +110,7 @@ test("a challenge's accounts, in order", () => {
 
 const open: OrderReq = { tag: "Open", values: [{ market: 0, side: Side.Long, notional: 1_000n }] };
 const event = (name: string, data: object, txHash = "cc") =>
-  ({ source: "venue", event: { name, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt: 1, txHash } }) as OrbitEvent;
+  ({ source: "venue", event: { name, data: { account: 1n, ...data } }, meta: { id: "", ledger: 1, closedAt: 1, txHash } }) as OrdealEvent;
 
 test("the history says how every order ended, and what ended the account", () => {
   const h = historyOf([

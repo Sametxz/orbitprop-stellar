@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Side, type Trade } from "@orbitprop/sdk";
+import { Side, type Trade } from "@ordealprop/sdk";
 import { csv, tradesCsv } from "../lib/csv.ts";
 
 test("a value with a comma, a quote or a line end is quoted", () => {

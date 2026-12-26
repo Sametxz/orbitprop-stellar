@@ -49,7 +49,7 @@ test("a guest key is reused per network and funded only if its account is gone",
   // No friendbotUrl: funding throws, so the first connect passes only if it is skipped.
   const store = memory();
   const kp = Keypair.random();
-  store.setItem("orbit:guest:local", kp.secret());
+  store.setItem("ordeal:guest:local", kp.secret());
   const signer = await guestWallet(local, store, async () => true).connect();
   assert.equal(signer.address, kp.publicKey());
   // After a network reset the account is gone: funding is attempted again.
@@ -83,7 +83,7 @@ test("two tabs that connect a guest at once end with one key, the saved one", as
   funded();
   const [a, b] = await Promise.all(tabs);
   assert.equal(a!.address, b!.address);
-  assert.equal(Keypair.fromSecret(store.getItem("orbit:guest:local")!).publicKey(), a!.address);
+  assert.equal(Keypair.fromSecret(store.getItem("ordeal:guest:local")!).publicKey(), a!.address);
 });
 
 test("a one-click key is kept per account, new after each time it was let in, and gone when it is off", async () => {
@@ -146,9 +146,9 @@ test("a saved guest key comes back without the network, and only on a test netwo
   const store = memory();
   assert.equal(savedGuest(local, store), undefined, "nothing saved");
   const kp = Keypair.random();
-  store.setItem("orbit:guest:local", kp.secret());
+  store.setItem("ordeal:guest:local", kp.secret());
   assert.equal(savedGuest(local, store)?.address, kp.publicKey());
   assert.equal(savedGuest({ ...local, networkPassphrase: "Public Global Stellar Network ; September 2015" }, store), undefined);
-  store.setItem("orbit:guest:local", "not a key");
+  store.setItem("ordeal:guest:local", "not a key");
   assert.equal(savedGuest(local, store), undefined);
 });

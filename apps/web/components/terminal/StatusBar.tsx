@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
-import { TESTNET_PASSPHRASE } from "@orbitprop/sdk";
+import { TESTNET_PASSPHRASE } from "@ordealprop/sdk";
 import { HealthLine } from "@/components/app/Health";
 import { useSession } from "@/components/app/Session";
 import { minutes, useClock } from "@/components/app/Status";

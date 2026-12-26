@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side, type Trade } from "@orbitprop/sdk";
+import { Side, type Trade } from "@ordealprop/sdk";
 import { daysOf, report, unseen } from "../lib/stats.ts";
 
 const T = 10_000_000n;

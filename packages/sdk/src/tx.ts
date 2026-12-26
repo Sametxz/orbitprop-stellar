@@ -1,7 +1,7 @@
 import { contract, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { checkCovers } from "./covers.js";
 import { behindBy, deliver, open, pause } from "./deliver.js";
-import { OrbitError } from "./errors.js";
+import { OrdealError } from "./errors.js";
 import { TESTNET_PASSPHRASE } from "./net.js";
 import type { Signer } from "./signers.js";
 import { formatUnits } from "./units.js";
@@ -17,7 +17,7 @@ export interface ContractRef {
 
 /**
  * The result of a simulation, with a contract error turned into an
- * {@link OrbitError} named by its variant. (The generated clients label
+ * {@link OrdealError} named by its variant. (The generated clients label
  * errors by their doc comment, which is often empty, so the code is read
  * from the simulation error instead.)
  */
@@ -25,9 +25,9 @@ export function simulated<T>(c: ContractRef, tx: contract.AssembledTransaction<c
   const sim = tx.simulation as { error?: unknown } | undefined;
   const raw = typeof sim?.error === "string" ? sim.error : undefined;
   const code = raw?.match(/Error\(Contract, #(\d+)\)/)?.[1];
-  if (code !== undefined) throw new OrbitError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
+  if (code !== undefined) throw new OrdealError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
   const result = tx.result;
-  if (result.isErr()) throw new OrbitError(c.name, result.unwrapErr().message || "Unknown");
+  if (result.isErr()) throw new OrdealError(c.name, result.unwrapErr().message || "Unknown");
   return result.unwrap();
 }
 
@@ -115,7 +115,7 @@ export function refusal(reply: { status: string; errorResult?: unknown }): strin
 /**
  * Simulate, stop on a contract error before signing anything, then sign,
  * send and wait for the result. Nothing is signed that covers more than the
- * call needs: `OrbitError(name, "AsksForMore")`.
+ * call needs: `OrdealError(name, "AsksForMore")`.
  *
  * Venue calls settle the account up to the last final tick, which depends on
  * the ledger time. A transaction simulated just before a tick becomes final
@@ -125,8 +125,8 @@ export function refusal(reply: { status: string; errorResult?: unknown }): strin
  *
  * If the network refuses the transaction outright nothing was applied: a
  * stale sequence number is retried the same way, otherwise an
- * `OrbitError(name, "SendFailed", reason)` is thrown. One that was not in a
- * ledger in time is an `OrbitError(name, "TxExpired")`, and nothing changed
+ * `OrdealError(name, "SendFailed", reason)` is thrown. One that was not in a
+ * ledger in time is an `OrdealError(name, "TxExpired")`, and nothing changed
  * either. If the RPC stops answering, a `TxPendingError` with the hash is
  * thrown: it may still land, so callers must not blindly send it again.
  */
@@ -141,7 +141,7 @@ export async function write<T>(
     signer,
     build,
     (r) => {
-      if (r.isErr()) throw new OrbitError(c.name, r.unwrapErr().message || "Unknown");
+      if (r.isErr()) throw new OrdealError(c.name, r.unwrapErr().message || "Unknown");
       return r.unwrap();
     },
     options,
@@ -161,7 +161,7 @@ async function send<R, T>(
   { adjust, covers, once }: WriteOptions = {},
 ): Promise<T> {
   const { name } = c;
-  const late = () => new OrbitError(name, "TxExpired", "it was not in a ledger in time and never will be, so nothing changed");
+  const late = () => new OrdealError(name, "TxExpired", "it was not in a ledger in time and never will be, so nothing changed");
   /** Seconds this computer's clock is behind the network's, once a refusal shows it. */
   let behind = 0;
   for (let attempt = 1; ; attempt++) {
@@ -171,7 +171,7 @@ async function send<R, T>(
     checkCovers(name, assembled, covers);
     if (adjust) adjustData(assembled, adjust);
     const fee = BigInt(assembled.simulationData.transactionData.resourceFee);
-    if (fee > maxFee(assembled.options.networkPassphrase)) throw new OrbitError(name, "FeeTooHigh", `it asks for up to ${formatUnits(fee)} XLM`);
+    if (fee > maxFee(assembled.options.networkPassphrase)) throw new OrdealError(name, "FeeTooHigh", `it asks for up to ${formatUnits(fee)} XLM`);
     // `sign` starts the time bound, so it counts from when the wallet asks.
     assembled.options.timeoutInSeconds = (signer.silent ? VALID_SECS.silent : VALID_SECS.asks) + behind;
     await assembled.sign();
@@ -179,7 +179,7 @@ async function send<R, T>(
     if (sent.status === "SUCCESS") return unwrap(assembled.options.parseResultXdr(sent.tx.returnValue!));
     if (sent.status === "EXPIRED") throw late();
     if (sent.status === "FAILED") {
-      if (last || once || behind > 0) throw new OrbitError(name, "TxFailed");
+      if (last || once || behind > 0) throw new OrdealError(name, "TxFailed");
       continue;
     }
     const reason = refusal(sent.reply);
@@ -196,7 +196,7 @@ async function send<R, T>(
     } else if (reason.endsWith("tx_bad_seq") && !last) {
       await pause(2_500 * attempt);
     } else {
-      throw new OrbitError(name, "SendFailed", reason);
+      throw new OrdealError(name, "SendFailed", reason);
     }
   }
 }
@@ -212,11 +212,11 @@ function checkSimulation(c: ContractRef, tx: contract.AssembledTransaction<unkno
   const sim = tx.simulation as { error?: unknown } | undefined;
   const raw = typeof sim?.error === "string" ? sim.error : undefined;
   const code = raw?.match(/Error\(Contract, #(\d+)\)/)?.[1];
-  if (code !== undefined) throw new OrbitError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
-  if (raw !== undefined) throw new OrbitError(c.name, "SimulationFailed", raw);
+  if (code !== undefined) throw new OrdealError(c.name, c.errors[Number(code)]?.message ?? `#${code}`);
+  if (raw !== undefined) throw new OrdealError(c.name, "SimulationFailed", raw);
 }
 
 export function requireSigner(name: string, signer: Signer | undefined): Signer {
-  if (!signer) throw new OrbitError(name, "NoSigner");
+  if (!signer) throw new OrdealError(name, "NoSigner");
   return signer;
 }

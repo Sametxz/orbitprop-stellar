@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Side, U64_MAX } from "@orbitprop/sdk";
+import { Side, U64_MAX } from "@ordealprop/sdk";
 import { bracketsOf, checkEdit, exitsOf, isUnsaved, type Edit } from "../lib/exits.ts";
 import { fillsOf, levelsOf } from "../lib/levels.ts";
 import { EMPTY, type Draft } from "../lib/order.ts";

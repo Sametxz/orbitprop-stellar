@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MAX_ORDERS, Side, type AccountInfo, type AccountState, type Placed } from "@orbitprop/sdk";
+import { MAX_ORDERS, Side, type AccountInfo, type AccountState, type Placed } from "@ordealprop/sdk";
 import { useSession } from "@/components/app/Session";
 import { latest } from "@/components/app/useFlows";
 import { entryOf, isOver, type Entry, type Flow } from "@/lib/flow";
@@ -75,7 +75,7 @@ export function useOrder(t: Base, acts: Acts): Order {
   const account = live.challenge.account;
   const { equity, used_margin: inUse } = live.view;
   const { deployment } = useSession();
-  const [pending, setPending] = useSaved<Pending[]>(`orbit:exits:${deployment.contracts.venue.id}:${account}`, readPending);
+  const [pending, setPending] = useSaved<Pending[]>(`ordeal:exits:${deployment.contracts.venue.id}:${account}`, readPending);
   /** The one whose entry or exits are being sent from here. */
   const [busy, setBusy] = useState<number>();
   /** The form as it was when the outcome of an order first stood under it. */

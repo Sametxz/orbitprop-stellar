@@ -1,4 +1,4 @@
-import { lifetimeCap, paymentAsset, reflectorAdapters, type Deployment, type Product, type ProductEntry, type Vault } from "@orbitprop/sdk";
+import { lifetimeCap, paymentAsset, reflectorAdapters, type Deployment, type Product, type ProductEntry, type Vault } from "@ordealprop/sdk";
 import { assetLabel, duration } from "./format.ts";
 
 /** A challenge on sale, as the program's contract stores it. */

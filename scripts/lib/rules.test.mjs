@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { NEVER, play } from "./rules.mjs";
 
-// Accounts as the engine ran them (crates/orbit-core/examples/accounts.rs): the
+// Accounts as the engine ran them (crates/ordeal-core/examples/accounts.rs): the
 // rules as they are written here have to come to the same events and state.
 const runs = readFileSync(new URL("../../packages/sdk/test/accounts.jsonl", import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 

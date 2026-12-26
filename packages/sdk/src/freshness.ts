@@ -1,7 +1,7 @@
 // How current an account's on-chain state is, from one `view` and the stored
 // state. Pure, so the web app and agents judge it the same way.
 
-import type { AccountState, AccountView } from "@orbitprop/contracts/venue";
+import type { AccountState, AccountView } from "@ordealprop/contracts/venue";
 
 export type FreshnessLevel = "ok" | "lagging" | "stale" | "feed";
 

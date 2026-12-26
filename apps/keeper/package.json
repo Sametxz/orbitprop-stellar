@@ -1,10 +1,10 @@
 {
-  "name": "@orbitprop/keeper",
+  "name": "@ordealprop/keeper",
   "version": "0.0.0",
   "private": true,
   "description": "Advances venue accounts when their orders become due. Affects timing only, never outcomes.",
   "type": "module",
-  "bin": { "orbit-keeper": "dist/src/main.js" },
+  "bin": { "ordeal-keeper": "dist/src/main.js" },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "lint": "tsc -p tsconfig.json --noEmit",
@@ -13,7 +13,7 @@
     "e2e": "node dist/test/e2e/local.js"
   },
   "dependencies": {
-    "@orbitprop/sdk": "workspace:*"
+    "@ordealprop/sdk": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

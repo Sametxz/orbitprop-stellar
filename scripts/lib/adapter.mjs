@@ -7,11 +7,11 @@
 // The adapter has no admin and nothing depends on who deployed it, so a new key
 // with nothing but friendbot XLM deploys it.
 
-const OWN_KEY = /^orbit-[a-z]+-adapter-\d+$/;
+const OWN_KEY = /^ordeal-[a-z]+-adapter-\d+$/;
 
 /** A new key's name for deploying one adapter on `network`. */
 export function adapterKey(network, now = Date.now()) {
-  return `orbit-${network}-adapter-${now}`;
+  return `ordeal-${network}-adapter-${now}`;
 }
 
 /** `stellar` arguments that deploy an adapter over `feed` for `assets`, signed by `key`. */

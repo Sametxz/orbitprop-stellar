@@ -1,6 +1,6 @@
 // What orders are called in messages and lists.
 
-import { Side, type AccountHistory, type AccountInfo, type AccountState, type OrderReq } from "@orbitprop/sdk";
+import { Side, type AccountHistory, type AccountInfo, type AccountState, type OrderReq } from "@ordealprop/sdk";
 import { entryOf } from "./flow.ts";
 import { assetLabel, price, tokens } from "./format.ts";
 

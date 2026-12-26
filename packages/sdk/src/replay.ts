@@ -1,10 +1,10 @@
 // The loss limits and the margin replayed from public data: what an account
 // was worth at every tick, and so whether the venue ended it when its rules
 // say, not earlier and not later, and let it open no more than it could carry.
-// Same rules as crates/orbit-core (risk.rs, engine.rs), written a second time
+// Same rules as crates/ordeal-core (risk.rs, engine.rs), written a second time
 // on purpose.
 
-import { Breach, CancelReason, type AccountInfo } from "@orbitprop/contracts/venue";
+import { Breach, CancelReason, type AccountInfo } from "@ordealprop/contracts/venue";
 import { dailyFloor, divFloor, positionPnl } from "./pnl.js";
 import { lastMark, type Marks } from "./marks.js";
 import { fillFee, isEntry, type Fill, type PlacedOrder, type Reached } from "./verify.js";

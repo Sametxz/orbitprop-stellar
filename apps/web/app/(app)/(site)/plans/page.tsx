@@ -10,7 +10,7 @@ import { shared } from "@/lib/share";
 export const metadata: Metadata = {
   title: "Plans",
   description: "Challenge sizes, fees and maximum rewards, read from the contract that sells them.",
-  ...shared("plans", "OrbitProp. Pick a size. See the most you can earn."),
+  ...shared("plans", "OrdealProp. Pick a size. See the most you can earn."),
 };
 
 export default async function PlansPage() {

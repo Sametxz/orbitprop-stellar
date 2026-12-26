@@ -1,9 +1,9 @@
-//! Property tests for orbit-core math.
+//! Property tests for ordeal-core math.
 
-use orbit_core::fixed::{div_ceil, div_floor, mul_div_ceil, mul_div_floor, rescale, Rounding};
-use orbit_core::margin::{required_margin, total_margin};
-use orbit_core::pnl::{equity, fill_fee, pnl, Marked, Side};
-use orbit_core::risk::{self, daily_floor, day_roll, trailing_lock, RiskParams};
+use ordeal_core::fixed::{div_ceil, div_floor, mul_div_ceil, mul_div_floor, rescale, Rounding};
+use ordeal_core::margin::{required_margin, total_margin};
+use ordeal_core::pnl::{equity, fill_fee, pnl, Marked, Side};
+use ordeal_core::risk::{self, daily_floor, day_roll, trailing_lock, RiskParams};
 use proptest::prelude::*;
 
 // Realistic ranges: amounts up to 10^9 tokens at 7 decimals, prices from

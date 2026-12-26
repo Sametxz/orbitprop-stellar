@@ -1,7 +1,7 @@
 // What became of a transaction the RPC lost track of. Nothing is offered again
 // before the answer is known, so nobody pays or trades twice.
 
-import type { TxStatus } from "@orbitprop/sdk";
+import type { TxStatus } from "@ordealprop/sdk";
 
 /**
  * Ask until the transaction landed, failed, or can no longer land. A question

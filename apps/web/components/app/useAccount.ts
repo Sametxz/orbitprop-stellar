@@ -18,7 +18,7 @@ import {
   type Freshness,
   type Signer,
   type Signing,
-} from "@orbitprop/sdk";
+} from "@ordealprop/sdk";
 import { errorText } from "@/lib/errors";
 import { secondsLeft, type Ask, type Flow } from "@/lib/flow";
 import { Watch, sourceOf, type AccountLive, type AccountSetup, type Pulse, type Reading, type Start } from "@/lib/watch";

@@ -15,7 +15,7 @@ is below its fee (10 USDC). Five of its minutes are the plan's wait between
 payouts; the rest depends on where the series is.
 
 One `pnpm showcase` run (17 Dec 2026) took a fresh key from purchase to a
-payout in **9 min 14 s**. It is [challenge 3](https://orbitprop.vercel.app/account/3), and
+payout in **9 min 14 s**. It is [challenge 3](https://ordealprop.vercel.app/account/3), and
 each stage ran on an account of its own in the venue (3, 5 and 6):
 
 | Stage | Reached after | On chain |
@@ -63,8 +63,8 @@ series, and stops if the venue, the SDK's trade history or its verifier
 says anything else, down to the last unit.
 
 One `pnpm orders` run (18 Dec 2026, 7.6 min) traded
-[challenge 37](https://orbitprop.vercel.app/account/37) and
-[challenge 38](https://orbitprop.vercel.app/account/38) with a fresh key and
+[challenge 37](https://ordealprop.vercel.app/account/37) and
+[challenge 38](https://ordealprop.vercel.app/account/38) with a fresh key and
 made 54 comparisons with no difference. The links are the orders; the
 keeper's advances wrote their fills.
 - a limit short of ETH at 3051 ([`1ba2bb14e7…`](https://stellar.expert/explorer/testnet/tx/1ba2bb14e77bd9ba8b972fdaf1ec6df682608646c9824003eea42492a2647577)) filled at exactly 3051 with the market at 3052.05, and its take profit, set while it waited ([`6f300b071c…`](https://stellar.expert/explorer/testnet/tx/6f300b071c48c89a936546079f3d3ec64ca6049625ea116321f44a35f7990a30)), at exactly 3046

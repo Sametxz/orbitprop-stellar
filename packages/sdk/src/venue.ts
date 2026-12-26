@@ -1,4 +1,4 @@
-import * as gen from "@orbitprop/contracts/venue";
+import * as gen from "@ordealprop/contracts/venue";
 import type { xdr } from "@stellar/stellar-sdk";
 import { withSpareOrders, withSpareTicks } from "./footprint.js";
 import { clientOptions, type Network } from "./net.js";
@@ -6,7 +6,7 @@ import { Oracle } from "./oracle.js";
 import type { Signer } from "./signers.js";
 import { read, readAt, readPlain, requireSigner, write, type At, type ContractRef } from "./tx.js";
 
-export { Side, Status, CancelReason, Breach } from "@orbitprop/contracts/venue";
+export { Side, Status, CancelReason, Breach } from "@ordealprop/contracts/venue";
 export type {
   AccountInfo,
   AccountState,
@@ -23,7 +23,7 @@ export type {
   BracketsReq,
   Delegate,
   ContractEvent as VenueEvent,
-} from "@orbitprop/contracts/venue";
+} from "@ordealprop/contracts/venue";
 
 /** `until` that means "as far as is final now". */
 export const U64_MAX = 18_446_744_073_709_551_615n;

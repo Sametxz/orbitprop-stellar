@@ -35,9 +35,9 @@ const readHeight = (v: unknown): number => (typeof v === "number" && v >= 120 &&
 function useDeskState(): { desk: Desk; height: number; setHeight: (px: number) => void } {
   const phone = usePhone();
   const [view, setView] = useState<View>("chart");
-  const [tab, setTab] = useSaved<Tab>("orbit:term:tab", readTab);
-  const [folded, setFolded] = useSaved<boolean>("orbit:term:folded", (v) => v === true);
-  const [height, setHeight] = useSaved<number>("orbit:term:books", readHeight);
+  const [tab, setTab] = useSaved<Tab>("ordeal:term:tab", readTab);
+  const [folded, setFolded] = useSaved<boolean>("ordeal:term:folded", (v) => v === true);
+  const [height, setHeight] = useSaved<number>("ordeal:term:books", readHeight);
   const [full, setFull] = useState(false);
   const fold = useCallback((on?: boolean) => setFolded((f) => on ?? !f), [setFolded]);
   // Escape leaves the full-screen chart, wherever the focus is, unless it closed something else first.

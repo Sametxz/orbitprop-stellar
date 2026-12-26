@@ -3,7 +3,7 @@
 The details behind the short table in the [README](../README.md#built). What
 is not built is in the table under it.
 
-## `crates/orbit-core`
+## `crates/ordeal-core`
 
 Pure `no_std` Rust (no soroban): checked fixed-point helpers, PnL, equity,
 fill fee, initial margin, risk floor (trailing lock, daily roll, breach test),
@@ -194,7 +194,7 @@ gen:clients`); CI fails if they are out of date. Only the SDK imports them.
 
 ## `packages/sdk`
 
-`@orbitprop/sdk`: networks and deployments, keypair signers, `Venue` (reads,
+`@ordealprop/sdk`: networks and deployments, keypair signers, `Venue` (reads,
 market, limit and stop orders, `setBrackets`, cancel, `setDelegate` /
 `revokeDelegate`, `advance` pinned to an already final tick), `PropChallenge`
 (products, `join`, `evaluate`, `progress`, `claim`, `release`), a SEP-40
@@ -378,7 +378,7 @@ only on accounts whose live delegate is the server's key, so an agent can
 never claim, withdraw or move funds; `advance` archives the price feed if
 needed, then writes final ticks.
 
-Every tool refuses an account that OrbitProp's programs did not open before
+Every tool refuses an account that OrdealProp's programs did not open before
 reading anything of it, so a stranger's texts never reach the model.
 `get_account` also says at what equity the challenge ends and when, if nobody
 trades it. An order or exit whose price is on the wrong side of the market,
@@ -440,7 +440,7 @@ apart from broken rules.
 
 Its rules are a second version of the engine's, so the tests run it on 80
 random accounts that the engine itself played
-(`crates/orbit-core/examples/accounts.rs`) and on the same accounts tampered
+(`crates/ordeal-core/examples/accounts.rs`) and on the same accounts tampered
 with: each event left out, each figure the venue writes or stores off by one,
 orders backdated, requests answered out of turn or against the rules, stops
 filled at the price that reached them.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OrbitError, apart, asRound, chainlinkReader, roundAt, type ChainlinkRound, type Network } from "../src/index.js";
+import { OrdealError, apart, asRound, chainlinkReader, roundAt, type ChainlinkRound, type Network } from "../src/index.js";
 import { loadNetwork } from "../src/node.js";
 
 const E18 = 10n ** 18n;
@@ -53,7 +53,7 @@ test("how far apart two prices with different decimals are", () => {
 test("an answer that is not a round is refused", () => {
   assert.deepEqual(asRound({ round_id: 3n, answer: 5n, timestamp: 9n }), { id: 3n, price: 5n, time: 9n });
   for (const bad of [undefined, null, 7, {}, { round_id: 3n, answer: 0n, timestamp: 9n }, { round_id: 3n, answer: -5n, timestamp: 9n }, { round_id: 3, answer: 5n, timestamp: 9n }]) {
-    assert.throws(() => asRound(bad), OrbitError);
+    assert.throws(() => asRound(bad), OrdealError);
   }
 });
 
@@ -62,5 +62,5 @@ test("testnet's feeds are 32 bytes each, and a malformed one is refused before a
   assert.match(testnet.chainlink!.proxy, /^C[A-Z2-7]{55}$/);
   for (const id of Object.values(testnet.chainlink!.feeds)) assert.match(id, /^[0-9a-f]{64}$/);
   const local: Network = { name: "local", rpcUrl: "http://localhost:8000/rpc", networkPassphrase: "x" };
-  assert.throws(() => chainlinkReader(local, testnet.chainlink!.proxy, "xyz"), OrbitError);
+  assert.throws(() => chainlinkReader(local, testnet.chainlink!.proxy, "xyz"), OrdealError);
 });

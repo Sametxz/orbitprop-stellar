@@ -18,10 +18,10 @@
 //   pnpm orders     # about 10 minutes, two Sprint challenges
 //
 // Needs Node 22 and `pnpm i`; no Docker, no stellar-cli, no keys.
-// ORBIT_NETWORK=local runs it on a local deployment instead.
-// ORBIT_TRADER_SECRET_FILE: use the key in this file, not yet funded, instead
+// ORDEAL_NETWORK=local runs it on a local deployment instead.
+// ORDEAL_TRADER_SECRET_FILE: use the key in this file, not yet funded, instead
 // of a fresh one, so that the accounts can be opened in the web app too.
-// ORBIT_KEEPER_SECS: how long the keeper has to write an account's end before
+// ORDEAL_KEEPER_SECS: how long the keeper has to write an account's end before
 // the script does it (default 90).
 
 import { readFileSync } from "node:fs";
@@ -39,10 +39,10 @@ const node = await load("packages/sdk/dist/src/node.js");
 const S = createRequire(join(root, "packages/sdk/package.json"))("@stellar/stellar-sdk");
 const { Keypair, keypairSigner, PropChallenge, Venue, Oracle, Side, Stage, Status, toUnits, formatUnits, fund, rpcServer } = sdk;
 
-const network = await sdk.pickRpc(node.loadNetwork(process.env.ORBIT_NETWORK ?? "testnet", root));
+const network = await sdk.pickRpc(node.loadNetwork(process.env.ORDEAL_NETWORK ?? "testnet", root));
 const deployment = node.loadDeployment(network, root);
 const rpc = rpcServer(network);
-const KEEPER_SECS = Number(process.env.ORBIT_KEEPER_SECS ?? 90);
+const KEEPER_SECS = Number(process.env.ORDEAL_KEEPER_SECS ?? 90);
 /** Where to look a transaction or account up; only its id on a network without an explorer. */
 const link = (kind, id) => (network.name === "testnet" ? `https://stellar.expert/explorer/testnet/${kind}/${id}` : id);
 
@@ -51,7 +51,7 @@ const log = (...a) => console.log(`[${String(Math.round((Date.now() - t0) / 1000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const iso = (t) => new Date(Number(t) * 1000).toISOString().slice(11, 19);
 
-const secretFile = process.env.ORBIT_TRADER_SECRET_FILE;
+const secretFile = process.env.ORDEAL_TRADER_SECRET_FILE;
 const kp = secretFile ? Keypair.fromSecret(readFileSync(secretFile, "utf8").trim()) : Keypair.random();
 const base = keypairSigner(kp, network.networkPassphrase);
 let signed = [];

@@ -1,7 +1,7 @@
 // The words and marks of the terminal's top bar: how the reward is named, where
 // the ruler puts each rule, when the daily limit starts anew, what ended it.
 
-import { Breach, Stage, Status, isOver, type AccountHistory, type Product } from "@orbitprop/sdk";
+import { Breach, Stage, Status, isOver, type AccountHistory, type Product } from "@ordealprop/sdk";
 import { clock, day } from "./format.ts";
 import type { Next } from "./next.ts";
 import type { Allowance } from "./risk.ts";

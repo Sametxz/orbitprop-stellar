@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Side, Status, type Product } from "@orbitprop/sdk";
+import { Side, Status, type Product } from "@ordealprop/sdk";
 import { useSession } from "@/components/app/Session";
 import { useAccount, type Account, type AccountLive, type AccountSetup } from "@/components/app/useAccount";
 import { seriesOf, usePrices, type Prices } from "@/components/app/usePrices";

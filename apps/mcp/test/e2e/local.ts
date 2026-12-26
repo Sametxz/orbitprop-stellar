@@ -6,10 +6,10 @@
 // `pnpm deploy:local`.
 
 import assert from "node:assert/strict";
-import { Keypair, OrbitError, PropChallenge, Side, Venue, ensurePayment, fund, keypairSigner, rpcServer, toUnits } from "@orbitprop/sdk";
-import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { Keypair, OrdealError, PropChallenge, Side, Venue, ensurePayment, fund, keypairSigner, rpcServer, toUnits } from "@ordealprop/sdk";
+import { loadDeployment, loadNetwork } from "@ordealprop/sdk/node";
 import { runDemo } from "../../src/demo-agent.js";
-import { OrbitTools } from "../../src/tools.js";
+import { OrdealTools } from "../../src/tools.js";
 
 async function main() {
   const network = loadNetwork("local");
@@ -32,7 +32,7 @@ async function main() {
   console.log(`owner joined account ${account} and made ${agent.publicKey()} its delegate`);
 
   const base = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
-  const env = (key: Keypair) => ({ ...base, ORBIT_NETWORK: "local", ORBIT_AGENT_SECRET: key.secret() });
+  const env = (key: Keypair) => ({ ...base, ORDEAL_NETWORK: "local", ORDEAL_AGENT_SECRET: key.secret() });
 
   // A key that is not the delegate is refused: by the demo agent's own
   // check, by the server's place_order, and by the venue contract itself.
@@ -42,12 +42,12 @@ async function main() {
   );
   const strangerSigner = keypairSigner(stranger, network.networkPassphrase);
   await assert.rejects(
-    new OrbitTools(network, deployment, { signer: strangerSigner }).placeOrder({ account, market: "BTC", side: "long", notional: "100" }),
+    new OrdealTools(network, deployment, { signer: strangerSigner }).placeOrder({ account, market: "BTC", side: "long", notional: "100" }),
     /not the live delegate/,
   );
   await assert.rejects(
     new Venue(network, deployment.contracts.venue.id, strangerSigner).openMarket(account, { market: 0, side: Side.Long, notional: toUnits("100") }),
-    (e: unknown) => e instanceof OrbitError && e.code === "NotOwner",
+    (e: unknown) => e instanceof OrdealError && e.code === "NotOwner",
   );
 
   const r = await runDemo({ account: account.toString(), market: "BTC", notional: "100", waitSecs: 120, pollMs: 4_000, env: env(agent) });

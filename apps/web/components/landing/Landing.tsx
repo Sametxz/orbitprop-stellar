@@ -401,7 +401,7 @@ function Compare() {
                 Typical prop firm
               </th>
               <th scope="col" role="columnheader">
-                OrbitProp
+                OrdealProp
               </th>
             </tr>
           </thead>
@@ -415,7 +415,7 @@ function Compare() {
                   <b>{theirs}</b>
                   <span>{why}</span>
                 </td>
-                <td role="cell" data-who="OrbitProp">
+                <td role="cell" data-who="OrdealProp">
                   <b>{ours}</b>
                   <span>{because}</span>
                 </td>
@@ -453,7 +453,7 @@ function Agents({ refused }: { refused: boolean }) {
           <h2>Let an agent trade your account for up to 30 days.</h2>
           <p>
             Give an agent’s key access on your account’s page, and it can trade that one account until the day you choose. It works through the
-            OrbitProp MCP server, which can also cap its order size. An agent can lose the challenge, as you can.
+            OrdealProp MCP server, which can also cap its order size. An agent can lose the challenge, as you can.
           </p>
         </div>
         <div className="phase">

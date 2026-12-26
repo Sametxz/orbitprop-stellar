@@ -1,4 +1,4 @@
-import { paymentAsset } from "@orbitprop/sdk";
+import { paymentAsset } from "@ordealprop/sdk";
 import { Landing } from "@/components/landing/Landing";
 import { DRAWN_PROOFS, type Attempt } from "@/components/landing/Proofs";
 import { readPlans, readXlmPrices } from "@/lib/chain";

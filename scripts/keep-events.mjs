@@ -23,7 +23,7 @@ const { keptHash, ledgerOf, pickRpc, resultHash, rpcServer } = await load("packa
 const node = await load("packages/sdk/dist/src/node.js");
 const { scValToNative } = createRequire(join(root, "packages/sdk/package.json"))("@stellar/stellar-sdk");
 
-const network = await pickRpc(node.loadNetwork(process.env.ORBIT_NETWORK ?? "testnet", root));
+const network = await pickRpc(node.loadNetwork(process.env.ORDEAL_NETWORK ?? "testnet", root));
 const deployment = node.loadDeployment(network, root);
 const server = rpcServer(network);
 const file = join(root, "deployments", `${network.name}-events.json`);

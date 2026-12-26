@@ -5,7 +5,7 @@
 // that few people read. So nothing is signed that covers more than it needs.
 
 import { Address, nativeToScVal, scValToNative, xdr, type contract } from "@stellar/stellar-sdk";
-import { OrbitError } from "./errors.js";
+import { OrdealError } from "./errors.js";
 
 /** `token.transfer(from, to, amount)`, as a signature covers it. */
 export function transfer(token: string, from: string, to: string, amount: bigint): xdr.InvokeContractArgs {
@@ -33,7 +33,7 @@ function words(call: xdr.InvokeContractArgs): string {
  * throws.
  */
 export function checkCovers(name: string, tx: contract.AssembledTransaction<unknown>, below: readonly xdr.InvokeContractArgs[] = []): void {
-  const refuse = (what: string) => new OrbitError(name, "AsksForMore", what);
+  const refuse = (what: string) => new OrdealError(name, "AsksForMore", what);
   const ops = tx.built?.operations ?? [];
   const op = ops[0];
   if (ops.length !== 1 || op?.type !== "invokeHostFunction" || op.func.type !== "hostFunctionTypeInvokeContract") {

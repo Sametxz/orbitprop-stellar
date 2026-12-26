@@ -3,7 +3,7 @@
 // the numbers are complete however old the challenges are.
 
 import { scValToNative } from "@stellar/stellar-sdk";
-import { Stage, type Challenge, type Evaluation, type ProductEntry } from "@orbitprop/contracts/prop-challenge";
+import { Stage, type Challenge, type Evaluation, type ProductEntry } from "@ordealprop/contracts/prop-challenge";
 import { LedgerReader, entryKey, type Bought } from "./ledger.js";
 import { replacedPrograms, rpcServer, type Deployment, type Network } from "./net.js";
 import { PropChallenge, isOver } from "./programs.js";

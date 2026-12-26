@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Stage, Status, type Product } from "@orbitprop/sdk";
+import { Stage, Status, type Product } from "@ordealprop/sdk";
 import { along, endsSoon, endsUnused, span, standing } from "../lib/standing.ts";
 
 const UNIT = 10_000_000n;

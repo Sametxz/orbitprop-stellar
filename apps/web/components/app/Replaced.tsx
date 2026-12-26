@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import type { Bought, Network } from "@orbitprop/sdk";
+import type { Bought, Network } from "@ordealprop/sdk";
 import { explorer } from "@/lib/explorer";
 import { short } from "@/lib/format";
 

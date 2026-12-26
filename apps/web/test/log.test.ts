@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Breach, CancelReason, Side, historyOf, type OrbitEvent } from "@orbitprop/sdk";
+import { Breach, CancelReason, Side, historyOf, type OrdealEvent } from "@ordealprop/sdk";
 import { logOf } from "../lib/log.ts";
 
 const T = 10_000_000n;
@@ -8,10 +8,10 @@ const P = 10n ** 14n;
 const btc = { asset: { tag: "Other", values: ["BTC"] }, leverage: 5 } as never;
 const T0 = 1_766_000_100n;
 let n = 0;
-const event = (name: string, data: object): OrbitEvent =>
+const event = (name: string, data: object): OrdealEvent =>
   ({ source: "venue", event: { name, data: { account: 1n, ...data } }, meta: { id: String(++n), ledger: n, closedAt: Number(T0) + n, txHash: `tx${n}` } }) as never;
 const open = { tag: "Open", values: [{ market: 0, side: Side.Long, notional: 1_000n * T }] };
-const told = (events: OrbitEvent[]) => logOf(events, historyOf(events), { markets: [btc], decimals: 14, positions: [] });
+const told = (events: OrdealEvent[]) => logOf(events, historyOf(events), { markets: [btc], decimals: 14, positions: [] });
 
 test("an order is told from its placing to its result, newest first, each line with its transaction", () => {
   const fill = { position: 1, market: 0, side: Side.Long, notional: 1_000n * T, fee: (45n * T) / 100n, tick: T0 + 300n };

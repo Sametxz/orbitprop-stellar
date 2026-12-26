@@ -1,8 +1,8 @@
 // Oracle prices at consecutive ticks, as an account is valued and judged by
 // them, and the price contracts' own functions that give them.
 
-import * as demoGen from "@orbitprop/contracts/demo-oracle";
-import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
+import * as demoGen from "@ordealprop/contracts/demo-oracle";
+import * as adapterGen from "@ordealprop/contracts/reflector-adapter";
 import { clientOptions, reflectorAdapters, type Deployment, type Network } from "./net.js";
 import type { Asset } from "./oracle.js";
 import { readPlain } from "./tx.js";

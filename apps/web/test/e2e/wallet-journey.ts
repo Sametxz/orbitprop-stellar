@@ -18,8 +18,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright-core";
-import { Keypair, PropChallenge, Venue, ensureFunded, keypairSigner, type Deployment, type Network, type Signer } from "@orbitprop/sdk";
-import { loadDeployment, loadNetwork } from "@orbitprop/sdk/node";
+import { Keypair, PropChallenge, Venue, ensureFunded, keypairSigner, type Deployment, type Network, type Signer } from "@ordealprop/sdk";
+import { loadDeployment, loadNetwork } from "@ordealprop/sdk/node";
 import { PUBLIC, PlayedWallet, TESTNET, blockPopups, playAlbedo, playVarial, type Net } from "./played-wallets.ts";
 
 const t0 = Date.now();
@@ -180,7 +180,7 @@ export async function walletJourney(ctx: BrowserContext, { site, network, deploy
   await d.turnOff.click();
   await d.turnOn.waitFor();
   assert.deepEqual(asked(), ["sign"]);
-  assert.ok(await page.evaluate(() => Object.keys(localStorage).every((k) => !k.startsWith("orbit:session:"))), "its key is gone from the browser");
+  assert.ok(await page.evaluate(() => Object.keys(localStorage).every((k) => !k.startsWith("ordeal:session:"))), "its key is gone from the browser");
   await d.shut();
   log("one-click trading went on, sent an order without a question, and went off");
 
@@ -235,10 +235,10 @@ async function main() {
   const next = createRequire(import.meta.url).resolve("next/dist/bin/next");
   const server = spawn(process.execPath, [next, "start", "--port", String(port)], {
     cwd: new URL("../../", import.meta.url),
-    env: { ...process.env, ORBIT_NETWORK: name },
+    env: { ...process.env, ORDEAL_NETWORK: name },
     stdio: ["ignore", "ignore", "inherit"],
   });
-  const browser = await chromium.launch({ channel: process.env.ORBIT_E2E_BROWSER ?? (process.platform === "win32" ? "msedge" : "chrome") });
+  const browser = await chromium.launch({ channel: process.env.ORDEAL_E2E_BROWSER ?? (process.platform === "win32" ? "msedge" : "chrome") });
   try {
     await until("the web server answers", async () => (await fetch(`${site}/plans`)).ok);
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

@@ -1,6 +1,6 @@
-# @orbitprop/mcp
+# @ordealprop/mcp
 
-An MCP server (stdio) that lets an AI agent read OrbitProp and trade one
+An MCP server (stdio) that lets an AI agent read OrdealProp and trade one
 challenge account as its delegate.
 
 | Tool | What it does | Needs a key |
@@ -23,12 +23,12 @@ challenge account as its delegate.
   `set_delegate`, for at most 30 days, and can revoke it at any time. An
   account has one such key: turning on one-click trading replaces it.
 - Anyone can open accounts on the venue, with prices of their own, and name
-  any key their delegate. Every tool refuses an account that OrbitProp's
+  any key their delegate. Every tool refuses an account that OrdealProp's
   programs did not open, before anything of it is read: the model never sees
   what a stranger wrote.
 - Anyone can also buy a challenge of their own and make the agent's key
   (public once it is a delegate) its delegate, to have the agent trade it and
-  pay its fees. `ORBIT_AGENT_OWNER` names the only owner whose accounts the
+  pay its fees. `ORDEAL_AGENT_OWNER` names the only owner whose accounts the
   server lists and trades; without it, `my_accounts` shows each account's
   owner.
 - A delegate can place, change and cancel orders. It cannot claim payouts,
@@ -39,7 +39,7 @@ challenge account as its delegate.
   is refused before it is sent. The venue would take it, and a limit through
   the market fills at its own bad price. The market can still move between the
   check and the fill.
-- An agent can lose the challenge it trades. `ORBIT_AGENT_MAX_NOTIONAL` caps
+- An agent can lose the challenge it trades. `ORDEAL_AGENT_MAX_NOTIONAL` caps
   the size of one order; this server enforces it, not the contract.
 - Use a key made for the agent, never the owner's key.
 - Keep that key in a file and name the file, as below: typed on a command
@@ -51,12 +51,12 @@ You need Node 22 and pnpm. From a fresh clone of the repository:
 
 ```sh
 pnpm i
-pnpm --filter "@orbitprop/mcp..." build     # with the three dots: the SDK it needs is built first
-claude mcp add orbitprop --env ORBIT_NETWORK=testnet -- node "$PWD/apps/mcp/dist/src/main.js"
+pnpm --filter "@ordealprop/mcp..." build     # with the three dots: the SDK it needs is built first
+claude mcp add ordealprop --env ORDEAL_NETWORK=testnet -- node "$PWD/apps/mcp/dist/src/main.js"
 ```
 
-That is enough to read: ask "Which OrbitProp plans are there?" or "Verify
-OrbitProp account 11". Another MCP client takes the same command and
+That is enough to read: ask "Which OrdealProp plans are there?" or "Verify
+OrdealProp account 11". Another MCP client takes the same command and
 arguments. The server starts from any folder and needs no port.
 
 To let it trade:
@@ -65,14 +65,14 @@ To let it trade:
 2. On the account's page choose "Let an AI agent trade this account", then
    "Make a new key for it" and "Give it access". The page gives the key free
    test XLM for its fees.
-3. Save the secret key it shows to a file, for example `.orbit/agent.key` in
-   the repository (git ignores `.orbit/`), and add the server with it:
+3. Save the secret key it shows to a file, for example `.ordeal/agent.key` in
+   the repository (git ignores `.ordeal/`), and add the server with it:
 
 With `OWNER` set to the address that owns the account:
 
 ```sh
-claude mcp remove orbitprop
-claude mcp add orbitprop --env ORBIT_NETWORK=testnet --env ORBIT_AGENT_SECRET_FILE="$PWD/.orbit/agent.key" --env ORBIT_AGENT_MAX_NOTIONAL=1000 --env ORBIT_AGENT_OWNER="$OWNER" -- node "$PWD/apps/mcp/dist/src/main.js"
+claude mcp remove ordealprop
+claude mcp add ordealprop --env ORDEAL_NETWORK=testnet --env ORDEAL_AGENT_SECRET_FILE="$PWD/.ordeal/agent.key" --env ORDEAL_AGENT_MAX_NOTIONAL=1000 --env ORDEAL_AGENT_OWNER="$OWNER" -- node "$PWD/apps/mcp/dist/src/main.js"
 ```
 
 `my_accounts` then lists the account. Every phase of a challenge runs on a new
@@ -80,7 +80,7 @@ account, so give the key access again after you move on.
 
 If it does not start, run the `node …` command by itself: it says why in one
 line. (Hosts that keep secrets in the environment can set
-`ORBIT_AGENT_SECRET` to the key itself.)
+`ORDEAL_AGENT_SECRET` to the key itself.)
 
 ## Demo agent
 
@@ -90,5 +90,5 @@ with a stop loss and take profit 2 % away, waits until the fill is on
 chain, and verifies the account.
 
 ```sh
-ORBIT_NETWORK=testnet ORBIT_AGENT_SECRET_FILE="$PWD/.orbit/agent.key" pnpm --filter @orbitprop/mcp demo:agent -- --account 7
+ORDEAL_NETWORK=testnet ORDEAL_AGENT_SECRET_FILE="$PWD/.ordeal/agent.key" pnpm --filter @ordealprop/mcp demo:agent -- --account 7
 ```

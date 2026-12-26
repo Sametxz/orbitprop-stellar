@@ -4,12 +4,12 @@
 // it reads and the deployment file that names the contracts (see the page).
 
 import { contract, nativeToScVal, rpc } from "@stellar/stellar-sdk";
-import * as demoGen from "@orbitprop/contracts/demo-oracle";
-import * as adapterGen from "@orbitprop/contracts/reflector-adapter";
-import * as programGen from "@orbitprop/contracts/prop-challenge";
-import { CancelReason, Side, Status, type AccountInfo, type AccountState, type OrderReq } from "@orbitprop/contracts/venue";
+import * as demoGen from "@ordealprop/contracts/demo-oracle";
+import * as adapterGen from "@ordealprop/contracts/reflector-adapter";
+import * as programGen from "@ordealprop/contracts/prop-challenge";
+import { CancelReason, Side, Status, type AccountInfo, type AccountState, type OrderReq } from "@ordealprop/contracts/venue";
 import { checkStored, readBook, type Dropped } from "./book.js";
-import { EventReader, isLastPage, ledgerOf, type OrbitEvent } from "./events.js";
+import { EventReader, isLastPage, ledgerOf, type OrdealEvent } from "./events.js";
 import { checkKept, eventsOf, type KeptTx } from "./kept.js";
 import { challengePrograms, clientOptions, reflectorAdapters, rpcServer, type Deployment, type Network } from "./net.js";
 import { assetContract, paymentAsset } from "./payment.js";
@@ -317,7 +317,7 @@ export interface AccountAudit {
   kept?: { transactions: number; matched: number };
 }
 
-export function fillOf(e: OrbitEvent): Fill | undefined {
+export function fillOf(e: OrdealEvent): Fill | undefined {
   if (e.source !== "venue" || e.event.name !== "OrderFilled") return undefined;
   const d = e.event.data;
   return {
@@ -335,7 +335,7 @@ export function fillOf(e: OrbitEvent): Fill | undefined {
 }
 
 /** What an `order_triggered` event says: the price that reached a stop. */
-export function reachedOf(e: OrbitEvent): (Reached & { order: number }) | undefined {
+export function reachedOf(e: OrdealEvent): (Reached & { order: number }) | undefined {
   if (e.source !== "venue" || e.event.name !== "OrderTriggered") return undefined;
   const { order, tick, price } = e.event.data;
   return order === undefined || tick === undefined || price === undefined ? undefined : { order, tick, price };
@@ -355,7 +355,7 @@ export async function accountEvents(
   deployment: Deployment,
   account: bigint,
   after?: string,
-): Promise<{ events: OrbitEvent[]; cursor?: string; ledger: number; oldestLedger: number; kept: KeptTx[] }> {
+): Promise<{ events: OrdealEvent[]; cursor?: string; ledger: number; oldestLedger: number; kept: KeptTx[] }> {
   const reader = new EventReader(network, deployment);
   const filters: rpc.Api.EventFilter[] = [
     {
@@ -366,8 +366,8 @@ export async function accountEvents(
   ];
   const first = Math.max(deployment.startLedger ?? 1, 1);
   let start = first;
-  let events: OrbitEvent[] = [];
-  const mine = (e: OrbitEvent) => e.source === "venue" && e.event.data.account === account;
+  let events: OrdealEvent[] = [];
+  const mine = (e: OrdealEvent) => e.source === "venue" && e.event.data.account === account;
   let cursor = after;
   let oldestLedger = 0;
   for (let guard = 0; guard < 1_000; guard++) {
@@ -409,7 +409,7 @@ export interface AccountRecord {
   /** As stored on chain. */
   stored: AccountState;
   /** Its venue events, oldest first. */
-  events: readonly OrbitEvent[];
+  events: readonly OrdealEvent[];
   /** Opened by a challenge program of the deployment. */
   ours: boolean;
 }

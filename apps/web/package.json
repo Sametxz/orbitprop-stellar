@@ -1,5 +1,5 @@
 {
-  "name": "@orbitprop/web",
+  "name": "@ordealprop/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "2.8.0",
-    "@orbitprop/sdk": "workspace:*",
+    "@ordealprop/sdk": "workspace:*",
     "lightweight-charts": "5.4.0",
     "next": "16.5.1",
     "react": "19.3.1",

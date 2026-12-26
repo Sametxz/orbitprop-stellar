@@ -6,7 +6,7 @@
 
 import { StrKey, hash, xdr } from "@stellar/stellar-sdk";
 import { hex } from "./deliver.js";
-import type { EventMeta, EventReader, OrbitEvent } from "./events.js";
+import type { EventMeta, EventReader, OrdealEvent } from "./events.js";
 import type { Network } from "./net.js";
 
 /** A transaction, with all that the ledger's hash of its result covers. XDR is in base64. */
@@ -79,7 +79,7 @@ export function resultHash(resultXdr: string): string | undefined {
 }
 
 /** The events of a kept transaction, as an RPC gave them while it had them. */
-export function eventsOf(reader: Pick<EventReader, "decode">, tx: KeptTx): OrbitEvent[] {
+export function eventsOf(reader: Pick<EventReader, "decode">, tx: KeptTx): OrdealEvent[] {
   // An event's id: the place of its call in the ledger, and its own among the call's events.
   const call = ((BigInt(tx.ledger) << 32n) | (BigInt(tx.order) << 12n)).toString().padStart(19, "0");
   return tx.events.flatMap((raw, i) => {
@@ -87,7 +87,7 @@ export function eventsOf(reader: Pick<EventReader, "decode">, tx: KeptTx): Orbit
     if (!e.contractId || e.body.type !== "v0") return [];
     const decoded = reader.decode(StrKey.encodeContract(e.contractId.value), e.body.v0.topics, e.body.v0.data);
     const meta: EventMeta = { id: `${call}-${String(i).padStart(10, "0")}`, ledger: tx.ledger, closedAt: tx.closedAt, txHash: tx.hash };
-    return decoded ? [{ ...decoded, meta } as OrbitEvent] : [];
+    return decoded ? [{ ...decoded, meta } as OrdealEvent] : [];
   });
 }
 

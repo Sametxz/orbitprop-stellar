@@ -1,7 +1,7 @@
 // A waiting order cannot be changed on chain. It is cancelled, and what it
 // asked for goes back into the form, where it can be changed and sent anew.
 
-import { U64_MAX, formatUnits, type OrderData } from "@orbitprop/sdk";
+import { U64_MAX, formatUnits, type OrderData } from "@ordealprop/sdk";
 import { exitsOf } from "./exits.ts";
 import type { Draft } from "./order.ts";
 

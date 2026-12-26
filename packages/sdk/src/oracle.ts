@@ -1,11 +1,11 @@
-import * as gen from "@orbitprop/contracts/demo-oracle";
-import * as adapter from "@orbitprop/contracts/reflector-adapter";
-import { OrbitError } from "./errors.js";
+import * as gen from "@ordealprop/contracts/demo-oracle";
+import * as adapter from "@ordealprop/contracts/reflector-adapter";
+import { OrdealError } from "./errors.js";
 import { clientOptions, type Network } from "./net.js";
 import type { Signer } from "./signers.js";
 import { readPlain, requireSigner, writePlain, type ContractRef } from "./tx.js";
 
-export type { Asset, PriceData } from "@orbitprop/contracts/demo-oracle";
+export type { Asset, PriceData } from "@ordealprop/contracts/demo-oracle";
 
 /** More decimals than an i128 has digits say nothing. */
 const MAX_DECIMALS = 38;
@@ -33,7 +33,7 @@ export class Oracle {
   async decimals(): Promise<number> {
     const d = await readPlain(this.client.decimals());
     // Anyone can write a feed. Writing out a price with thousands of decimals would only keep this process busy.
-    if (d > MAX_DECIMALS) throw new OrbitError("oracle", "TooManyDecimals", String(d));
+    if (d > MAX_DECIMALS) throw new OrdealError("oracle", "TooManyDecimals", String(d));
     return d;
   }
 

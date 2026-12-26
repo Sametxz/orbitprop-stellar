@@ -38,7 +38,7 @@ test("it is asked about after it can no longer land, but not once an RPC may hav
 test("what cannot be read is not a purchase", () => {
   const store = memory();
   for (const text of ["", "null", "{", "7", "{}", JSON.stringify({ ...bought, hash: "x" }), JSON.stringify({ ...bought, step: "sell" }), JSON.stringify({ ...bought, expiresAt: "soon" })]) {
-    store.setItem("orbit:purchase:testnet:GA", text);
+    store.setItem("ordeal:purchase:testnet:GA", text);
     assert.equal(keptPurchase(store, net, "GA", NOW), undefined, text);
   }
 });

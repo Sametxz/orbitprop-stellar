@@ -1,4 +1,4 @@
-import { formatUnits, type Asset } from "@orbitprop/sdk";
+import { formatUnits, type Asset } from "@ordealprop/sdk";
 
 /** Token amount with at most `dp` decimals shown (truncated, exact otherwise). */
 export function tokens(v: bigint, dp = 2): string {

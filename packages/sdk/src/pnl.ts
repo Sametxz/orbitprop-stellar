@@ -1,7 +1,7 @@
-// Same formulas and rounding as crates/orbit-core (pnl.rs): rounding always
+// Same formulas and rounding as crates/ordeal-core (pnl.rs): rounding always
 // goes against the trader. For display; the contract is the source of truth.
 
-import { Side } from "@orbitprop/contracts/venue";
+import { Side } from "@ordealprop/contracts/venue";
 
 /** Floor division for bigints (BigInt `/` truncates toward zero). */
 export function divFloor(a: bigint, b: bigint): bigint {
