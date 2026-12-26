@@ -200,33 +200,12 @@ built-in exchange turns XLM into exactly the fee.
 
 ### How it compares
 
-Propr and Hypernova are the commercial firms nearest to this: public reserves,
-and every payout on chain. Read on their own pages on 26 Dec 2026 (Propr's
-[rules](https://www.propr.xyz/rules) and [funded terms](https://www.propr.xyz/funded-terms),
-Hypernova's [smart contract](https://hypernova.xyz/docs/smart-contract) and
-[payouts](https://hypernova.xyz/docs/payouts) pages); both can change.
-
-| | Propr | Hypernova | OrdealProp |
+| | Propr ([rules](https://www.propr.xyz/rules), [terms](https://www.propr.xyz/funded-terms)) | Hypernova ([contract](https://hypernova.xyz/docs/smart-contract), [payouts](https://hypernova.xyz/docs/payouts)) | OrdealProp |
 |---|---|---|---|
 | Where do my trades live? | On its own system, as signals from a simulated account. It may copy one to Hyperliquid, where that copy is public. | On its own system. The account's rules, its equity when you are flat and each payout are written to Arbitrum. | In the contract: every order, fill and balance. |
 | Who says that I passed, or lost? | Its own risk engine. | Its own risk engine, which writes the result to the contract. | The contract, from your orders and the prices. |
 | Who can hold back a payout? | The firm. Its terms call payouts discretionary, and it makes none before an identity check. | The firm. Payouts are automatic after an identity check, but a risk or compliance check can hold one. | Nobody at OrdealProp. You sign the claim and the contract pays. (Circle, who issues the token, could freeze any address.) |
 | What is there to pay me with? | A public reserve for all traders together. | A public reserve for all traders together. | Your own maximum, set aside when you buy. |
-
-**They are ahead** in what traders feel first: they pay real money, over 5
-million dollars each by their own count, fill orders at live prices and list
-100 markets and more. OrdealProp has four markets on a test network.
-
-Two open-source projects also let a contract judge the trader, and were there
-before us (read on 26 Dec 2026):
-
-- [PropFund](https://github.com/NO7r34L/PropFund.eth) (Base Sepolia) opens,
-  closes and judges evaluation trades in a contract, with a key for agents.
-  Evaluation is free. A trade fills at the latest price already on chain; here
-  it waits for one made after the order.
-- [Mandate](https://github.com/Abhist17/mandate) (Monad testnet) gives out
-  capital of liquidity providers under risk terms that anyone may enforce, for
-  a bounty. It sells no challenge, so nothing is reserved for a buyer.
 
 ### Does the business add up? Not with today's numbers
 
