@@ -14,7 +14,7 @@ interface Servers {
 export const PICTURES = "default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** Paths under which only pictures are served. proxy.ts leaves them out, so that they come straight from the cache. */
-export const PICTURE_PATHS = ["/landing/:path*", "/icon.svg", "/apple-icon.png", "/opengraph-image.jpg"];
+export const PICTURE_PATHS = ["/landing/:path*", "/icon.svg", "/apple-icon.png"];
 
 export function policy(networks: Servers[], nonce: string, dev: boolean): string {
   const origins = networks.flatMap((n) => [n.rpcUrl, ...(n.rpcFallbackUrls ?? []), n.horizonUrl, n.friendbotUrl]).filter((u) => u !== undefined);

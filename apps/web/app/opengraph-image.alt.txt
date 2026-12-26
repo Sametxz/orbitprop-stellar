@@ -1,1 +1,0 @@
-OrdealProp. A prop firm that can’t change its mind. Crypto trading challenges run by contracts on Stellar. Simulated trading, on testnet.
