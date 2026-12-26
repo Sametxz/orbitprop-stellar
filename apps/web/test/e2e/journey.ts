@@ -102,7 +102,7 @@ const openTable = (page: Page, name: string) =>
   tables(page)
     .getByRole("tab", { name: new RegExp(`^${name}`) })
     .click();
-/** The positions table without a row: "No position yet." while the challenge is evaluated, "No open position." once funded. */
+/** The positions table without a row: "No position yet." until something was ordered, then "No open position.". */
 const flat = (page: Page) => tables(page).getByText(/^No (open position|position yet)\.$/);
 /** A figure of the top bar, by its name. */
 const figure = (page: Page, name: string) =>
@@ -318,6 +318,10 @@ async function replaced(page: Page) {
   await page.getByText("on contracts that newer ones have replaced").waitFor();
   await page.goto(`${SITE}/transparency`);
   await page.getByRole("heading", { name: "Contracts before these." }).waitFor();
+  // A challenge's page goes by its own number. That of its account now is another one from phase 2 on, and has no page.
+  const links = await page.locator('a[href^="/account/"]').evaluateAll((all) => all.map((a) => [a.getAttribute("href"), a.textContent]));
+  assert.ok(links.length > 0, "/transparency links to challenges");
+  for (const [href, text] of links) assert.equal(href, `/account/${text!.split("#")[1]}`);
   log("the public record and /transparency name the contracts that were replaced");
 }
 

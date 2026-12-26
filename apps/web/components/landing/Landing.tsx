@@ -112,7 +112,7 @@ export function Landing(props: LandingProps) {
           </div>
         </section>
 
-        <Desk day="18 December 2026" sprint={sprint && `/checkout/${sprint.slug}`} />
+        <Desk day="26 December 2026" sprint={sprint && `/checkout/${sprint.slug}`} />
         <Sealed />
         <Rules sizes={sizes} first={first} />
         {first ? (

@@ -31,7 +31,7 @@ export function Refresh({ secs, children }: { secs: number; children: ReactNode 
     };
   }, [router, secs, paused]);
   return (
-    <p className="status small">
+    <p className="refresh small">
       <span className={paused ? "live paused" : "live"}>{paused ? "Paused" : "Live"}</span>
       {children}
       <button type="button" className="status-btn" onClick={() => setPaused((p) => !p)}>

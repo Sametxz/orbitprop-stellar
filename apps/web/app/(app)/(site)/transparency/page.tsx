@@ -208,8 +208,9 @@ const Trader = ({ id }: { id: string }) => (
   </Link>
 );
 
-const ChallengeLink = ({ id, account }: { id: bigint; account?: bigint }) => (
-  <Link className="link inline" href={`/account/${account ?? ""}`}>
+/** Its page goes by the challenge's own number, not by that of an account it runs on. */
+const ChallengeLink = ({ id }: { id: bigint }) => (
+  <Link className="link inline" href={`/account/${id}`}>
     <span className="sr">Challenge </span>#{id.toString()}
   </Link>
 );
@@ -225,7 +226,6 @@ export default async function TransparencyPage() {
   const d = dashboard({ now, challenges, vault, held, plans, events: log.events, complete: log.complete, bucket });
   const asset = assetName(deployment);
   const { venue, prop_challenge, reflector_adapter, demo_oracle } = deployment.contracts;
-  const accountOf = new Map(challenges.map((c) => [c.id, c.account]));
   const by = hourly ? "hour" : "day";
   const real = plans.filter((p) => !p.demo).map((p) => p.name);
   const realRange = real.length > 1 ? `${real[0]} to ${real.at(-1)}` : (real[0] ?? "the plans");
@@ -331,7 +331,7 @@ export default async function TransparencyPage() {
                       <i aria-hidden="true">{MARK[h.kind]}</i> {said(h, asset)}
                     </th>
                     <td data-k="Who">{h.trader ? <Trader id={h.trader} /> : <span className="soft">operator</span>}</td>
-                    <td data-k="Challenge">{h.challenge !== undefined ? <ChallengeLink id={h.challenge} account={h.account ?? accountOf.get(h.challenge)} /> : ""}</td>
+                    <td data-k="Challenge">{h.challenge !== undefined ? <ChallengeLink id={h.challenge} /> : ""}</td>
                     <td data-k="On chain">
                       <TxLink network={network} hash={h.tx} />
                     </td>
@@ -581,7 +581,7 @@ export default async function TransparencyPage() {
                   <th scope="row">
                     <i aria-hidden="true">{MARK[h.kind]}</i> {said(h, asset)} <span className="soft">· {h.demo ? sprint : h.plan}</span>
                   </th>
-                  <td data-k="Challenge">{h.challenge !== undefined ? <ChallengeLink id={h.challenge} account={h.account} /> : ""}</td>
+                  <td data-k="Challenge">{h.challenge !== undefined ? <ChallengeLink id={h.challenge} /> : ""}</td>
                   <td data-k="On chain">
                     <TxLink network={network} hash={h.tx} />
                   </td>
@@ -630,7 +630,7 @@ export default async function TransparencyPage() {
                   {funded.slice(0, SHOWN).map((c) => (
                     <tr key={c.id.toString()}>
                       <th scope="row">
-                        <ChallengeLink id={c.id} account={c.account} />
+                        <ChallengeLink id={c.id} />
                       </th>
                       <td data-k="Trader">
                         <Trader id={c.trader} />

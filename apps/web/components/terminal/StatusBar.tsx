@@ -133,7 +133,7 @@ export function StatusBar() {
         <i aria-hidden="true" />
         {name}
       </span>
-      {pulse && <span className="wide">answers in {pulse.took.toLocaleString("en-US")} ms</span>}
+      {pulse && <span className="wide">answers in {Math.round(pulse.took).toLocaleString("en-US")} ms</span>}
       {pulse && (
         <span title="The newest price that the account's price source has">
           last price {clock(pulse.newest).slice(0, 8)}, {age(now - Number(pulse.newest))} ago

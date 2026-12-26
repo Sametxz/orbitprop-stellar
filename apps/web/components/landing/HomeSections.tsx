@@ -24,7 +24,7 @@ export function Desk({ day, sprint }: { day: string; sprint?: string }) {
               height={1000}
               loading="lazy"
               decoding="async"
-              alt="The trading page of a 10K challenge on real prices: a BTC candle chart with an open long, its stop loss, its take profit and both loss limits drawn as lines, the room left above each limit on top, and the open positions below."
+              alt="The trading page of a 10K challenge on real prices: a BTC candle chart with an open long, its stop loss, its take profit and both loss limits drawn as lines, a bar for each rule on top, and the open positions below."
             />
           </picture>
           <figcaption className="small soft">
@@ -42,7 +42,7 @@ export function Desk({ day, sprint }: { day: string; sprint?: string }) {
 }
 
 /** Facts from the two firms' own pages. Read them again whenever the date below changes. */
-const READ_ON = "17 December 2026";
+const READ_ON = "26 December 2026";
 const ROWS: [question: string, propr: string, hypernova: string, ours: string][] = [
   [
     "Where do my trades live?",
@@ -135,7 +135,7 @@ export function Versus() {
           Read on {READ_ON} on their own pages: Propr’s <a href="https://www.propr.xyz/rules">rules</a> and{" "}
           <a href="https://www.propr.xyz/funded-terms">funded terms</a>, Hypernova’s{" "}
           <a href="https://hypernova.xyz/docs/smart-contract">smart contract</a> and <a href="https://hypernova.xyz/docs/payouts">payouts</a> pages.
-          PropFund’s and Mandate’s code and README were read on 18 December 2026. All of them can change; check them there.
+          PropFund’s and Mandate’s code and README were read on 26 December 2026. All of them can change; check them there.
         </p>
       </div>
     </section>

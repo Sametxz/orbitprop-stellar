@@ -49,7 +49,8 @@ export default async function StatusPage() {
                 {clock(s.price.last)}
               </Figure>
             )}
-            <Figure label="Accounts trading" hint={s.accounts.late.length > 0 ? `${s.accounts.late.length} of them behind` : "none of them behind"} tone={s.accounts.late.length > 0 ? "bad" : undefined}>
+            {/* As the venue counts them: also those of a phase that is over, and of a challenge that ended unused. */}
+            <Figure label="Accounts open in the venue" hint={`${s.accounts.late.length > 0 ? `${s.accounts.late.length} of them` : "none of them"} behind; those no longer used count too`} tone={s.accounts.late.length > 0 ? "bad" : undefined}>
               {s.accounts.active}
             </Figure>
             {s.keeper && (

@@ -61,7 +61,7 @@ test("what did not go as asked says why, and the rest is left out", () => {
       "! Buy BTC, 1,000 USD did not fill. Not enough margin was free when its turn came: open positions, and the orders before it, come first.",
       "Sell BTC, 500 USD, limit at 110.00: placed, counts from the 19:35:00 UTC price on",
       "Sell BTC, 500 USD, limit at 110.00: cancel accepted, counts from the 19:40:00 UTC price on",
-      "Sell BTC, 500 USD, limit at 110.00 was cancelled",
+      "Sell BTC, 500 USD, limit at 110.00: cancelled",
       "No BTC price was published for 19:45:00 UTC",
       "Buy BTC, 1,000 USD: sent while the account was behind, and counts as of then",
       "! Buy BTC, 1,000 USD: refused when its turn came. No position is free: open ones and waiting entries each take one, up to the number your plan allows.",

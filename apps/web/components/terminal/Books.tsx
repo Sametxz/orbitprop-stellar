@@ -797,6 +797,9 @@ function PositionCard({ p, now }: { p: Position; now: number }) {
   );
 }
 
+/** Order numbers start at 1, so an account that is at 1 has asked for nothing yet. */
+const none = (s: { next_id: number }) => (s.next_id > 1 ? "No open position." : "No position yet.");
+
 function NoPosition() {
   const t = useTerm();
   const { s, product } = t;
@@ -822,7 +825,7 @@ function NoPosition() {
     <>
       <Blank>
         <p>
-          <b>No position yet.</b>
+          <b>{none(t.live.view.state)}</b>
           {t.may && " Type a size in the order form and send it: it fills at the next price."}
         </p>
       </Blank>
@@ -1570,7 +1573,7 @@ export function Peek() {
     return (
       <section className="t-peek panel" aria-label="Positions">
         <p className="t-peek-none">
-          <b>No position yet.</b> {t.live.evaluation.stage === Stage.Funded ? "Payouts open at" : "You pass at"} {money(t.s.target)}; the challenge ends below{" "}
+          <b>{none(t.live.view.state)}</b> {t.live.evaluation.stage === Stage.Funded ? "Payouts open at" : "You pass at"} {money(t.s.target)}; the challenge ends below{" "}
           {money(t.s.floor)}.
         </p>
       </section>

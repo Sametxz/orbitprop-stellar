@@ -21,9 +21,9 @@ export interface Line {
 }
 
 const CANCELLED: Partial<Record<CancelReason, string>> = {
-  [CancelReason.User]: "was cancelled",
-  [CancelReason.Halt]: "was cancelled by the halt",
-  [CancelReason.Expired]: "was cancelled as the account expired",
+  [CancelReason.User]: "cancelled",
+  [CancelReason.Halt]: "cancelled by the halt",
+  [CancelReason.Expired]: "cancelled as the account expired",
 };
 
 /** Newest first. `events` as `accountHistory` read them, oldest first. */
@@ -76,7 +76,7 @@ export function logOf(events: readonly OrdealEvent[], history: Pick<AccountHisto
         // With its position goes an exit that is of no more use: the close itself is told.
         if (reason === undefined || reason === CancelReason.PositionGone) break;
         const why = CANCELLED[reason];
-        line(why ? `${orderOf(order)} ${why}` : `${orderOf(order)} did not fill. ${whyUnfilled(reason === CancelReason.Margin ? "margin" : "no-price")}`, { tick, refused: !why });
+        line(why ? `${orderOf(order)}: ${why}` : `${orderOf(order)} did not fill. ${whyUnfilled(reason === CancelReason.Margin ? "margin" : "no-price")}`, { tick, refused: !why });
         break;
       }
       case "TickGap":

@@ -350,11 +350,14 @@ function CheckAccount({ example }: { example?: string }) {
 
   // A link with ?account=N is followed to see that account replayed.
   const followed = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     const a = new URLSearchParams(window.location.search).get("account");
     if (followed.current || !a || !NUMBER.test(a)) return;
     followed.current = true;
     setAccount(a);
+    // What comes of it is below the first screen.
+    requestAnimationFrame(() => form.current?.closest("section")?.scrollIntoView());
     void replay(a);
   }, []);
 
@@ -380,6 +383,7 @@ function CheckAccount({ example }: { example?: string }) {
         with what the contract did.
       </p>
       <form
+        ref={form}
         onSubmit={(e) => {
           e.preventDefault();
           void replay(account);

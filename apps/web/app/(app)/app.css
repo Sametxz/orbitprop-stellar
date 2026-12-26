@@ -928,7 +928,7 @@ details p + p {
 /* The live dashboard on /transparency: status, section bar, figures as tiles,
    charts beside their tables, the feed, the funnel, the reserve, and tables
    that become cards on phones. */
-.status {
+.refresh {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
